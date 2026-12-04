@@ -165,7 +165,10 @@ class ItemCard extends StatelessWidget {
               Center(
                 child: SizedBox.square(
                   dimension: 80,
-                  child: ClipOval(child: image()),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: image(),
+                  ),
                 ),
               )
             else

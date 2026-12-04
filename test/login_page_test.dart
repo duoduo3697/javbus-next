@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -7,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jnext/app/theme.dart';
 import 'package:jnext/features/auth/auth_repository.dart';
+import 'package:jnext/features/auth/auth_models.dart';
 import 'package:jnext/features/auth/login_page.dart';
 
 import 'auth_test.dart' show FakeSite, MemorySession;
@@ -37,6 +39,21 @@ class CaptchaSite extends FakeSite {
   }
 }
 
+class PendingLoginAuth extends AuthRepository {
+  PendingLoginAuth(CaptchaSite site)
+    : super(
+        store: MemorySession(),
+        client: site.transport(),
+        loginClient: site.transport,
+      );
+  final ready = Completer<void>();
+  @override
+  Future<LoginChallenge> beginLogin() async {
+    await ready.future;
+    return super.beginLogin();
+  }
+}
+
 Future<AuthRepository> launch(
   WidgetTester tester,
   CaptchaSite site, {
@@ -44,6 +61,8 @@ Future<AuthRepository> launch(
   bool dark = false,
   double scale = 1,
   double keyboard = 0,
+  AuthRepository? repository,
+  bool settle = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -53,11 +72,13 @@ Future<AuthRepository> launch(
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetViewInsets);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  final auth = AuthRepository(
-    store: MemorySession(),
-    client: site.transport(),
-    loginClient: site.transport,
-  );
+  final auth =
+      repository ??
+      AuthRepository(
+        store: MemorySession(),
+        client: site.transport(),
+        loginClient: site.transport,
+      );
   addTearDown(auth.dispose);
   final theme = dark ? AppTheme.dark : AppTheme.light;
   await tester.pumpWidget(
@@ -69,7 +90,7 @@ Future<AuthRepository> launch(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
   return auth;
 }
 
@@ -78,6 +99,33 @@ String value(WidgetTester tester, String name) =>
     tester.widget<TextFormField>(input(name)).controller!.text;
 
 void main() {
+  testWidgets(
+    'initial load shows the stable form with a captcha-only spinner',
+    (tester) async {
+      final site = CaptchaSite();
+      final auth = PendingLoginAuth(site);
+      await launch(tester, site, repository: auth, settle: false);
+      expect(input('captcha'), findsOneWidget);
+      expect(find.text('安全提问（可选）'), findsOneWidget);
+      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(
+        find.descendant(
+          of: input('captcha'),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      final captchaTop = tester.getTopLeft(input('captcha')).dy;
+      await tester.enterText(input('username'), 'fixture');
+      auth.ready.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.getTopLeft(input('captcha')).dy, captchaTop);
+      expect(value(tester, 'username'), 'fixture');
+      expect(find.bySemanticsLabel('登录验证码'), findsOneWidget);
+    },
+  );
   for (final size in [
     const Size(320, 640),
     const Size(844, 390),
@@ -213,16 +261,24 @@ void main() {
   );
 
   testWidgets(
-    'initial form failure exposes a named inline retry and preserves input',
+    'initial form failure uses captcha recovery without exposing source errors',
     (tester) async {
       final site = CaptchaSite()..failForm = true;
       await launch(tester, site);
-      expect(find.byTooltip('重新加载'), findsOneWidget);
+      expect(find.textContaining('验证码加载失败'), findsOneWidget);
+      expect(find.textContaining('网站'), findsNothing);
+      expect(find.byTooltip('重新加载'), findsNothing);
+      expect(find.text('安全提问（可选）'), findsOneWidget);
+      expect(input('captcha'), findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
       await tester.enterText(input('username'), 'fixture');
       site.failForm = false;
-      await tester.tap(find.byTooltip('重新加载'));
+      await tester.tap(find.byTooltip('刷新验证码'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('重新加载'), findsNothing);
+      expect(find.textContaining('验证码加载失败'), findsNothing);
       expect(value(tester, 'username'), 'fixture');
       expect(input('captcha'), findsOneWidget);
     },

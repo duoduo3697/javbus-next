@@ -63,8 +63,15 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(ClipOval), findsWidgets);
-        expect(tester.getSize(find.byType(ClipOval).first), const Size(80, 80));
+        final avatar = find.descendant(
+          of: find.byType(ItemCard).first,
+          matching: find.byType(ClipRRect),
+        );
+        expect(tester.getSize(avatar), const Size(80, 80));
+        expect(
+          tester.widget<ClipRRect>(avatar).borderRadius,
+          BorderRadius.circular(12),
+        );
         expect(find.textContaining('演员资料'), findsNothing);
         expect(find.textContaining('有碼'), findsNothing);
         final name = tester.widget<Text>(find.text('虚构演员0'));

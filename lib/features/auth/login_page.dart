@@ -24,11 +24,12 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
       answer = TextEditingController();
   LoginChallenge? challenge;
   String question = '0';
-  String? error, formError;
+  String? error;
   bool loading = false, submitting = false, captchaFailed = false;
   bool questionsExpanded = false, hidePassword = true;
   late final auth = ref.read(authRepositoryProvider)!;
   bool get needsCaptcha => challenge?.captchaScript != null;
+  bool get showCaptcha => challenge == null || needsCaptcha;
   bool get canSubmit =>
       !loading &&
       !submitting &&
@@ -45,7 +46,6 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
     if (loading || submitting) return;
     setState(() {
       loading = true;
-      formError = null;
       captchaFailed = false;
     });
     captcha.clear();
@@ -62,15 +62,12 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
           }
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           // A failed image request must not discard the form needed to retry it.
           challenge = auth.challenge;
-          captchaFailed = needsCaptcha;
-          if (!needsCaptcha) {
-            formError = e is CatalogFailure ? e.message : '连接未完成，请重试';
-          }
+          captchaFailed = true;
         });
       }
     } finally {
@@ -119,8 +116,7 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
         if (mounted) {
           setState(() {
             challenge = auth.challenge;
-            captchaFailed = needsCaptcha;
-            if (challenge == null) formError = '登录暂不可用，请重试';
+            captchaFailed = true;
           });
         }
       }
@@ -349,8 +345,10 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                               v?.isNotEmpty == true ? null : '请输入密码',
                         ),
                       ),
-                      if (challenge?.questions.keys.any((key) => key != '0') ==
-                          true) ...[
+                      if (challenge == null ||
+                          challenge!.questions.keys.any(
+                            (key) => key != '0',
+                          )) ...[
                         const SizedBox(height: 4),
                         Align(
                           alignment: Alignment.centerLeft,
@@ -363,7 +361,7 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                               foregroundColor:
                                   context.theme.colors.mutedForeground,
                             ),
-                            onPressed: submitting
+                            onPressed: submitting || challenge == null
                                 ? null
                                 : () => setState(
                                     () =>
@@ -388,7 +386,7 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                             ),
                           ),
                         ),
-                        if (questionsExpanded) ...[
+                        if (questionsExpanded && challenge != null) ...[
                           DropdownButtonFormField<String>(
                             key: ValueKey('login-question-$question'),
                             initialValue: question,
@@ -434,51 +432,23 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                         ],
                       ] else
                         const SizedBox(height: 20),
-                      if (needsCaptcha) ...[
+                      if (showCaptcha) ...[
                         captchaField(),
-                        if (loading || captchaFailed)
+                        if (captchaFailed)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
                             child: Semantics(
                               liveRegion: true,
                               child: Text(
-                                loading ? '正在加载验证码…' : '验证码加载失败，点击图片或刷新图标重试',
+                                '验证码加载失败，点击图片或刷新图标重试',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: captchaFailed
-                                      ? context.theme.colors.destructive
-                                      : context.theme.colors.mutedForeground,
+                                  color: context.theme.colors.destructive,
                                 ),
                               ),
                             ),
                           ),
                       ],
-                      if (loading && challenge == null)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: Center(
-                            child: SizedBox.square(
-                              dimension: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
-                        ),
-                      if (formError != null)
-                        Row(
-                          children: [
-                            Expanded(child: Text(formError!)),
-                            IconButton(
-                              tooltip: '重新加载',
-                              onPressed: loading || submitting
-                                  ? null
-                                  : () => load(),
-                              icon: const Icon(
-                                FLucideIcons.refreshCw,
-                                size: 20,
-                              ),
-                            ),
-                          ],
-                        ),
                       if (error != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
