@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../forum/forum_time.dart';
 import 'profile_repository.dart';
 
 class FavoritesPage extends StatelessWidget {
@@ -68,6 +69,23 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     final entries = (savedItems.value ?? [])
         .where((entry) => entry.item.kind == kind)
         .toList();
+    if (kind == ContentKind.post) {
+      final dates = {
+        for (final entry in entries)
+          entry.item.id: ForumTime.parse(
+            RegExp(r'^\d{4}-\d{1,2}-\d{1,2}$').hasMatch(entry.collectedAt ?? '')
+                ? '${entry.collectedAt} 00:00'
+                : entry.collectedAt,
+          ),
+      };
+      entries.sort((a, b) {
+        final first = dates[a.item.id], second = dates[b.item.id];
+        if (first == null && second != null) return 1;
+        if (second == null && first != null) return -1;
+        final time = first == null ? 0 : second!.compareTo(first);
+        return time != 0 ? time : a.item.id.compareTo(b.item.id);
+      });
+    }
     final items = entries.map((entry) => entry.item).toList();
     Future<void> refresh() async {
       try {

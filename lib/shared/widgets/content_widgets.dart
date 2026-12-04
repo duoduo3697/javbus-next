@@ -131,49 +131,74 @@ class ItemCard extends StatelessWidget {
   final CatalogItem item;
   final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: onTap ?? () => openItem(context, item),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (item.coverUrl != null && item.pageUrl != null)
-            CatalogImage(
-              url: item.coverUrl!,
-              referer: item.pageUrl!,
-              maxDecodeWidth: item.kind == ContentKind.actress ? 320 : 960,
-            )
-          else
-            AspectRatio(
-              aspectRatio: .8,
-              child: ColoredBox(
-                color: context.theme.colors.muted,
-                child: const Center(child: Icon(FLucideIcons.imageOff)),
+  Widget build(BuildContext context) {
+    final actor = item.kind == ContentKind.actress;
+    Widget image() => item.coverUrl != null && item.pageUrl != null
+        ? CatalogImage(
+            url: item.coverUrl!,
+            referer: item.pageUrl!,
+            aspectRatio: actor ? 1 : .8,
+            maxDecodeWidth: actor ? 320 : 960,
+          )
+        : AspectRatio(
+            aspectRatio: actor ? 1 : .8,
+            child: ColoredBox(
+              color: context.theme.colors.muted,
+              child: Center(
+                child: Icon(
+                  actor ? FLucideIcons.userRound : FLucideIcons.imageOff,
+                ),
               ),
             ),
-          const SizedBox(height: 10),
-          Text(
-            item.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            item.subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: context.theme.colors.mutedForeground,
+          );
+    return Semantics(
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap ?? () => openItem(context, item),
+        child: Column(
+          crossAxisAlignment: actor
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: [
+            if (actor)
+              Center(
+                child: SizedBox.square(
+                  dimension: 80,
+                  child: ClipOval(child: image()),
+                ),
+              )
+            else
+              image(),
+            const SizedBox(height: 10),
+            Text(
+              item.displayTitle,
+              maxLines: actor ? 2 : 1,
+              textAlign: actor ? TextAlign.center : TextAlign.start,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                height: actor ? 1.3 : null,
+              ),
             ),
-          ),
-        ],
+            if (!actor) ...[
+              const SizedBox(height: 4),
+              Text(
+                item.subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class ItemGrid extends StatelessWidget {
@@ -184,7 +209,12 @@ class ItemGrid extends StatelessWidget {
     builder: (context, constraints) {
       final width = constraints.crossAxisExtent - 32;
       final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-      final columns = (width / (170 * math.max(1, scale))).floor().clamp(1, 6);
+      final actors =
+          items.isNotEmpty &&
+          items.every((item) => item.kind == ContentKind.actress);
+      final columns = (width / ((actors ? 112 : 170) * math.max(1, scale)))
+          .floor()
+          .clamp(1, actors ? 10 : 6);
       final cellWidth = (width - (columns - 1) * 16) / columns;
       return SliverPadding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -197,7 +227,9 @@ class ItemGrid extends StatelessWidget {
             crossAxisCount: columns,
             crossAxisSpacing: 16,
             mainAxisSpacing: 16,
-            mainAxisExtent: cellWidth * 1.25 + 64 * scale,
+            mainAxisExtent: actors
+                ? 90 + 44 * scale
+                : cellWidth * 1.25 + 64 * scale,
           ),
         ),
       );

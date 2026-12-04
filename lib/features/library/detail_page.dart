@@ -132,16 +132,18 @@ class _DetailPageState extends ConsumerState<DetailPage> {
                         ),
                 ),
                 const SizedBox(height: 24),
-                Text(
-                  item.subtitle,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.theme.colors.mutedForeground,
+                if (item.kind != ContentKind.actress) ...[
+                  Text(
+                    item.subtitle,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.theme.colors.mutedForeground,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
+                ],
                 Text(
-                  item.title,
+                  item.displayTitle,
                   style: const TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.w700,
@@ -221,7 +223,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(FLucideIcons.userRound),
-                        title: Text(actor.title),
+                        title: Text(actor.displayTitle),
                         trailing: FavoriteButton(id: actor.id, item: actor),
                         onTap: () => openItem(context, actor),
                       ),

@@ -350,7 +350,7 @@ abstract final class JavbusParser {
       id: id,
       kind: ContentKind.actress,
       title: name,
-      subtitle: '演员资料',
+      subtitle: '',
       body: '',
 
       pageUrl: taxonomyUri(id).toString(),
