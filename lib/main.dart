@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/app.dart';
+import 'app/session_gate.dart';
+import 'app/theme.dart';
+import 'features/guest/guest_app.dart';
 import 'features/activation/zip_activation_app.dart';
 import 'features/activation/activation_code.dart';
 import 'shared/data/local_store.dart';
@@ -60,32 +63,75 @@ Future<void> _startActivated(
   } catch (_) {
     auth.status = '安全存储暂不可用，无法恢复会话';
   }
+  final localStore = SqliteLocalStore();
   runApp(
-    ProviderScope(
-      overrides: [
-        preferencesProvider.overrideWithValue(preferences),
-        localStoreProvider.overrideWithValue(SqliteLocalStore()),
-        authRepositoryProvider.overrideWithValue(auth),
-        myContentRepositoryProvider.overrideWithValue(
-          JavbusMyContentRepository(auth),
+    SessionGate(
+      auth: auth,
+      guest: () => ProviderScope(
+        key: const ValueKey('guest-mode'),
+        overrides: [
+          preferencesProvider.overrideWithValue(preferences),
+          localStoreProvider.overrideWithValue(localStore),
+          authRepositoryProvider.overrideWithValue(auth),
+        ],
+        child: const GuestApp(),
+      ),
+      waiting: () => ProviderScope(
+        key: const ValueKey('session-check'),
+        overrides: [preferencesProvider.overrideWithValue(preferences)],
+        child: const _SessionWaiting(),
+      ),
+      site: () => ProviderScope(
+        key: ValueKey('site-mode/${auth.user!.owner}'),
+        overrides: [
+          preferencesProvider.overrideWithValue(preferences),
+          localStoreProvider.overrideWithValue(localStore),
+          authRepositoryProvider.overrideWithValue(auth),
+          myContentRepositoryProvider.overrideWithValue(
+            JavbusMyContentRepository(auth),
+          ),
+          forumWriteRepositoryProvider.overrideWith(
+            (ref) =>
+                JavbusForumWriteRepository(auth, ref.read(localStoreProvider)),
+          ),
+          forumReadRepositoryProvider.overrideWith(
+            (ref) => JavbusForumRepository(auth.client, auth: auth),
+          ),
+          catalogProvider.overrideWith(
+            (ref) => JavbusCatalogRepository(
+              ref.read(localStoreProvider),
+              client: auth.client,
+              forum: ref.read(forumReadRepositoryProvider),
+            ),
+          ),
+        ],
+        child: JNextApp(initialLocation: initialLocation),
+      ),
+    ),
+  );
+}
+
+class _SessionWaiting extends ConsumerWidget {
+  const _SessionWaiting();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: AppTheme.material(AppTheme.light),
+    darkTheme: AppTheme.material(AppTheme.dark),
+    themeMode: ref.watch(themeProvider),
+    home: const Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 20),
+              Text('正在确认登录状态…'),
+            ],
+          ),
         ),
-        forumWriteRepositoryProvider.overrideWith(
-          (ref) =>
-              JavbusForumWriteRepository(auth, ref.read(localStoreProvider)),
-        ),
-        forumReadRepositoryProvider.overrideWith(
-          (ref) => JavbusForumRepository(auth.client, auth: auth),
-        ),
-        catalogProvider.overrideWith((ref) {
-          final repository = JavbusCatalogRepository(
-            ref.read(localStoreProvider),
-            client: auth.client,
-            forum: ref.read(forumReadRepositoryProvider),
-          );
-          return repository;
-        }),
-      ],
-      child: JNextApp(initialLocation: initialLocation),
+      ),
     ),
   );
 }

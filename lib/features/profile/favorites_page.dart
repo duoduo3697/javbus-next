@@ -26,7 +26,7 @@ class FavoritesPage extends StatelessWidget {
             tabAlignment: TabAlignment.center,
             tabs: [
               Tab(text: '影片'),
-              Tab(text: '女优'),
+              Tab(text: '演员'),
               Tab(text: '帖子'),
             ],
           ),

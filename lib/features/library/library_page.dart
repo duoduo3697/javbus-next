@@ -17,7 +17,7 @@ class LibraryPage extends StatelessWidget {
     child: Column(
       children: [
         const ModuleHeader(
-          tabs: ['影片', '类型', '女优'],
+          tabs: ['影片', '类型', '演员'],
           scope: SearchScope.library,
         ),
         Expanded(
@@ -31,7 +31,7 @@ class LibraryPage extends StatelessWidget {
               ContentFeed(
                 key: PageStorageKey('actresses'),
                 query: FeedQuery(ContentKind.actress),
-                emptyMessage: '暂时没有女优资料',
+                emptyMessage: '暂时没有演员资料',
               ),
             ],
           ),

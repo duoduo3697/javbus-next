@@ -55,7 +55,7 @@ class AuthRepository extends ChangeNotifier {
         decodeCookies(Map<String, dynamic>.from(value['cookies'] as Map)),
         owner: user!.owner,
       );
-      status = '会话待验证，当前显示账号缓存';
+      status = '会话待验证';
     } on Object {
       user = null;
       await store.clear();
@@ -109,7 +109,7 @@ class AuthRepository extends ChangeNotifier {
       _notify();
     } catch (error) {
       if (ticket == revision && !verified) {
-        status = '会话未能验证，仅显示账号缓存';
+        status = '会话未能验证，可重新登录';
         _notify();
       }
       rethrow;
@@ -278,8 +278,11 @@ class AuthRepository extends ChangeNotifier {
     verified = false;
     status = '登录已失效，请重新登录';
     client.replaceCookies(DefaultCookieJar());
-    await _serialize(store.clear);
-    _notify();
+    try {
+      await _serialize(store.clear);
+    } finally {
+      _notify();
+    }
   }
 
   Future<String?> logout() async {

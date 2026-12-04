@@ -31,7 +31,7 @@ flutter build apk -t lib/main.dart --release --target-platform android-arm64
 5. 将 APK 命名为 `jnext-<version>-android-arm64.apk`，以此最终文件名生成 `SHA256SUMS.txt`，并在同目录执行 `shasum -a 256 -c SHA256SUMS.txt`。另外保留公开证书指纹、构建环境和源码提交，私钥不随附件分发。
 
 ```sh
-shasum -a 256 jnext-0.1.2-android-arm64.apk > SHA256SUMS.txt
+shasum -a 256 jnext-0.1.3-android-arm64.apk > SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 

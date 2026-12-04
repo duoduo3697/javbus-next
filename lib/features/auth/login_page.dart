@@ -121,6 +121,8 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
               const SizedBox(height: 24),
               const PersonAvatar(name: 'J', size: 64),
               const SizedBox(height: 24),
+              const Text('使用 JavBus 网站账号登录', textAlign: TextAlign.center),
+              const SizedBox(height: 16),
               Form(
                 key: form,
                 child: Column(

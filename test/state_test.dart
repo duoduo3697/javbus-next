@@ -68,7 +68,7 @@ void main() {
       id: 'javbus:actress:alpha',
       kind: ContentKind.actress,
       title: '当前资料',
-      subtitle: '女优资料',
+      subtitle: '演员资料',
       body: '',
 
       pageUrl: 'https://www.javbus.com/star/alpha',

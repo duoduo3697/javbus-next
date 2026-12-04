@@ -110,7 +110,7 @@ void main() {
       expect(find.byTooltip('取消收藏'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('女优'));
+      await tester.tap(find.text('演员'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('我的'));
       await tester.pumpAndSettle();

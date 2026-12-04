@@ -79,7 +79,7 @@ void main() {
         await mount(tester, f, MemoryStore(), size, route: '/favorites');
         expect(f.listReads, 0);
         expect(find.byKey(const ValueKey('profile-drafts')), findsNothing);
-        await tester.tap(find.widgetWithText(Tab, '女优'));
+        await tester.tap(find.widgetWithText(Tab, '演员'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('我的').last);
         await tester.pumpAndSettle();

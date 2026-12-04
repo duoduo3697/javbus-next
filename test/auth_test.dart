@@ -155,7 +155,7 @@ class FakeSite {
     if (u.path == '/') {
       return body(
         signed(r)
-            ? '<a href="/member/&mdl=favor&mod=ce&sort=0">影片收藏</a><a href="/member/&mdl=favor&sort=4">女优收藏</a><a href="/member.php?mdl=logout">退出</a>'
+            ? '<a href="/member/&mdl=favor&mod=ce&sort=0">影片收藏</a><a href="/member/&mdl=favor&sort=4">演员收藏</a><a href="/member.php?mdl=logout">退出</a>'
             : guestPage,
       );
     }

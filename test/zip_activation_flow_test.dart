@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:jnext/features/guest/guest_app.dart';
+
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -160,6 +162,10 @@ void main() {
   testWidgets(
     'persisted activation skips the gate on the next production start',
     (tester) async {
+      final previous = HttpOverrides.current;
+      final network = NetworkProbe();
+      HttpOverrides.global = network;
+      addTearDown(() => HttpOverrides.global = previous);
       await prefs.setBool(zipActivationKey, true);
       const secure = MethodChannel(
         'plugins.it_nomads.com/flutter_secure_storage',
@@ -175,7 +181,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('选择 ZIP 文件'), findsNothing);
-      expect(find.text('许可信息'), findsOneWidget);
+      expect(find.byType(GuestApp), findsOneWidget);
+      expect(find.text('片源库'), findsNothing);
+      expect(network.requests, 0);
       expect(prefs.getString('history'), 'preserved');
     },
   );

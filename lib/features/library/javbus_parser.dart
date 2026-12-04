@@ -350,7 +350,7 @@ abstract final class JavbusParser {
       id: id,
       kind: ContentKind.actress,
       title: name,
-      subtitle: '女优资料',
+      subtitle: '演员资料',
       body: '',
 
       pageUrl: taxonomyUri(id).toString(),
@@ -365,7 +365,7 @@ abstract final class JavbusParser {
   static ContentPage actresses(JavbusPage page, int index) {
     if (page.status != 200 ||
         !RegExp(r'^/actresses(?:/\d+)?/?$').hasMatch(page.uri.path)) {
-      throw const CatalogFailure('女优目录暂时不可用，请重试');
+      throw const CatalogFailure('演员目录暂时不可用，请重试');
     }
     final result = <String, CatalogItem>{};
     for (final node in page.document.querySelectorAll('a.avatar-box')) {
@@ -373,7 +373,7 @@ abstract final class JavbusParser {
       if (item != null) result[item.id] = item;
     }
     if (result.isEmpty && !_emptyResult(page)) {
-      throw const CatalogFailure('未能识别女优目录，网站结构可能已变化');
+      throw const CatalogFailure('未能识别演员目录，网站结构可能已变化');
     }
     final next = _next(
       page,
@@ -409,7 +409,7 @@ abstract final class JavbusParser {
         ? null
         : _actress(box, page.uri, href: page.uri.toString());
     if (page.status != 200 || item == null || item.id != id) {
-      throw const CatalogFailure('女优资料已不可用或网站结构发生变化');
+      throw const CatalogFailure('演员资料已不可用或网站结构发生变化');
     }
     const labels = {
       '生日': '生日',

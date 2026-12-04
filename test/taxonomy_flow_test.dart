@@ -107,7 +107,7 @@ void main() {
         transport.calls.where((r) => r.uri.path == '/genre'),
         hasLength(1),
       );
-      await tester.tap(find.text('女优'));
+      await tester.tap(find.text('演员'));
       await tester.pumpAndSettle();
       expect(transport.calls.any((r) => r.uri.path == '/actresses'), isTrue);
       expect(tester.takeException(), isNull);
@@ -121,7 +121,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('剧情与旅行'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('女优'));
+    await tester.tap(find.text('演员'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(ItemCard).hitTestable().first);
     await tester.pumpAndSettle();
