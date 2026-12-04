@@ -120,6 +120,7 @@ class AuthRepository extends ChangeNotifier {
     if (verified) throw const CatalogFailure('请先退出当前账号');
     _login?.close();
     _login = _loginClient();
+    challenge = null;
     final page = await _login!.get(
       Uri.parse('$javbusOrigin/forum/member.php?mod=logging&action=login'),
       allowLogin: true,
@@ -136,7 +137,12 @@ class AuthRepository extends ChangeNotifier {
     }
     if (form.captchaScript == null) return form;
     final script = await transport.get(
-      form.captchaScript!,
+      form.captchaScript!.replace(
+        queryParameters: {
+          ...form.captchaScript!.queryParameters,
+          '_': DateTime.now().microsecondsSinceEpoch.toString(),
+        },
+      ),
       referer: form.page,
       allowLogin: true,
     );
