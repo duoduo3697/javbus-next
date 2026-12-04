@@ -1,0 +1,6 @@
+# Copy to android/key.properties. Keep that file and the keystore private.
+# Use an absolute path to a keystore stored outside this repository.
+storeFile=/absolute/path/to/jnext-release.p12
+storePassword=REPLACE_WITH_YOUR_STORE_PASSWORD
+keyAlias=jnext
+keyPassword=REPLACE_WITH_YOUR_KEY_PASSWORD

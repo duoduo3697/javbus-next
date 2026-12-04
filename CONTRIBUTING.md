@@ -24,6 +24,8 @@ flutter build apk --debug
 
 激活的两项正向测试需要从仓库外通过环境变量 `JNEXT_ACTIVATION_TEST_CODE` 提供口令；未提供时明确跳过。不要将明文口令写入测试、CI 或说明。测试 ZIP 使用独立的虚构测试密码，仍随源码保留。
 
+问题与建议使用仓库的 Issue 表单，可用中文或英文填写。安全漏洞按 [安全说明](SECURITY.md) 私密报告，不在公开 Issue 或 PR 中披露。
+
 - 从最新 `main` 建立短分支并通过 PR 提交，默认 squash merge；自动化工作分支默认 `codex/<description>`。提交标题采用 `type(scope): summary`。
 - 说明具体问题、行为变化、适用检查和未验证项。功能改动按风险覆盖测试，避免无关格式化或依赖升级。CI 结果必须对应本次提交。
 - UI 改动检查手机和平板、横竖屏与浅深主题，提供脱敏的实际渲染结果，注明构建、设备及字体缩放。Mock、真实读取、真实提交和完整验收分别报告。
@@ -36,11 +38,11 @@ flutter build apk --debug
 flutter build apk -t lib/main.dart --release --target-platform android-arm64
 ```
 
-输出为 `build/app/outputs/flutter-apk/app-release.apk`。当前版本 `0.1.1+2` 使用本机 debug／测试签名，正式签名尚未固定；自行编译不等同正式发布。
+输出为 `build/app/outputs/flutter-apk/app-release.apk`。构建前必须按 [发布指南](docs/releasing.md) 配置仓库外的正式签名与本地 `android/key.properties`；缺失时 release 构建失败，不回退到 debug 签名。debug 构建不需要发布密钥，自行编译不等同正式发布。
 
 源码和安装包统一在 [javbus-next](https://github.com/duoduo3697/javbus-next) 管理，APK 与 SHA-256 校验文件附在该仓库的 [Releases](https://github.com/duoduo3697/javbus-next/releases)。App 匿名读取该仓库的 `releases/latest`，APK 下载地址也限定同一仓库；不内置 GitHub 令牌，不携带站点会话。
 
-正式发布须经维护者确认，发布时核对匿名 API 和附件下载。当前可用性见 [安装说明](docs/installation.md)。
+正式发布须经维护者审阅具体草稿和附件后确认，发布时核对匿名 API 和附件下载。当前可用性见 [安装说明](docs/installation.md)，完整步骤见 [发布指南](docs/releasing.md)。
 
 覆盖更新保持包名 `io.github.jnext`、签名一致且 versionCode 递增。发布前核对版本、ABI、包长度与 SHA-256，发布后核对匿名访问、校验及安装。不要静默替换已验收版本的附件，也不以卸载、清数据或强制降级解决升级问题。私钥、签名文件和密码保存在仓库外。
 
