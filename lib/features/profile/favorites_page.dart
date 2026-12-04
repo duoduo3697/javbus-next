@@ -45,21 +45,34 @@ class FavoritesPage extends StatelessWidget {
   );
 }
 
-class _FavoriteList extends ConsumerWidget {
+class _FavoriteList extends ConsumerStatefulWidget {
   const _FavoriteList({required this.kind});
   final ContentKind kind;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_FavoriteList> createState() => _FavoriteListState();
+}
+
+class _FavoriteListState extends ConsumerState<_FavoriteList>
+    with AutomaticKeepAliveClientMixin {
+  bool syncErrorHandled = false;
+  @override
+  bool get wantKeepAlive => true;
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final kind = widget.kind;
     final favorites = ref.watch(favoritesProvider);
+    final sync = ref.watch(loginFavoriteSyncProvider);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final savedItems = ref.watch(favoriteItemsProvider(owner));
-    final entries = (savedItems.asData?.value ?? [])
+    final entries = (savedItems.value ?? [])
         .where((entry) => entry.item.kind == kind)
         .toList();
     final items = entries.map((entry) => entry.item).toList();
     Future<void> refresh() async {
       try {
         await ref.read(favoritesProvider.notifier).refresh(kind: kind);
+        if (mounted) setState(() => syncErrorHandled = true);
       } catch (e) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -77,7 +90,22 @@ class _FavoriteList extends ConsumerWidget {
         key: PageStorageKey('favorites-${kind.name}'),
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (favorites.isLoading || savedItems.isLoading)
+          if (sync.isLoading)
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('正在同步收藏…', textAlign: TextAlign.center),
+              ),
+            ),
+          if (!syncErrorHandled && sync.asData?.value[kind] != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text('同步未完成，已有内容已保留。下拉重试\n${sync.requireValue[kind]}'),
+              ),
+            ),
+          if ((favorites.isLoading || savedItems.isLoading) &&
+              !savedItems.hasValue)
             const SliverFillRemaining(
               child: Center(child: CircularProgressIndicator()),
             )
@@ -90,6 +118,10 @@ class _FavoriteList extends ConsumerWidget {
                   onAction: refresh,
                 ),
               ),
+            )
+          else if (items.isEmpty && sync.isLoading)
+            const SliverFillRemaining(
+              child: Center(child: CircularProgressIndicator()),
             )
           else if (items.isEmpty)
             const SliverFillRemaining(

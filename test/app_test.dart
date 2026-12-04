@@ -4,16 +4,41 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jnext/app/app.dart';
 import 'package:jnext/shared/state/app_state.dart';
+import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';
 import 'fixture_catalog.dart';
 
+class CountingCatalog extends FixtureCatalogRepository {
+  final requests = <ContentKind, int>{};
+  int genres = 0, summaryReads = 0;
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) {
+    requests.update(query.kind, (n) => n + 1, ifAbsent: () => 1);
+    return super.fetch(query, page, pageUrl: pageUrl);
+  }
+
+  @override
+  Future<List<CatalogGenre>> fetchGenres() {
+    genres++;
+    return super.fetchGenres();
+  }
+
+  @override
+  Future<List<CatalogItem>> summaries(Iterable<String> ids) {
+    summaryReads++;
+    return super.summaries(ids);
+  }
+}
+
 Future<void> launch(
   WidgetTester tester, {
   Size size = const Size(412, 892),
   String? mainEntry,
+  FixtureCatalogRepository? repository,
+  MemoryStore? store,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -25,8 +50,10 @@ Future<void> launch(
     ProviderScope(
       overrides: [
         preferencesProvider.overrideWithValue(prefs),
-        localStoreProvider.overrideWithValue(MemoryStore()),
-        catalogProvider.overrideWithValue(FixtureCatalogRepository()),
+        localStoreProvider.overrideWithValue(store ?? MemoryStore()),
+        catalogProvider.overrideWithValue(
+          repository ?? FixtureCatalogRepository(),
+        ),
       ],
       child: const JNextApp(),
     ),
@@ -35,6 +62,58 @@ Future<void> launch(
 }
 
 void main() {
+  testWidgets(
+    'library and favorite category switches preserve loaded data and scroll',
+    (tester) async {
+      final repo = CountingCatalog(), store = MemoryStore();
+      for (final kind in ContentKind.values) {
+        final item = repo.items.firstWhere((item) => item.kind == kind);
+        await store.setFavorite(item.id, true, summary: item);
+      }
+      await launch(tester, repository: repo, store: store);
+      final movies = find.byKey(const PageStorageKey('movies'));
+      await tester.drag(movies, const Offset(0, -500));
+      await tester.pumpAndSettle();
+      final before = tester
+          .state<ScrollableState>(
+            find
+                .descendant(of: movies, matching: find.byType(Scrollable))
+                .first,
+          )
+          .position
+          .pixels;
+      for (final tab in ['类型', '演员', '影片', '演员', '类型', '影片']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+      }
+      expect(repo.requests[ContentKind.movie], 1);
+      expect(repo.requests[ContentKind.actress], 1);
+      expect(repo.genres, 1);
+      expect(
+        tester
+            .state<ScrollableState>(
+              find
+                  .descendant(of: movies, matching: find.byType(Scrollable))
+                  .first,
+            )
+            .position
+            .pixels,
+        before,
+      );
+      await tester.tap(find.text('收藏').last);
+      await tester.pumpAndSettle();
+      final reads = repo.summaryReads;
+      for (final tab in ['演员', '帖子', '影片', '帖子', '演员', '影片']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+      }
+      expect(repo.summaryReads, reads);
+      await tester.tap(find.text('片源库').last);
+      await tester.pumpAndSettle();
+      expect(repo.requests[ContentKind.movie], 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets(
     'favorites is a restorable fourth root and root changes save their paths',
     (tester) async {

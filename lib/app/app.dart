@@ -198,6 +198,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
   @override
   Widget build(BuildContext context) {
     ref.watch(siteDailyCheckProvider);
+    ref.watch(loginFavoriteSyncProvider);
     return MaterialApp.router(
       title: 'JNext',
       scaffoldMessengerKey: messengerKey,

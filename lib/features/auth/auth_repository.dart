@@ -31,6 +31,7 @@ class AuthRepository extends ChangeNotifier {
   bool verified = false;
   String? status;
   int revision = 0;
+  int? loginRevision;
   bool _disposed = false;
   Future<void> _writes = Future.value();
   Future<void>? _verification;
@@ -223,6 +224,7 @@ class AuthRepository extends ChangeNotifier {
       }
       revision++;
       user = identity;
+      loginRevision = revision;
       verified = true;
       status = catalogWarning;
       client.replaceCookies(transport.cookies, owner: identity.owner);

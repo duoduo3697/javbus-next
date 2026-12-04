@@ -36,11 +36,11 @@ final catalogSummaryProvider = FutureProvider.autoDispose
       (ref, id) => ref.watch(catalogProvider).summary(id),
       retry: (_, _) => null,
     );
-final favoriteItemsProvider = FutureProvider.autoDispose
-    .family<List<({CatalogItem item, String? collectedAt})>, String>((
-      ref,
-      owner,
-    ) async {
+final favoriteItemsProvider =
+    FutureProvider.family<
+      List<({CatalogItem item, String? collectedAt})>,
+      String
+    >((ref, owner) async {
       final current = ref.watch(
         profileProvider.select((p) => p.asData?.value.owner),
       );
@@ -86,6 +86,37 @@ final favoritesProvider =
       FavoritesController.new,
     );
 
+// A restored session is not a new login. Only a successful interactive login
+// starts one read-only pass; ordinary verification and tab changes do not.
+final loginFavoriteSyncProvider = FutureProvider<Map<ContentKind, String>>((
+  ref,
+) async {
+  final session = ref.watch(
+    profileProvider.select(
+      (value) => (value.asData?.value.owner, value.asData?.value.sessionValid),
+    ),
+  );
+  final auth = ref.watch(authRepositoryProvider);
+  if (auth == null ||
+      session.$2 != true ||
+      auth.loginRevision != auth.revision) {
+    return {};
+  }
+  final ticket = auth.revision;
+  final controller = ref.read(favoritesProvider.notifier);
+  await ref.read(favoritesProvider.future);
+  final errors = <ContentKind, String>{};
+  for (final kind in ContentKind.values) {
+    if (!ref.mounted || !auth.verified || auth.revision != ticket) return {};
+    try {
+      await controller.refresh(kind: kind);
+    } catch (error) {
+      errors[kind] = error is CatalogFailure ? error.message : '收藏同步失败';
+    }
+  }
+  return errors;
+}, retry: (_, _) => null);
+
 class FavoritesController extends AsyncNotifier<Set<String>> {
   Future<void> _pending = Future.value();
   @override
@@ -113,6 +144,9 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
     final auth = ref.read(authRepositoryProvider);
     final ticket = auth?.revision;
     return _serialize(() async {
+      if (owner != requestedOwner || auth?.revision != ticket) {
+        throw const CatalogFailure('账号状态已变化');
+      }
       final store = ref.read(localStoreProvider);
       final remote = ref.read(siteFavoritesProvider);
       if (remote != null &&

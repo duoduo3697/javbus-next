@@ -24,7 +24,7 @@ First-time use starts with ZIP activation. After activation, the offline guest c
 
 - **Browse and search**: Movies, categories and profiles.
 - **Community**: Browse, search and interact with posts.
-- **Favorites**: Separate categories with manual synchronization.
+- **Favorites**: Separate categories, synchronization after each login, and manual refresh.
 - **Personal center**: Account, messages, history and settings.
 
 Light, dark and system appearance, with layouts for phones and tablets. Resource links can be copied or opened in external apps.

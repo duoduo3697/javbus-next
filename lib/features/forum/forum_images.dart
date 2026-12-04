@@ -10,6 +10,8 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/image_decode.dart';
+import '../../shared/widgets/image_retention.dart';
 import '../auth/auth_repository.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart';
@@ -27,6 +29,7 @@ final forumImageProvider = FutureProvider.autoDispose
       ref,
       key,
     ) async {
+      final cache = ref.watch(imageRetentionProvider);
       final owner =
           ref.watch(profileProvider.select((p) => p.asData?.value.owner)) ??
           (await ref.read(profileProvider.future)).owner;
@@ -39,13 +42,22 @@ final forumImageProvider = FutureProvider.autoDispose
           ref.read(profileProvider).asData?.value.owner != owner) {
         throw const CatalogFailure('账号状态已变化');
       }
+      final link = ref.keepAlive();
+      cache.retain(key, data.lengthInBytes, link.close);
+      ref.onCancel(() => cache.touch(key));
+      ref.onResume(() => cache.touch(key));
       ref.onDispose(() {
+        cache.forget(key);
         // Authenticated image bytes stay with visible consumers, including the
         // decoded cache keys. They are never a cross-account or disk cache.
-        for (final width in [96, 640, 1920]) {
-          unawaited(
-            ResizeImage.resizeIfNeeded(width, null, MemoryImage(data)).evict(),
-          );
+        unawaited(
+          ResizeImage.resizeIfNeeded(96, null, MemoryImage(data)).evict(),
+        );
+        unawaited(
+          boundedImage(MemoryImage(data), 1920, maxHeight: null).evict(),
+        );
+        for (final width in imageDecodeWidths) {
+          unawaited(boundedImage(MemoryImage(data), width).evict());
         }
       });
 
@@ -153,7 +165,7 @@ class ForumImageView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final provider = forumImageProvider((
-      url: full ? image.url : image.thumbnail ?? image.url,
+      url: image.url,
       referer: referer,
       owner: owner,
     ));
@@ -203,9 +215,8 @@ class ForumImageView extends ConsumerWidget {
             error: (_, _) => unavailable(),
             data: (bytes) => _removedSignature(image, bytes)
                 ? unavailable('签名图片已失效')
-                : Image.memory(
-                    bytes,
-                    cacheWidth: 640,
+                : Image(
+                    image: boundedImage(MemoryImage(bytes), 640),
                     width: 240,
                     height: 144,
                     fit: BoxFit.contain,
@@ -240,16 +251,26 @@ class ForumImageView extends ConsumerWidget {
           icon: const Icon(FLucideIcons.imageOff),
         ),
       ),
-      data: (bytes) => Image.memory(
-        bytes,
-        cacheWidth: full ? 1920 : 640,
-        fit: fit,
-        excludeFromSemantics: true,
-        errorBuilder: (_, _, _) => Center(
-          child: IconButton(
-            tooltip: '图片无法解码，点击重试',
-            onPressed: () => ref.invalidate(provider),
-            icon: const Icon(FLucideIcons.imageOff),
+      data: (bytes) => LayoutBuilder(
+        builder: (context, bounds) => Image(
+          image: boundedImage(
+            MemoryImage(bytes),
+            full
+                ? 1920
+                : imageDecodeWidth(
+                    bounds.maxWidth,
+                    MediaQuery.devicePixelRatioOf(context),
+                  ),
+            maxHeight: full ? null : 1920,
+          ),
+          fit: fit,
+          excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => Center(
+            child: IconButton(
+              tooltip: '图片无法解码，点击重试',
+              onPressed: () => ref.invalidate(provider),
+              icon: const Icon(FLucideIcons.imageOff),
+            ),
           ),
         ),
       ),

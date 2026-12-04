@@ -143,7 +143,7 @@ class ItemCard extends StatelessWidget {
             CatalogImage(
               url: item.coverUrl!,
               referer: item.pageUrl!,
-              maxDecodeWidth: item.kind == ContentKind.actress ? 320 : 640,
+              maxDecodeWidth: item.kind == ContentKind.actress ? 320 : 960,
             )
           else
             AspectRatio(

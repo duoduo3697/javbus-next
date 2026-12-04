@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/image_retention.dart';
+import '../../shared/widgets/catalog_image_provider.dart';
+import '../forum/forum_images.dart';
 import '../update/app_update.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
@@ -181,6 +184,9 @@ class CachePage extends ConsumerWidget {
             await ref.read(appUpdateProvider.notifier).stopForCacheClear();
             await ref.read(platformActionsProvider).clearCache();
             PaintingBinding.instance.imageCache.clear();
+            ref.invalidate(catalogImageProvider);
+            ref.invalidate(forumImageProvider);
+            ref.invalidate(imageRetentionProvider);
             ref.invalidate(cacheBytesProvider);
             if (context.mounted) inform(context, '图片与临时缓存已清理');
           },

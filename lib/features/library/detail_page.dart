@@ -335,7 +335,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
                                 ),
                               ),
                               child: CatalogImage(
-                                url: info.images[index].thumbnail,
+                                url: info.images[index].fullSize,
                                 referer: item.pageUrl!,
                                 aspectRatio: 1.5,
                               ),
@@ -430,6 +430,7 @@ class _ZoomMovieImageState extends State<_ZoomMovieImage> {
           aspectRatio: null,
           fit: BoxFit.contain,
           maxDecodeWidth: 1920,
+          maxDecodeHeight: null,
           backgroundColor: const Color(0xff111113),
         ),
       ),
