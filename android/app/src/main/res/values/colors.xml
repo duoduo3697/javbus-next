@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Native launch equivalents of AppTheme background and primary. -->
+    <color name="jnext_background">#FAF9F7</color>
+    <color name="jnext_primary">#BE3347</color>
+</resources>

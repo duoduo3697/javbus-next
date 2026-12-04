@@ -1,0 +1,272 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../data/catalog.dart';
+import '../../features/profile/profile_repository.dart';
+import '../data/local_store.dart';
+import '../data/platform_actions.dart';
+import '../../features/auth/auth_repository.dart';
+import '../../features/auth/site_favorites.dart';
+
+final preferencesProvider = Provider<SharedPreferences>(
+  (ref) => throw StateError('preferencesProvider must be initialized'),
+);
+final localStoreProvider = Provider<LocalStore>(
+  (ref) => throw StateError('localStoreProvider must be initialized'),
+);
+final catalogProvider = Provider<CatalogRepository>(
+  (ref) => throw StateError('catalogProvider must be initialized'),
+);
+final catalogDetailProvider = FutureProvider.autoDispose
+    .family<CatalogItem?, String>((ref, id) {
+      if (ref.watch(authRepositoryProvider) != null) {
+        ref.watch(
+          profileProvider.select(
+            (p) => (p.asData?.value.owner, p.asData?.value.sessionValid),
+          ),
+        );
+      }
+      return ref.watch(catalogProvider).load(id);
+    }, retry: (_, _) => null);
+final catalogSummaryProvider = FutureProvider.autoDispose
+    .family<CatalogItem?, String>(
+      (ref, id) => ref.watch(catalogProvider).summary(id),
+      retry: (_, _) => null,
+    );
+final favoriteItemsProvider = FutureProvider.autoDispose
+    .family<List<({CatalogItem item, String? collectedAt})>, String>((
+      ref,
+      owner,
+    ) async {
+      final current = ref.watch(
+        profileProvider.select((p) => p.asData?.value.owner),
+      );
+      if (current != owner) return [];
+      final ids = await ref.watch(favoritesProvider.future);
+      if (!ref.mounted ||
+          ref.read(profileProvider).asData?.value.owner != owner) {
+        return [];
+      }
+      final repository = ref.watch(catalogProvider);
+      final store = ref.watch(localStoreProvider);
+      final items = await repository.summaries(ids);
+      final prefix = 'favorite-time/$owner/';
+      final times = items.any((item) => item.isRemotePost)
+          ? await store.records(prefix)
+          : <String, String>{};
+      return [
+        for (final item in items)
+          (item: item, collectedAt: times['$prefix${item.id}']),
+      ];
+    });
+final themeProvider = NotifierProvider<ThemeController, ThemeMode>(
+  ThemeController.new,
+);
+
+class ThemeController extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() =>
+      switch (ref.read(preferencesProvider).getString('theme')) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+  Future<void> select(ThemeMode mode) async {
+    await ref.read(preferencesProvider).setString('theme', mode.name);
+    state = mode;
+    unawaited(ref.read(platformActionsProvider).syncTheme(mode.name));
+  }
+}
+
+final favoritesProvider =
+    AsyncNotifierProvider<FavoritesController, Set<String>>(
+      FavoritesController.new,
+    );
+
+class FavoritesController extends AsyncNotifier<Set<String>> {
+  Future<void> _pending = Future.value();
+  @override
+  Future<Set<String>> build() async {
+    final selected = ref.watch(
+      profileProvider.select((value) => value.asData?.value.owner),
+    );
+    final requestedOwner =
+        selected ?? (await ref.watch(profileProvider.future)).owner;
+    final store = ref.read(localStoreProvider);
+    return {...await store.favorites(owner: requestedOwner)};
+  }
+
+  String get owner =>
+      ref.read(profileProvider).asData?.value.owner ?? 'javbus:guest';
+  // A refresh cannot overwrite a newer mutation; each operation completes in order.
+  Future<void> _serialize(Future<void> Function() action) {
+    final operation = _pending.then((_) => action());
+    _pending = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  Future<void> refresh({ContentKind? kind}) {
+    final requestedOwner = owner;
+    final auth = ref.read(authRepositoryProvider);
+    final ticket = auth?.revision;
+    return _serialize(() async {
+      final store = ref.read(localStoreProvider);
+      final remote = ref.read(siteFavoritesProvider);
+      if (remote != null &&
+          requestedOwner.startsWith('javbus:user:') &&
+          kind != null) {
+        final items = await remote.fetch(kind);
+        if (owner != requestedOwner || auth?.revision != ticket) {
+          throw const CatalogFailure('账号状态已变化');
+        }
+        await store.replaceFavorites(kind, items, owner: requestedOwner);
+      }
+      final saved = {...await store.favorites(owner: requestedOwner)};
+      if (owner == requestedOwner && auth?.revision == ticket) {
+        state = AsyncData(saved);
+      }
+    });
+  }
+
+  Future<void> toggle(String id, {CatalogItem? item, bool? value}) {
+    final requestedOwner = owner;
+    final auth = ref.read(authRepositoryProvider);
+    final ticket = auth?.revision;
+    return _serialize(() async {
+      if (owner != requestedOwner || auth?.revision != ticket) {
+        throw StateError('Identity changed');
+      }
+      final current = await future;
+      if (owner != requestedOwner || auth?.revision != ticket) {
+        throw StateError('Identity changed');
+      }
+      final selected = value ?? !current.contains(id);
+      final summary = selected
+          ? item?.id == id
+                ? item
+                : await ref.read(catalogProvider).summary(id)
+          : null;
+      if (selected && isRemoteContentId(id) && summary == null) {
+        throw const CatalogFailure('资料未能保存，请重新打开详情后重试');
+      }
+      if (owner != requestedOwner || auth?.revision != ticket) {
+        throw StateError('Identity changed');
+      }
+      final remote = ref.read(siteFavoritesProvider);
+      if (remote != null && requestedOwner.startsWith('javbus:user:')) {
+        if (!isRemoteContentId(id)) {
+          throw const CatalogFailure('内容标识无效，无法写入站内收藏');
+        }
+        final entity = item?.id == id
+            ? item
+            : await ref.read(catalogProvider).summary(id);
+        if (entity == null) throw const CatalogFailure('内容资料未能读取，请重新打开详情');
+        await remote.set(entity, selected);
+        if (owner != requestedOwner || auth?.revision != ticket) {
+          throw const CatalogFailure('账号状态已变化');
+        }
+      }
+      await ref
+          .read(localStoreProvider)
+          .setFavorite(id, selected, owner: requestedOwner, summary: summary);
+      final updated = {...current};
+      if (selected) {
+        updated.add(id);
+      } else {
+        updated.remove(id);
+      }
+      if (owner == requestedOwner && auth?.revision == ticket) {
+        state = AsyncData(updated);
+      }
+    });
+  }
+
+  Future<void> observe(CatalogItem item) {
+    final requestedOwner = owner;
+    final auth = ref.read(authRepositoryProvider);
+    if (auth?.verified != true || !requestedOwner.startsWith('javbus:user:')) {
+      return Future.value();
+    }
+    final ticket = auth!.revision;
+    return _serialize(() async {
+      auth.check(ticket);
+      final current = await future;
+      final info = item.movieInfo;
+      final states = <String, bool>{};
+      if (info?.favoriteOwner == requestedOwner &&
+          info?.favoriteRevision == auth.client.favoriteRevision &&
+          auth.client.favoriteWrites == 0) {
+        states.addAll(info!.siteFavorites);
+      }
+      if (item.isRemoteActress || item.isRemotePost) {
+        states[item.id] = await ref.read(siteFavoritesProvider)!.status(item);
+      }
+      if (states.isEmpty) return;
+      auth.check(ticket);
+      if (owner != requestedOwner) return;
+      final updated = {...current};
+      final entities = {
+        item.id: item,
+        for (final actor in info?.actresses ?? <CatalogItem>[]) actor.id: actor,
+      };
+      for (final e in states.entries) {
+        auth.check(ticket);
+        await ref
+            .read(localStoreProvider)
+            .setFavorite(
+              e.key,
+              e.value,
+              owner: requestedOwner,
+              summary: entities[e.key],
+            );
+        e.value ? updated.add(e.key) : updated.remove(e.key);
+      }
+      if (owner == requestedOwner && auth.revision == ticket) {
+        state = AsyncData(updated);
+      }
+    });
+  }
+}
+
+enum SearchScope { library, forum }
+
+final historyProvider =
+    NotifierProvider<HistoryController, Map<SearchScope, List<String>>>(
+      HistoryController.new,
+    );
+
+class HistoryController extends Notifier<Map<SearchScope, List<String>>> {
+  @override
+  Map<SearchScope, List<String>> build() => {
+    for (final scope in SearchScope.values)
+      scope:
+          ref
+              .read(preferencesProvider)
+              .getStringList('history.${scope.name}') ??
+          [],
+  };
+  Future<void> _pending = Future.value();
+  Future<void> remember(SearchScope scope, String term) =>
+      _write(scope, term.trim());
+  Future<void> clear(SearchScope scope) => _write(scope, null);
+  Future<void> _write(SearchScope scope, String? term) {
+    final operation = _pending.then((_) async {
+      if (term != null && term.isEmpty) return;
+      final list = term == null
+          ? <String>[]
+          : [
+              term,
+              ...state[scope]!.where((entry) => entry != term),
+            ].take(20).toList();
+      await ref
+          .read(preferencesProvider)
+          .setStringList('history.${scope.name}', list);
+      state = {...state, scope: list};
+    });
+    _pending = operation.catchError((Object _) {});
+    return operation;
+  }
+}

@@ -1,0 +1,209 @@
+import '../../shared/data/catalog.dart';
+import '../../shared/data/forum_models.dart';
+import '../library/javbus_client.dart';
+import '../auth/auth_repository.dart';
+import 'forum_read_repository.dart';
+import 'javbus_forum_parser.dart';
+
+class JavbusForumRepository implements ForumReadRepository {
+  JavbusForumRepository(this.client, {this.auth});
+  final AuthRepository? auth;
+  Future<void> _ready() async {
+    final current = auth;
+    if (current != null && current.user != null && !current.verified) {
+      await current.verify();
+    }
+  }
+
+  final JavbusClient client;
+  final _recent = <String, CatalogItem>{};
+  final _pending = <Uri, Future<JavbusPage>>{};
+  String? _owner;
+  Duration? _timeOffset;
+  void _scope() {
+    if (_owner != client.accountOwner) {
+      _owner = client.accountOwner;
+      _recent.clear();
+      _pending.clear();
+      _timeOffset = null;
+    }
+  }
+
+  Future<JavbusPage> _get(Uri uri) async {
+    await _ready();
+    _scope();
+    final existing = _pending[uri];
+    if (existing != null) return existing;
+    late final Future<JavbusPage> request;
+    request = client.get(uri).whenComplete(() {
+      if (identical(_pending[uri], request)) _pending.remove(uri);
+    });
+    return _pending[uri] = request;
+  }
+
+  void _keep(CatalogItem item) {
+    _scope();
+    _recent.remove(item.id);
+    _recent[item.id] = item;
+    while (_recent.length > 128) {
+      _recent.remove(_recent.keys.first);
+    }
+  }
+
+  @override
+  CatalogItem? find(String id) {
+    _scope();
+    return _recent[id];
+  }
+
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async {
+    if (query.kind != ContentKind.post) throw const CatalogFailure('论坛列表类型无效');
+    if (query.keyword.trim().isNotEmpty) return _search(query, page, pageUrl);
+    final board = query.board;
+    if (board == null) {
+      throw const CatalogFailure('该论坛列表尚未接入');
+    }
+    final type = JavbusForumParser.typeId(board, query.filter);
+    final uri =
+        pageUrl ??
+        (page == 0
+            ? Uri.parse('$javbusOrigin/forum/forum.php').replace(
+                queryParameters: {
+                  'mod': 'forumdisplay',
+                  'fid': '${board.id}',
+                  'orderby': query.order == ForumOrder.published
+                      ? 'dateline'
+                      : 'lastpost',
+                  if (type != null) ...{'filter': 'typeid', 'typeid': type},
+                },
+              )
+            : throw const CatalogFailure('缺少论坛下一页信息，请刷新'));
+    if (!JavbusForumParser.matchesBoard(uri, query)) {
+      throw const CatalogFailure('分页地址与当前板块不匹配');
+    }
+    final result = JavbusForumParser.listing(await _get(uri), query, page);
+    for (final item in result.items) {
+      _keep(item);
+    }
+    return result;
+  }
+
+  Future<ContentPage> _search(FeedQuery query, int page, Uri? pageUrl) async {
+    JavbusPage response;
+    if (page == 0) {
+      final start = await client.get(
+        Uri.parse('$javbusOrigin/forum/search.php?mod=forum'),
+      );
+      JavbusForumParser.check(start);
+      final form = start.document.querySelector(
+        'form#scform,form[action*="search.php"]',
+      );
+      final action = form?.attributes['action'];
+      if (form == null || action == null) {
+        throw const CatalogFailure('未能读取论坛搜索表单，请重试');
+      }
+      final target = start.uri.resolve(action);
+      if (!JavbusClient.isSiteUri(target) ||
+          target.path != '/forum/search.php' ||
+          target.queryParameters['mod'] != 'forum') {
+        throw const CatalogFailure('论坛搜索地址异常');
+      }
+      final fields = <String, String>{'srchtxt': query.keyword.trim()};
+      for (final input in form.querySelectorAll('input[type="hidden"][name]')) {
+        final name = input.attributes['name']!;
+        if (['formhash'].contains(name)) {
+          fields[name] = input.attributes['value'] ?? '';
+        }
+      }
+      if (fields['formhash']?.isNotEmpty != true) {
+        throw const CatalogFailure('论坛搜索表单已失效，请重试');
+      }
+      final flag = form
+          .querySelector('[name="searchsubmit"]')
+          ?.attributes['value'];
+      fields['searchsubmit'] = flag?.isNotEmpty == true ? flag! : 'yes';
+      response = await client.post(target, fields, referer: start.uri);
+      if (!JavbusForumParser.matchesSearch(response.uri)) {
+        JavbusForumParser.check(response);
+        final raw = RegExp(
+          r'''(?:location(?:\.href)?\s*=|location\.replace\()\s*['"]([^'"]+)''',
+        ).firstMatch(response.source ?? '')?.group(1);
+        final next = raw == null
+            ? null
+            : response.uri.resolve(raw.replaceAll('&amp;', '&'));
+        if (next != null && JavbusForumParser.matchesSearch(next)) {
+          response = await client.get(next);
+        }
+      }
+    } else {
+      if (pageUrl == null || !JavbusForumParser.matchesSearch(pageUrl)) {
+        throw const CatalogFailure('搜索分页已失效，请重新搜索');
+      }
+      response = await client.get(pageUrl);
+    }
+    final result = JavbusForumParser.search(
+      response,
+      page,
+      searchId: pageUrl?.queryParameters['searchid'],
+    );
+    for (final item in result.items) {
+      _keep(item);
+    }
+    return result;
+  }
+
+  @override
+  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) async {
+    if (pid != null && !RegExp(r'^[1-9]\d*$').hasMatch(pid)) {
+      throw const CatalogFailure('目标楼层标识无效');
+    }
+    final canonical = JavbusForumParser.threadUri(id);
+    final uri = pid == null
+        ? pageUrl ?? canonical
+        : Uri.parse('$javbusOrigin/forum/forum.php').replace(
+            queryParameters: {
+              'mod': 'redirect',
+              'goto': 'findpost',
+              'ptid': canonical.queryParameters['tid']!,
+              'pid': pid,
+            },
+          );
+    if (pid == null && JavbusForumParser.postId(uri) != id) {
+      throw const CatalogFailure('楼层分页与当前帖子不匹配');
+    }
+    final result = JavbusForumParser.thread(
+      await _get(uri),
+      id,
+      timeOffset: _timeOffset,
+    );
+    if (uri.queryParameters['authorid'] !=
+        result.uri.queryParameters['authorid']) {
+      throw const CatalogFailure('网站未确认楼主筛选，已有内容已保留');
+    }
+    _timeOffset = result.timeOffset;
+    _keep(result.item);
+    return ForumThreadPage(
+      result.item,
+      result.floors,
+      next: result.next,
+      uri: result.uri,
+      serverTime: result.serverTime,
+      timeOffset: _timeOffset,
+      authorOnly: result.authorOnly,
+    );
+  }
+
+  @override
+  Future<ForumCommentPage> comments(String id, String pid, Uri pageUrl) async {
+    await _ready();
+    if (!JavbusForumParser.matchesComments(pageUrl, id, pid)) {
+      throw const CatalogFailure('点评分页与当前楼层不匹配');
+    }
+    return JavbusForumParser.comments(
+      await client.get(pageUrl, referer: JavbusForumParser.threadUri(id)),
+      id,
+      pid,
+    );
+  }
+}

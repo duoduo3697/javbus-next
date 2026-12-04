@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LaunchTheme" parent="LaunchThemeBase">
+        <item name="android:windowSplashScreenBackground">@color/jnext_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/jnext_splash_start</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>

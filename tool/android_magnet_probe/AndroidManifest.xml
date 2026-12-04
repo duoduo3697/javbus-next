@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jnext.magnetprobe">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
+    <!-- Test-only receiver: deliberately no INTERNET or storage permission. -->
+    <application android:label="JNext 链接验证" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+        <activity android:name=".ProbeActivity" android:label="链接验证 A" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="magnet" />
+            </intent-filter>
+        </activity>
+        <activity-alias android:name=".ProbeAlternative" android:targetActivity=".ProbeActivity" android:label="链接验证 B" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="magnet" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

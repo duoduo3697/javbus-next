@@ -1,0 +1,304 @@
+import 'package:sqflite/sqflite.dart';
+
+import 'dart:convert';
+
+import 'catalog.dart';
+
+abstract interface class LocalStore {
+  Future<Set<String>> favorites({String owner = 'javbus:guest'});
+  Future<void> setFavorite(
+    String id,
+    bool value, {
+    String owner = 'javbus:guest',
+    CatalogItem? summary,
+  });
+  Future<void> replaceFavorites(
+    ContentKind kind,
+    List<CatalogItem> items, {
+    required String owner,
+  });
+  Future<Map<String, String>> records(String prefix);
+  Future<void> writeRecord(String key, String? data);
+  Future<Map<String, String>> listDrafts(String prefix);
+  Future<List<String>> history(String kind);
+  Future<void> visit(String id, String kind, {CatalogItem? summary});
+  Future<void> removeHistory(String kind, {String? id});
+  Future<String?> readDraft(String key);
+  Future<void> writeDraft(String key, String? data);
+}
+
+/// Account-scoped favorites, drafts and reading records. Opening remains lazy.
+class SqliteLocalStore implements LocalStore {
+  Future<Database>? _database;
+  Future<Database> get _db => _database ??= _open();
+  Future<Database> _open() async => openDatabase(
+    '${await getDatabasesPath()}/jnext.db',
+    version: 3,
+    onUpgrade: (db, old, _) async {
+      if (old < 2) await _createForumTables(db);
+      if (old < 3) await _createProfileTables(db);
+    },
+    onCreate: (db, _) async {
+      await db.execute(
+        'CREATE TABLE favorites (owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner, id))',
+      );
+      await _createForumTables(db);
+      await _createProfileTables(db);
+    },
+  );
+  Future<void> _createProfileTables(Database db) async {
+    await db.execute(
+      'CREATE TABLE feature_data (key TEXT PRIMARY KEY, data TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE history (id TEXT NOT NULL, kind TEXT NOT NULL, visited INTEGER NOT NULL, PRIMARY KEY(kind, id))',
+    );
+    await db.execute(
+      'CREATE INDEX history_time ON history(kind, visited DESC)',
+    );
+  }
+
+  @override
+  Future<Map<String, String>> records(String prefix) async => {
+    for (final row in await (await _db).query(
+      'feature_data',
+      where: 'substr(key, 1, ?) = ?',
+      whereArgs: [prefix.length, prefix],
+    ))
+      row['key']! as String: row['data']! as String,
+  };
+  @override
+  Future<void> writeRecord(String key, String? data) async {
+    final db = await _db;
+    if (data == null) {
+      await db.delete('feature_data', where: 'key = ?', whereArgs: [key]);
+    } else {
+      await db.insert('feature_data', {
+        'key': key,
+        'data': data,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  @override
+  Future<Map<String, String>> listDrafts(String prefix) async => {
+    for (final row in await (await _db).query(
+      'drafts',
+      where: 'substr(key, 1, ?) = ?',
+      whereArgs: [prefix.length, prefix],
+    ))
+      row['key']! as String: row['data']! as String,
+  };
+  @override
+  Future<List<String>> history(String kind) async => (await (await _db).query(
+    'history',
+    columns: ['id'],
+    where: 'kind = ?',
+    whereArgs: [kind],
+    orderBy: 'visited DESC, rowid DESC',
+    limit: 500,
+  )).map((row) => row['id']! as String).toList();
+  @override
+  Future<void> visit(String id, String kind, {CatalogItem? summary}) async {
+    await (await _db).transaction((db) async {
+      await _saveSummary(db, summary);
+      await db.insert('history', {
+        'id': id,
+        'kind': kind,
+        'visited': DateTime.now().microsecondsSinceEpoch,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await db.rawDelete(
+        'DELETE FROM history WHERE kind = ? AND id NOT IN (SELECT id FROM history WHERE kind = ? ORDER BY visited DESC, rowid DESC LIMIT 500)',
+        [kind, kind],
+      );
+      await _pruneSummaries(db);
+    });
+  }
+
+  @override
+  Future<void> removeHistory(String kind, {String? id}) async {
+    await (await _db).transaction((db) async {
+      await db.delete(
+        'history',
+        where: id == null ? 'kind = ?' : 'kind = ? AND id = ?',
+        whereArgs: [kind, ?id],
+      );
+      await _pruneSummaries(db);
+    });
+  }
+
+  Future<void> _createForumTables(Database db) async {
+    await db.execute(
+      'CREATE TABLE drafts (key TEXT PRIMARY KEY, data TEXT NOT NULL)',
+    );
+  }
+
+  @override
+  Future<String?> readDraft(String key) async {
+    final rows = await (await _db).query(
+      'drafts',
+      where: 'key = ?',
+      whereArgs: [key],
+    );
+    return rows.isEmpty ? null : rows.first['data'] as String;
+  }
+
+  @override
+  Future<void> writeDraft(String key, String? data) async {
+    final db = await _db;
+    if (data == null) {
+      await db.transaction((txn) async {
+        await txn.delete('drafts', where: 'key = ?', whereArgs: [key]);
+        await txn.delete(
+          'feature_data',
+          where: 'key = ?',
+          whereArgs: ['forum-pending/$key'],
+        );
+      });
+    } else {
+      await db.insert('drafts', {
+        'key': key,
+        'data': data,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  @override
+  Future<Set<String>> favorites({String owner = 'javbus:guest'}) async =>
+      (await (await _db).query(
+        'favorites',
+        columns: ['id'],
+        where: 'owner = ?',
+        whereArgs: [owner],
+      )).map((row) => row['id']! as String).toSet();
+  @override
+  Future<void> setFavorite(
+    String id,
+    bool value, {
+    String owner = 'javbus:guest',
+    CatalogItem? summary,
+  }) async {
+    await (await _db).transaction((db) async {
+      if (value) {
+        await db.insert('favorites', {
+          'owner': owner,
+          'id': id,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      } else {
+        await db.delete(
+          'favorites',
+          where: 'owner = ? AND id = ?',
+          whereArgs: [owner, id],
+        );
+        await db.delete(
+          'feature_data',
+          where: 'key = ?',
+          whereArgs: ['favorite-time/$owner/$id'],
+        );
+      }
+      await _saveSummary(db, summary, favoriteOwner: value ? owner : null);
+      await _pruneSummaries(db);
+    });
+  }
+
+  @override
+  Future<void> replaceFavorites(
+    ContentKind kind,
+    List<CatalogItem> items, {
+    required String owner,
+  }) async {
+    final prefix = kind == ContentKind.movie
+        ? 'javbus:movie:'
+        : kind == ContentKind.actress
+        ? 'javbus:actress:'
+        : 'javbus:post:';
+    if (!owner.startsWith('javbus:user:') ||
+        items.any((i) => i.kind != kind || !i.id.startsWith(prefix))) {
+      throw ArgumentError('Invalid favorite ownership');
+    }
+    await (await _db).transaction((db) async {
+      await db.delete(
+        'favorites',
+        where: 'owner = ? AND substr(id, 1, ?) = ?',
+        whereArgs: [owner, prefix.length, prefix],
+      );
+      final batch = db.batch();
+      final timePrefix = 'favorite-time/$owner/$prefix';
+      batch.delete(
+        'feature_data',
+        where: 'substr(key, 1, ?) = ?',
+        whereArgs: [timePrefix.length, timePrefix],
+      );
+      for (final item in items) {
+        batch.insert('favorites', {
+          'owner': owner,
+          'id': item.id,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await _saveSummary(db, item, batch: batch, favoriteOwner: owner);
+      }
+      await batch.commit(noResult: true);
+      await _pruneSummaries(db);
+    });
+  }
+
+  Future<void> _saveSummary(
+    DatabaseExecutor db,
+    CatalogItem? item, {
+    Batch? batch,
+    String? favoriteOwner,
+  }) async {
+    if (item == null || !item.isRemote) return;
+    // Collection dates belong to an account, never to a shared content summary.
+    if (favoriteOwner != null && item.collectedAt != null) {
+      final values = <String, Object?>{
+        'key': 'favorite-time/$favoriteOwner/${item.id}',
+        'data': item.collectedAt,
+      };
+      if (batch != null) {
+        batch.insert(
+          'feature_data',
+          values,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } else {
+        await db.insert(
+          'feature_data',
+          values,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    }
+    final values = <String, Object?>{
+      'key': 'catalog-summary/${item.id}',
+      'data': jsonEncode({
+        'title': item.title,
+        'subtitle': item.subtitle,
+        'page': item.pageUrl,
+        'cover': item.coverUrl,
+        'board': item.board?.id,
+      }),
+    };
+    if (batch != null) {
+      batch.insert(
+        'feature_data',
+        values,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } else {
+      await db.insert(
+        'feature_data',
+        values,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+  }
+
+  Future<void> _pruneSummaries(DatabaseExecutor db) async {
+    await db.execute(
+      "DELETE FROM feature_data WHERE substr(key, 1, 16) = 'catalog-summary/' AND substr(key, 17) NOT IN (SELECT id FROM history UNION SELECT id FROM favorites)",
+    );
+    await db.execute(
+      "DELETE FROM feature_data WHERE substr(key, 1, 14) = 'forum-reading/' AND substr(key, 15) NOT IN (SELECT id FROM history WHERE kind = 'post')",
+    );
+  }
+}

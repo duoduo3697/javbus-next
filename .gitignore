@@ -1,0 +1,97 @@
+# 本地交接原件，公开素材经确认后单独迁入。
+/movie-community-handoff-20261103/
+/j-icons-c-final-20261104/
+
+# 系统与 Flutter 生成文件
+.DS_Store
+.dart_tool/
+.flutter-plugins-dependencies
+/.fvm/
+/build/
+/coverage/
+/android/.gradle/
+/ios/Pods/
+/ios/.symlinks/
+/ios/Flutter/ephemeral/
+
+# 本地环境和签名
+.env
+.env.*
+!.env.example
+local.properties
+key.properties
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.pem
+*.key
+*.p8
+
+# 本地验收截图、抓包、日志与安装产物
+/docs/screenshots/
+/local-private/
+*.har
+*.log
+*.apk
+*.aab
+*.ipa
+
+# 已结束的一次性积分实验。
+/tool/native_daily_boundary_probe.dart
+/tool/collect_daily_probe.py
+
+.idea/
+*.iml
+
+# 本机 AI 工具和开发上下文
+/.agents/
+/.impeccable/
+/PRODUCT.md
+
+# 账号诊断、开发复核脚本仅在本机保留
+/tool/native_*.dart
+/tool/*_review.dart
+
+# 历史调研、实验和验收记录仅在本机保留
+/docs/access-protection.md
+/docs/account-live-validation.md
+/docs/activation-validation.md
+/docs/avatar-submission-validation.md
+/docs/bootstrap-validation.md
+/docs/daily-boundary-experiment.md
+/docs/daily-check-validation.md
+/docs/forum-entry-research.md
+/docs/forum-favorites-validation.md
+/docs/forum-live-validation.md
+/docs/forum-mock-validation.md
+/docs/forum-time-response-validation.md
+/docs/forum-ui-refresh-validation.md
+/docs/forum-ui-refresh.md
+/docs/forum-write-validation.md
+/docs/four-entry-refresh-validation.md
+/docs/four-entry-refresh.md
+/docs/launcher-icon-validation.md
+/docs/library-live-validation.md
+/docs/library-resources-validation.md
+/docs/library-taxonomy-validation.md
+/docs/mock-data.md
+/docs/my-business-research.md
+/docs/my-content-validation.md
+/docs/native-access-validation.md
+/docs/notice-read-research.md
+/docs/notifications-live-validation.md
+/docs/open-source-preparation.md
+/docs/post-detail-follow-up-research.md
+/docs/post-detail-tools-design.md
+/docs/post-detail-tools-validation.md
+/docs/profile-mock-validation.md
+/docs/profile-ui-refresh-validation.md
+/docs/profile-ui-refresh.md
+/docs/quotes-vendors-validation.md
+/docs/site-research.md
+/docs/startup-motion-validation.md
+/docs/startup-ui-validation.md
+/docs/ui-copy-cleanup.md
+/docs/ui-tooling.md
+/docs/update-live-validation.md

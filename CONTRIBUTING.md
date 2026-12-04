@@ -1,0 +1,51 @@
+# 贡献指南
+
+JNext 使用 Flutter / Dart。产品边界见 [产品范围](docs/product-scope.md)，界面与业务规则见 [DESIGN.md](DESIGN.md)、[UI 规范](docs/ui-guidelines.md) 和 [开发规范](docs/development-guidelines.md)。当前实现及已知限制见 [接入状态](docs/remaining-integration-status.md)。
+
+## 环境与运行
+
+使用 `.flutter-version` 指定的 Flutter 3.50.0 / Dart 3.14.0，以及 Android SDK 和兼容 JDK；CI 使用 Java 25。Android 最低为 API 24。iOS 构建需要 macOS 与 Xcode，目前尚未完成 iOS 验收。
+
+```sh
+flutter pub get --enforce-lockfile
+flutter run -t lib/main.dart -d <android-device-id>
+```
+
+普通入口包含 ZIP 首次激活，使用方式见 [安装说明](docs/installation.md)。演示 App 已移除；协议与界面回归使用 `test/` 下的虚构夹具和显式注入的测试替身。依赖版本以 `pubspec.lock` 为准，不随功能改动顺带升级依赖。
+
+## 检查与 PR
+
+```sh
+dart format --output=none --set-exit-if-changed lib test tool
+flutter analyze
+flutter test
+flutter build apk --debug
+```
+
+激活的两项正向测试需要从仓库外通过环境变量 `JNEXT_ACTIVATION_TEST_CODE` 提供口令；未提供时明确跳过。不要将明文口令写入测试、CI 或说明。测试 ZIP 使用独立的虚构测试密码，仍随源码保留。
+
+- 从最新 `main` 建立短分支并通过 PR 提交，默认 squash merge；自动化工作分支默认 `codex/<description>`。提交标题采用 `type(scope): summary`。
+- 说明具体问题、行为变化、适用检查和未验证项。功能改动按风险覆盖测试，避免无关格式化或依赖升级。CI 结果必须对应本次提交。
+- UI 改动检查手机和平板、横竖屏与浅深主题，提供脱敏的实际渲染结果，注明构建、设备及字体缩放。Mock、真实读取、真实提交和完整验收分别报告。
+- 纯文档改动检查链接、示例、差异和事实一致性，无代码变化不重复 Flutter 构建及全量测试。
+- 真实站点写入仅在维护者授权的目标范围内进行，不为验收联系其他用户或修改账号凭据。使用自然、相关的论坛内容；不要公开账号资料或私人截图。
+
+## 打包与分发
+
+```sh
+flutter build apk -t lib/main.dart --release --target-platform android-arm64
+```
+
+输出为 `build/app/outputs/flutter-apk/app-release.apk`。当前版本 `0.1.1+2` 使用本机 debug／测试签名，正式签名尚未固定；自行编译不等同正式发布。
+
+源码和安装包统一在 [javbus-next](https://github.com/duoduo3697/javbus-next) 管理，APK 与 SHA-256 校验文件附在该仓库的 [Releases](https://github.com/duoduo3697/javbus-next/releases)。App 匿名读取该仓库的 `releases/latest`，APK 下载地址也限定同一仓库；不内置 GitHub 令牌，不携带站点会话。
+
+正式发布须经维护者确认，发布时核对匿名 API 和附件下载。当前可用性见 [安装说明](docs/installation.md)。
+
+覆盖更新保持包名 `io.github.jnext`、签名一致且 versionCode 递增。发布前核对版本、ABI、包长度与 SHA-256，发布后核对匿名访问、校验及安装。不要静默替换已验收版本的附件，也不以卸载、清数据或强制降级解决升级问题。私钥、签名文件和密码保存在仓库外。
+
+## 许可与公开资料
+
+贡献的项目自有代码遵循 [JNext 自定义源码许可](LICENSE)。第三方代码与素材保留各自适用的许可、版权和来源声明，早期已授出的权限不追溯撤回。
+
+仓库只提交构建所需源码、资源、虚构测试夹具及公共协作规范。本地 AI 工具、个人开发上下文、诊断脚本、历史调研、抓包、日志和真实截图不进入版本控制；新增公开素材需确认来源与再分发权限。

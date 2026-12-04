@@ -1,0 +1,383 @@
+import 'package:html/dom.dart';
+
+import '../../shared/data/catalog.dart';
+import '../auth/auth_repository.dart';
+import '../library/javbus_client.dart';
+import 'javbus_forum_parser.dart';
+import 'javbus_forum_write_repository.dart';
+
+class ForumFavorite {
+  const ForumFavorite(this.item, this.favid, this.deleteUri);
+  final CatalogItem item;
+  final String favid;
+  final Uri deleteUri;
+}
+
+class ForumFavoritePage {
+  const ForumFavoritePage(this.items, this.next);
+  final List<ForumFavorite> items;
+  final Uri? next;
+}
+
+abstract final class ForumFavoritesParser {
+  static bool matchesList(Uri u, String uid) {
+    final p = u.queryParameters;
+    return JavbusClient.isSiteUri(u) &&
+        u.path == '/forum/home.php' &&
+        p['mod'] == 'space' &&
+        p['do'] == 'favorite' &&
+        (p['uid'] == null ? p['view'] == 'me' : p['uid'] == uid) &&
+        (p['type'] == null || {'all', 'thread'}.contains(p['type'])) &&
+        (p['page'] == null || RegExp(r'^[1-9]\d*$').hasMatch(p['page']!));
+  }
+
+  static bool action(Uri u, {String? tid, String? favid}) {
+    final p = u.queryParameters;
+    final allowed = favid == null
+        ? {
+            'mod',
+            'ac',
+            'type',
+            'id',
+            'spaceuid',
+            'handlekey',
+            'infloat',
+            'inajax',
+            'formhash',
+          }
+        : {
+            'mod',
+            'ac',
+            'op',
+            'favid',
+            'type',
+            'handlekey',
+            'infloat',
+            'inajax',
+          };
+    return JavbusClient.isSiteUri(u) &&
+        p.keys.every(allowed.contains) &&
+        u.path == '/forum/home.php' &&
+        p['mod'] == 'spacecp' &&
+        p['ac'] == 'favorite' &&
+        (favid != null
+            ? p['op'] == 'delete' &&
+                  p['favid'] == favid &&
+                  p['id'] == null &&
+                  (p['type'] == null || {'all', 'thread'}.contains(p['type']))
+            : p['op'] == null &&
+                  p['type'] == 'thread' &&
+                  p['id'] == tid &&
+                  p['favid'] == null);
+  }
+
+  static ForumFavoritePage listing(JavbusPage page, String uid) {
+    if (!matchesList(page.uri, uid) || page.status != 200) {
+      throw const CatalogFailure('收藏页面与当前账号不匹配，已有缓存已保留');
+    }
+    final d = page.document;
+    final container = d.querySelector('#favorite_ul');
+    final rows = container?.querySelectorAll('li[id^="fav_"]') ?? <Element>[];
+    if (rows.isEmpty &&
+        (container == null ||
+            container.children.isNotEmpty ||
+            container.text.trim().isNotEmpty) &&
+        !RegExp(r'还没有相关|還沒有相關|(?:没有|沒有|暂无|暫無).{0,16}(?:收藏|列表)')
+            .hasMatch(d.querySelector('.emp')?.text ?? '')) {
+      throw const CatalogFailure('无法确认帖子收藏列表，已有缓存已保留');
+    }
+    final result = <ForumFavorite>[];
+    for (final row in rows) {
+      final links = row.querySelectorAll('a[href]');
+      final threads = links
+          .where(
+            (a) =>
+                JavbusForumParser.postId(
+                  page.uri.resolve(a.attributes['href']!),
+                ) !=
+                null,
+          )
+          .toList();
+      if (threads.isEmpty) {
+        // The site's "all" list also includes board favorites. Never import or modify them.
+        if (links.any((a) {
+          final u = page.uri.resolve(a.attributes['href']!);
+          return JavbusClient.isSiteUri(u) &&
+              u.path == '/forum/forum.php' &&
+              u.queryParameters['mod'] == 'forumdisplay';
+        })) {
+          continue;
+        }
+        throw const CatalogFailure('有收藏条目无法识别，已有缓存已保留');
+      }
+      if (threads.length != 1) throw const CatalogFailure('帖子收藏条目不明确，已有缓存已保留');
+      final link = threads.single;
+      final uri = page.uri.resolve(link.attributes['href']!);
+      final id = JavbusForumParser.postId(uri)!;
+      final favid = RegExp(r'^fav_([1-9]\d*)$').firstMatch(row.id)?[1];
+      final delete = links
+          .where((a) => a.attributes['href']!.contains('op=delete'))
+          .firstOrNull;
+      final deleteUri = delete == null
+          ? null
+          : page.uri.resolve(delete.attributes['href']!);
+      final checkedId = row
+          .querySelector('input[name="favorite[]"]')
+          ?.attributes['value'];
+      final title = JavbusForumParser.text(link);
+      if (favid == null ||
+          title.isEmpty ||
+          deleteUri == null ||
+          !action(deleteUri, favid: favid) ||
+          (checkedId != null && checkedId != favid)) {
+        throw const CatalogFailure('收藏标识不匹配，已有缓存已保留');
+      }
+      result.add(
+        ForumFavorite(
+          CatalogItem(
+            id: id,
+            kind: ContentKind.post,
+            title: title,
+            subtitle: '站内帖子收藏',
+            body: '',
+
+            pageUrl: JavbusForumParser.threadUri(id).toString(),
+            collectedAt: row
+                .querySelectorAll('span.xg1')
+                .map((e) => e.attributes['title'] ?? e.text.trim())
+                .where(
+                  (s) => RegExp(
+                    r'^\d{4}-\d{1,2}-\d{1,2}(?: \d{1,2}:\d{2}(?::\d{2})?)?$',
+                  ).hasMatch(s),
+                )
+                .firstOrNull,
+          ),
+          favid,
+          deleteUri,
+        ),
+      );
+    }
+    final current = int.parse(page.uri.queryParameters['page'] ?? '1');
+    final pagination = d.querySelectorAll('.pg a[href]');
+    Uri? next;
+    final explicit = pagination
+        .where(
+          (a) => a.classes.contains('nxt') || a.attributes['rel'] == 'next',
+        )
+        .firstOrNull;
+    if (explicit != null) {
+      next = page.uri.resolve(explicit.attributes['href']!);
+    } else {
+      final later = pagination
+          .map((a) => page.uri.resolve(a.attributes['href']!))
+          .where(
+            (u) =>
+                (int.tryParse(u.queryParameters['page'] ?? '') ?? 0) > current,
+          )
+          .toList();
+      next = later
+          .where(
+            (u) => int.tryParse(u.queryParameters['page'] ?? '') == current + 1,
+          )
+          .firstOrNull;
+      if (next == null && later.isNotEmpty) {
+        throw const CatalogFailure('收藏分页缺失，已有缓存已保留');
+      }
+    }
+    if (next != null &&
+        (!matchesList(next, uid) ||
+            (next.queryParameters['type'] ?? 'all') !=
+                (page.uri.queryParameters['type'] ?? 'all') ||
+            int.tryParse(next.queryParameters['page'] ?? '') != current + 1)) {
+      throw const CatalogFailure('收藏下一页超出当前账号或类别，已有缓存已保留');
+    }
+    return ForumFavoritePage(result, next);
+  }
+
+  static ({Uri uri, Map<String, String> fields}) form(
+    JavbusPage page, {
+    String? tid,
+    String? favid,
+  }) {
+    if (page.status != 200 || !action(page.uri, tid: tid, favid: favid)) {
+      throw const CatalogFailure('收藏表单地址不匹配');
+    }
+    final d = JavbusForumWriteParser.document(page);
+    final form = d
+        .querySelectorAll('form')
+        .where((f) => f.querySelector('input[name="formhash"]') != null)
+        .firstOrNull;
+    if (form == null) {
+      throw CatalogFailure(
+        JavbusForumWriteParser.message(d) ?? '网站未提供收藏表单，请重试',
+      );
+    }
+    final uri = page.uri.resolve(form.attributes['action'] ?? '');
+    if (form.attributes['method']?.toLowerCase() != 'post' ||
+        !action(uri, tid: tid, favid: favid)) {
+      throw const CatalogFailure('收藏提交目标不匹配');
+    }
+    final fields = <String, String>{};
+    final allowed = favid == null
+        ? {'formhash', 'favoritesubmit', 'handlekey', 'referer', 'description'}
+        : {'formhash', 'deletesubmit', 'handlekey', 'referer'};
+    for (final input in form.querySelectorAll('input[name]')) {
+      final name = input.attributes['name']!;
+      if (input.attributes.containsKey('disabled')) continue;
+      if (allowed.contains(name)) {
+        fields[name] = input.attributes['value'] ?? '';
+      }
+      if (name == 'id' && input.attributes['value'] != tid ||
+          name == 'favid' && input.attributes['value'] != favid) {
+        throw const CatalogFailure('收藏表单标识不一致');
+      }
+    }
+    final flag = favid == null ? 'favoritesubmit' : 'deletesubmit';
+    if (fields['formhash']?.isNotEmpty != true ||
+        fields[flag]?.isNotEmpty != true) {
+      throw const CatalogFailure('收藏表单已失效，请重新操作');
+    }
+    if (favid == null) fields['description'] = '';
+    // No user text, callbacks, checkbox groups or opaque navigation is persisted.
+    fields.remove('referer');
+    return (uri: uri, fields: fields);
+  }
+}
+
+class ForumFavorites {
+  const ForumFavorites(this.auth);
+  final AuthRepository auth;
+  static Uri get entry =>
+      Uri.parse('$javbusOrigin/forum/home.php?mod=space&do=favorite&view=me');
+
+  Stream<ForumFavorite> _read(int ticket) async* {
+    final uid = auth.user!.uid;
+    Uri? next = entry;
+    final visited = <Uri>{};
+    final ids = <String>{};
+    while (next != null) {
+      auth.check(ticket);
+      if (!visited.add(next) || visited.length > 1000) {
+        throw const CatalogFailure('收藏分页异常，已有缓存已保留');
+      }
+      final response = await auth.client.get(next);
+      auth.check(ticket);
+      final page = ForumFavoritesParser.listing(response, uid);
+      for (final row in page.items) {
+        if (!ids.add(row.item.id)) {
+          throw const CatalogFailure('站内存在重复收藏条目，请先在网站核对');
+        }
+        yield row;
+      }
+      next = page.next;
+    }
+  }
+
+  Future<List<CatalogItem>> fetch() async {
+    await auth.requireSession(fresh: true);
+    final ticket = auth.revision;
+    final result = await _read(ticket).map((r) => r.item).toList();
+    auth.check(ticket);
+    return result;
+  }
+
+  Future<ForumFavorite?> _find(String id, int ticket) async {
+    await for (final row in _read(ticket)) {
+      if (row.item.id == id) return row;
+    }
+    return null;
+  }
+
+  static Uri inspectUri(String id) => Uri.parse('$javbusOrigin/forum/home.php')
+      .replace(
+        queryParameters: {
+          'mod': 'spacecp',
+          'ac': 'favorite',
+          'type': 'thread',
+          'id': JavbusForumParser.tid(JavbusForumParser.threadUri(id))!,
+        },
+      );
+
+  Future<({bool selected, JavbusPage page})> _inspect(
+    String id,
+    int ticket,
+  ) async {
+    final uri = inspectUri(id);
+    final page = await auth.client.get(
+      uri,
+      referer: JavbusForumParser.threadUri(id),
+    );
+    auth.check(ticket);
+    if (!ForumFavoritesParser.action(
+          page.uri,
+          tid: uri.queryParameters['id'],
+        ) ||
+        page.uri.queryParameters.containsKey('formhash')) {
+      throw const CatalogFailure('收藏状态查询地址异常');
+    }
+    final message = JavbusForumWriteParser.message(
+      JavbusForumWriteParser.document(page),
+    );
+    if (message != null &&
+        RegExp(r'(?:您已收藏|已经收藏|已經收藏).*(?:重複|重复)').hasMatch(message)) {
+      return (selected: true, page: page);
+    }
+    ForumFavoritesParser.form(page, tid: uri.queryParameters['id']);
+    return (selected: false, page: page);
+  }
+
+  Future<bool> status(CatalogItem item) async {
+    await auth.requireSession();
+    final ticket = auth.revision;
+    return (await _inspect(item.id, ticket)).selected;
+  }
+
+  Future<void> set(CatalogItem item, bool selected) async {
+    final tid = JavbusForumParser.tid(JavbusForumParser.threadUri(item.id));
+    await auth.requireSession(fresh: true);
+    final ticket = auth.revision;
+    JavbusPage page;
+    ForumFavorite? before;
+    if (selected) {
+      final inspected = await _inspect(item.id, ticket);
+      if (inspected.selected) return;
+      page = inspected.page;
+    } else {
+      before = await _find(item.id, ticket);
+      if (before == null) return;
+      page = await auth.client.get(before.deleteUri, referer: entry);
+      auth.check(ticket);
+    }
+    final form = ForumFavoritesParser.form(
+      page,
+      tid: selected ? tid : null,
+      favid: selected ? null : before!.favid,
+    );
+    Object? failure;
+    String? message;
+    try {
+      final response = await auth.client.post(
+        form.uri,
+        form.fields,
+        referer: page.uri,
+      );
+      message = JavbusForumWriteParser.message(
+        JavbusForumWriteParser.document(response),
+      );
+    } on Object catch (e) {
+      failure = e;
+    }
+    auth.check(ticket);
+    // A lost acknowledgement is resolved by reads; a POST is never replayed.
+    final actual = await _inspect(item.id, ticket);
+    if (actual.selected != selected) {
+      throw CatalogFailure(
+        failure is CatalogFailure
+            ? failure.message
+            : message != null && !message.contains('成功')
+            ? message
+            : '站内收藏操作未确认，已有状态已保留，请稍后重试',
+      );
+    }
+  }
+}

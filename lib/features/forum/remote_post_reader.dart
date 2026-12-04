@@ -1,0 +1,1286 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme.dart';
+import '../../shared/data/catalog.dart';
+import '../../shared/data/forum_models.dart';
+import '../../shared/data/platform_actions.dart';
+import '../../shared/data/magnet_link.dart';
+import '../../shared/state/app_state.dart';
+import '../../shared/widgets/content_widgets.dart';
+import '../profile/profile_repository.dart';
+import '../profile/profile_widgets.dart';
+import 'forum_read_repository.dart';
+import 'forum_thread_controller.dart';
+import 'forum_images.dart';
+import 'forum_signature.dart';
+import 'forum_reply_action.dart';
+import 'forum_time.dart';
+import 'forum_magnets.dart';
+import 'post_magnet_sheet.dart';
+import 'javbus_forum_parser.dart';
+import 'forum_editor.dart';
+import 'forum_write_repository.dart';
+
+class RemotePostReader extends ConsumerStatefulWidget {
+  const RemotePostReader({super.key, required this.id, this.initialReplyId});
+  final String id;
+  final String? initialReplyId;
+  @override
+  ConsumerState<RemotePostReader> createState() => RemotePostReaderState();
+}
+
+class _Entry {
+  const _Entry(this.floor, this.block, this.content, {this.quote = const []});
+  final ForumReply floor;
+  final int block;
+  final ForumBlock? content;
+  final List<ForumBlock> quote;
+  String get key => '${floor.id}:$block';
+}
+
+class RemotePostReaderState extends ConsumerState<RemotePostReader>
+    with WidgetsBindingObserver {
+  CatalogItem? initialSummary;
+  late final store = ref.read(localStoreProvider);
+  late var reader = ForumThreadController(
+    ref.read(forumReadRepositoryProvider)!,
+    widget.id,
+  );
+  ForumThreadController? allReader;
+  (String, double)? allAnchor;
+  double allOffset = 0;
+  bool switching = false, openingMagnet = false;
+  bool get onlyAuthor => allReader != null;
+
+  void showMagnets() => showPostMagnets(
+    context,
+    collectForumMagnets(
+      reader.floors,
+      comments: {
+        for (final entry in reader.comments.entries)
+          entry.key: entry.value.items,
+      },
+    ),
+  );
+
+  Future<void> toggleAuthor() async {
+    if (switching || restoring) return;
+    timer?.cancel();
+    if (!onlyAuthor) _save();
+    final anchor = onlyAuthor ? allAnchor : _anchor();
+    final offset = scroll.hasClients ? scroll.offset : 0.0;
+    setState(() => switching = true);
+    ForumThreadController? candidate;
+    try {
+      if (!onlyAuthor) {
+        final uri = reader.authorOnly;
+        if (uri == null) throw const CatalogFailure('网站未提供楼主筛选入口');
+        // The native author view renumbers replies; retain only known original numbers.
+        candidate = ForumThreadController(
+          reader.repository,
+          widget.id,
+          originalFloorNumbers: {for (final f in reader.floors) f.id: f.floor},
+        );
+        await candidate.refresh(pageUrl: uri);
+        if (!mounted) {
+          candidate.dispose();
+          return;
+        }
+        if (candidate.error != null) throw candidate.error!;
+        if (candidate.current?.queryParameters['authorid'] !=
+            uri.queryParameters['authorid']) {
+          throw const CatalogFailure('网站未确认楼主筛选，已有内容已保留');
+        }
+        reader.removeListener(_changed);
+        allReader = reader;
+        allAnchor = anchor;
+        allOffset = offset;
+        reader = candidate;
+        candidate = null;
+      } else {
+        reader.removeListener(_changed);
+        reader.dispose();
+        reader = allReader!;
+        allReader = null;
+      }
+      reader.addListener(_changed);
+      keys.clear();
+      setState(() => restoring = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      if (scroll.hasClients) scroll.jumpTo(0);
+      if (!onlyAuthor) {
+        if (allAnchor != null) {
+          await _seek(allAnchor!.$1, allAnchor!.$2);
+        } else if (scroll.hasClients) {
+          scroll.jumpTo(allOffset.clamp(0, scroll.position.maxScrollExtent));
+        }
+      }
+    } on Object catch (error) {
+      candidate?.dispose();
+      if (mounted) {
+        inform(
+          context,
+          error is CatalogFailure ? error.message : '切换失败，已有内容已保留',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          switching = false;
+          restoring = false;
+        });
+      }
+    }
+  }
+
+  final scroll = ScrollController();
+  final viewport = GlobalKey();
+  final keys = <String, GlobalKey>{};
+  Timer? timer;
+  Timer? timeTimer;
+  final timeTicks = ValueNotifier(0);
+  bool timeVisible = false;
+  bool foreground = true;
+  bool restoring = true;
+  bool composing = false;
+  bool visited = false;
+  Future<void> writes = Future.value();
+  String get positionKey => 'forum-reading/${widget.id}';
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    foreground =
+        WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    initialSummary = ref.read(catalogProvider).find(widget.id);
+    scroll.addListener(_scroll);
+    reader.addListener(_changed);
+    unawaited(_start());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    timeVisible = TickerMode.valuesOf(context).enabled;
+    _updateTimeTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    _updateTimeTimer();
+  }
+
+  void _updateTimeTimer() {
+    timeTimer?.cancel();
+    if (!foreground || !timeVisible) return;
+    timeTicks.value++;
+    timeTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => timeTicks.value++,
+    );
+  }
+
+  Widget _timeLabel(String value, {bool onMuted = false}) =>
+      ValueListenableBuilder(
+        valueListenable: timeTicks,
+        builder: (context, _, _) {
+          final label = ForumTime.label(value, now: reader.siteNow);
+          return Semantics(
+            label: '$label，发布于${ForumTime.full(value)}',
+            excludeSemantics: true,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: onMuted
+                    ? context.theme.colors.foreground
+                    : context.theme.colors.mutedForeground,
+              ),
+            ),
+          );
+        },
+      );
+
+  Future<void> _start() async {
+    Map<String, dynamic>? saved;
+    try {
+      final raw = (await store.records(positionKey))[positionKey];
+      if (raw != null) saved = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      /* Fall back to the first page. */
+    }
+    if (!mounted) return;
+    Uri? uri;
+    final candidate = Uri.tryParse(
+      saved?['page'] is String ? saved!['page'] as String : '',
+    );
+    if (candidate != null && JavbusForumParser.postId(candidate) == widget.id) {
+      uri = candidate;
+    }
+    if (widget.initialReplyId != null) uri = null;
+    await reader.refresh(pageUrl: uri, pid: widget.initialReplyId);
+    if (!mounted) return;
+    final pid =
+        widget.initialReplyId ??
+        (saved?['pid'] is String ? saved!['pid'] as String : null);
+    if (pid != null && reader.floors.any((f) => f.id == pid)) {
+      final savedBlock = widget.initialReplyId == null && saved?['block'] is int
+          ? saved!['block'] as int
+          : -1;
+      // Old versions stored each signature block as a separate sliver row.
+      final block = savedBlock >= 100000 ? -3 : savedBlock;
+      await _seek(
+        '$pid:$block',
+        widget.initialReplyId == null && saved?['offset'] is num
+            ? (saved!['offset'] as num).toDouble()
+            : 0,
+      );
+    } else if (widget.initialReplyId != null) {
+      if (mounted && reader.item != null) {
+        inform(context, '目标楼层已删除或当前不可见，已打开站点返回的帖子页');
+      }
+    }
+    if (mounted) setState(() => restoring = false);
+  }
+
+  List<_Entry> _entries() => [
+    for (final floor in reader.floors) ...[
+      _Entry(floor, -1, null),
+      ..._contentEntries(floor, floor.content),
+      if (floor.signature.isNotEmpty) _Entry(floor, -3, null),
+      _Entry(floor, -2, null),
+    ],
+  ];
+
+  Iterable<_Entry> _contentEntries(
+    ForumReply floor,
+    List<ForumBlock> blocks,
+  ) sync* {
+    for (var i = 0; i < blocks.length;) {
+      var end = i + 1;
+      if (blocks[i].quoted) {
+        while (end < blocks.length &&
+            blocks[end].quoted &&
+            blocks[end].quoteId == blocks[i].quoteId) {
+          end++;
+        }
+      }
+      yield _Entry(
+        floor,
+        i,
+        blocks[i],
+        quote: blocks[i].quoted ? blocks.sublist(i, end) : const [],
+      );
+      i = end;
+    }
+  }
+
+  void _changed() {
+    final item = reader.item;
+    if (item != null && !visited) {
+      visited = true;
+      unawaited(
+        ref
+            .read(favoritesProvider.notifier)
+            .observe(item)
+            .catchError((Object _) {}),
+      );
+      unawaited(
+        store
+            .visit(widget.id, 'post', summary: item)
+            .then((_) {
+              if (mounted) {
+                ref.invalidate(browsingProvider('post'));
+                ref.invalidate(catalogSummaryProvider(widget.id));
+              }
+            })
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
+  void _scroll() {
+    if (restoring) return;
+    timer?.cancel();
+    timer = Timer(const Duration(milliseconds: 500), _save);
+    if (scroll.hasClients &&
+        scroll.position.extentAfter < 240 &&
+        reader.error == null) {
+      reader.more();
+    }
+  }
+
+  void _save() {
+    if (!scroll.hasClients ||
+        restoring ||
+        switching ||
+        onlyAuthor ||
+        reader.item == null) {
+      return;
+    }
+    final box = viewport.currentContext?.findRenderObject();
+    if (box is! RenderBox) return;
+    final top = box.localToGlobal(Offset.zero).dy,
+        bottom = top + box.size.height;
+    for (final entry in _entries()) {
+      final node = keys[entry.key]?.currentContext?.findRenderObject();
+      if (node is! RenderBox || !node.hasSize) continue;
+      final y = node.localToGlobal(Offset.zero).dy;
+      if (y + node.size.height <= top || y >= bottom) continue;
+      final uri = entry.floor.pageUri;
+      if (uri == null) return;
+      final page =
+          int.tryParse(uri.queryParameters['page'] ?? '') ??
+          int.tryParse(
+            RegExp(r'^/forum/thread-\d+-(\d+)-')
+                    .firstMatch(uri.path)
+                    ?.group(1) ??
+                '',
+          ) ??
+          1;
+      final value = jsonEncode({
+        'pid': entry.floor.id,
+        'block': entry.block,
+        'offset': math.max(0, top - y),
+        'page': JavbusForumParser.threadUri(widget.id, page: page).toString(),
+      });
+      writes = writes
+          .catchError((Object _) {})
+          .then((_) => store.writeRecord(positionKey, value));
+      unawaited(writes.catchError((Object _) {}));
+      return;
+    }
+  }
+
+  Future<void> _seek(String target, double offset) async {
+    for (var i = 0; i < 160; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !scroll.hasClients) return;
+      final ctx = keys[target]?.currentContext;
+      if (ctx != null && ctx.mounted) {
+        await Scrollable.ensureVisible(
+          ctx,
+          alignment: 0,
+          duration: Duration.zero,
+        );
+        if (mounted && ctx.mounted && scroll.hasClients) {
+          final box = ctx.findRenderObject();
+          final extra = box is RenderBox
+              ? offset.clamp(0, math.max(0, box.size.height - 1)).toDouble()
+              : 0.0;
+          scroll.jumpTo(
+            (scroll.offset + extra).clamp(0, scroll.position.maxScrollExtent),
+          );
+        }
+        return;
+      }
+      final next = (scroll.offset + scroll.position.viewportDimension * .8)
+          .clamp(0, scroll.position.maxScrollExtent);
+      if (next == scroll.offset) break;
+      scroll.jumpTo(next.toDouble());
+    }
+    if (mounted && scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timeTimer?.cancel();
+    timeTicks.dispose();
+    timer?.cancel();
+    _save();
+    reader.removeListener(_changed);
+    reader.dispose();
+    allReader?.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _link(String link) async {
+    if (isMagnetLink(link)) {
+      if (openingMagnet) return;
+      openingMagnet = true;
+      await openPostMagnet(context, ref, link);
+      openingMagnet = false;
+      return;
+    }
+    final uri = Uri.parse(link);
+    final id = JavbusForumParser.postId(uri);
+    if (id != null) {
+      context.push('/post/$id');
+      return;
+    }
+    try {
+      await ref.read(platformActionsProvider).openExternal(uri);
+    } catch (_) {
+      if (mounted) inform(context, '链接未能打开，请重试');
+    }
+  }
+
+  (String, double)? _anchor() {
+    final box = viewport.currentContext?.findRenderObject();
+    if (box is! RenderBox) return null;
+    final top = box.localToGlobal(Offset.zero).dy;
+    for (final entry in _entries()) {
+      final node = keys[entry.key]?.currentContext?.findRenderObject();
+      if (node is! RenderBox || !node.hasSize) continue;
+      final y = node.localToGlobal(Offset.zero).dy;
+      if (y + node.size.height > top && y < top + box.size.height) {
+        return (entry.key, math.max(0, top - y));
+      }
+    }
+    return null;
+  }
+
+  Future<void> _compose(
+    ForumWriteKind kind, {
+    ForumReply? floor,
+    ForumComment? comment,
+  }) async {
+    if (composing) return;
+    if (ref.read(forumWriteRepositoryProvider) == null) {
+      inform(
+        context,
+        kind == ForumWriteKind.reply ? '回复发布尚未接入，本轮仅支持浏览' : '点评发布尚未接入，本轮仅支持浏览',
+      );
+      return;
+    }
+    if (ref.read(profileProvider).asData?.value.signedIn != true) {
+      context.push('/me/login');
+      return;
+    }
+    final page =
+        floor?.pageUri ??
+        reader.current ??
+        JavbusForumParser.threadUri(widget.id);
+    final target = ForumWriteTarget(
+      postId: widget.id,
+      kind: kind,
+      page: page,
+      pid: floor?.id,
+      replyTo: comment?.author,
+      label: floor == null ? '当前主题' : '#${floor.floor ?? ''} ${floor.author}',
+    );
+    ForumSubmitResult? result;
+    setState(() => composing = true);
+    try {
+      final writer = ref.read(forumWriteRepositoryProvider)!;
+      final owner = ref.read(profileProvider).requireValue.owner;
+      final pending = await writer.pending(target.draftKey(owner));
+      final prepared = pending == null ? await writer.prepare(target) : null;
+      if (!mounted) return;
+      result = await showRemoteReplyEditor(
+        context,
+        target: target,
+        preparedForm: prepared,
+      );
+    } catch (e) {
+      if (mounted) {
+        final message = e is ForumWriteFailure
+            ? e.message
+            : e is CatalogFailure
+            ? e.message
+            : '站点权限暂未能核对，请重试';
+        inform(
+          context,
+          kind == ForumWriteKind.append &&
+                  RegExp(r'沒.*開啟|没.*开启|未.*開啟|未.*开启').hasMatch(message)
+              ? '网站暂未开放追评'
+              : message,
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => composing = false);
+    }
+    if (!mounted || result == null) return;
+    final submitted = result;
+    if (kind != ForumWriteKind.reply && !submitted.moderated && floor != null) {
+      final anchor = _anchor();
+      restoring = true;
+      try {
+        await reader.refreshFloor(floor.id, page);
+        if (mounted && anchor != null) await _seek(anchor.$1, anchor.$2);
+      } catch (_) {
+        if (mounted) inform(context, '已提交到网站，楼层暂未刷新，请稍后下拉刷新');
+      } finally {
+        restoring = false;
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          submitted.moderated
+              ? '已提交，等待网站审核'
+              : !submitted.draftCleared
+              ? '已发布，本地草稿暂未清理，请先核对帖子'
+              : switch (kind) {
+                  ForumWriteKind.reply => '回复已发布',
+                  ForumWriteKind.comment => '评论回复已发布',
+                  ForumWriteKind.append => '追评已发布',
+                },
+        ),
+        action:
+            kind == ForumWriteKind.reply &&
+                submitted.pid != null &&
+                submitted.page != null
+            ? SnackBarAction(
+                label: '查看新回复',
+                onPressed: () async {
+                  if (onlyAuthor) await toggleAuthor();
+                  if (!mounted) return;
+                  restoring = true;
+                  try {
+                    await reader.refresh(pageUrl: submitted.page);
+                    if (mounted) await _seek('${submitted.pid}:-1', 0);
+                  } finally {
+                    if (mounted) setState(() => restoring = false);
+                  }
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _floorMenu(ForumReply floor, {ForumComment? comment}) async {
+    final author = comment?.author ?? floor.author;
+    final authorId = comment == null ? floor.authorId : comment.authorId;
+    final time = comment == null ? floor.time : comment.time;
+    final ownFloor =
+        comment == null &&
+        floor.floor != 1 &&
+        floor.authorId != null &&
+        ref.read(profileProvider).asData?.value.owner ==
+            'javbus:user:${floor.authorId}';
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 480),
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  author,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${comment == null ? '第 ${floor.floor ?? "—"} 楼' : '楼层内回复'}'
+                  '${time == null ? '' : '\n${ForumTime.full(time)}'}',
+                ),
+              ),
+              ListTile(
+                leading: const Icon(FLucideIcons.reply),
+                title: const Text('回复这条评论'),
+                onTap: () => Navigator.pop(context, 'reply'),
+              ),
+              ListTile(
+                leading: const Icon(FLucideIcons.copy),
+                title: const Text('复制内容'),
+                onTap: () => Navigator.pop(context, 'copy'),
+              ),
+              if (authorId != null)
+                ListTile(
+                  leading: const Icon(FLucideIcons.user),
+                  title: const Text('查看作者空间'),
+                  onTap: () => Navigator.pop(context, 'space'),
+                ),
+              if (ownFloor)
+                ListTile(
+                  leading: const Icon(FLucideIcons.penLine),
+                  title: const Text('追评'),
+                  onTap: () => Navigator.pop(context, 'append'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'reply':
+        await _compose(ForumWriteKind.comment, floor: floor, comment: comment);
+      case 'copy':
+        await Clipboard.setData(
+          ClipboardData(text: comment?.body ?? floor.body),
+        );
+        if (mounted) inform(context, '内容已复制');
+      case 'space':
+        if (authorId != null) context.push('/space/javbus:user:$authorId');
+      case 'append':
+        await _compose(ForumWriteKind.append, floor: floor);
+    }
+  }
+
+  void _gallery(ForumImage selected, ForumReply floor) {
+    final images = [
+      ...floor.content,
+      ...floor.signature,
+      for (final c in reader.comments[floor.id]?.items ?? <ForumComment>[])
+        ...c.content,
+    ].map((b) => b.image).whereType<ForumImage>().toList();
+    final index = images.indexOf(selected);
+    if (index < 0) return;
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ForumImageGallery(
+          images: images,
+          referer: floor.pageUri!.toString(),
+          owner: ref.read(profileProvider).requireValue.owner,
+          initialIndex: index,
+        ),
+      ),
+    );
+  }
+
+  Widget _block(
+    ForumBlock block,
+    ForumReply floor, {
+    bool signature = false,
+    ForumComment? comment,
+    bool interactive = true,
+  }) {
+    final image = block.image;
+    Widget body = image != null
+        ? signature
+              ? ForumImageView(
+                  image: image,
+                  referer: floor.pageUri!.toString(),
+                  signature: true,
+                  onOpen: () => _gallery(image, floor),
+                )
+              : Semantics(
+                  button: true,
+                  label: '查看帖子图片',
+                  child: InkWell(
+                    onTap: () => _gallery(image, floor),
+                    onLongPress: signature
+                        ? null
+                        : () => _floorMenu(floor, comment: comment),
+                    child: ForumImageView(
+                      image: image,
+                      referer: floor.pageUri!.toString(),
+                    ),
+                  ),
+                )
+        : _ForumText(
+            spans: block.spans,
+            onLink: _link,
+            compact: signature,
+            quoted: block.quoted,
+            comment: comment != null,
+            onTap:
+                !interactive ||
+                    signature ||
+                    (floor.floor == 1 && comment == null)
+                ? null
+                : () => _compose(
+                    ForumWriteKind.comment,
+                    floor: floor,
+                    comment: comment,
+                  ),
+            onLongPress: !interactive || signature
+                ? null
+                : () => _floorMenu(floor, comment: comment),
+          );
+    return body;
+  }
+
+  Widget _quote(_Entry row, {ForumComment? comment}) => InkWell(
+    onTap: row.floor.floor == 1 && comment == null
+        ? null
+        : () => _compose(
+            ForumWriteKind.comment,
+            floor: row.floor,
+            comment: comment,
+          ),
+    onLongPress: () => _floorMenu(row.floor, comment: comment),
+    child: Container(
+      key: comment == null
+          ? ValueKey('quote-${row.floor.id}-${row.block}')
+          : null,
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.replySurface(context.theme),
+        border: Border(
+          left: BorderSide(color: context.theme.colors.primary, width: 2),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < row.quote.length; i++)
+            Padding(
+              key: comment == null && i > 0
+                  ? keys.putIfAbsent(
+                      '${row.floor.id}:${row.block + i}',
+                      GlobalKey.new,
+                    )
+                  : null,
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
+              child: _block(
+                row.quote[i],
+                row.floor,
+                comment: comment,
+                interactive: false,
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _comments(ForumReply floor) {
+    final state = reader.comments[floor.id]!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (state.items.isNotEmpty || state.next != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 24, top: 8),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+              decoration: BoxDecoration(
+                color: AppTheme.replySurface(context.theme),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final comment in state.items.take(state.visible))
+                    Padding(
+                      key: ValueKey('comment-${comment.id}'),
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: InkWell(
+                        onLongPress: () => _floorMenu(floor, comment: comment),
+                        onTap: () => _compose(
+                          ForumWriteKind.comment,
+                          floor: floor,
+                          comment: comment,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                ForumAvatar(
+                                  onTap: comment.authorId == null
+                                      ? null
+                                      : () => context.push(
+                                          '/space/javbus:user:${comment.authorId}',
+                                        ),
+                                  name: comment.author,
+                                  url: comment.avatarUrl,
+                                  referer: floor.pageUri!.toString(),
+                                  size: 24,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${comment.author}${comment.replyTo == null ? '' : ' 回复 ${comment.replyTo}'}',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color:
+                                          context.theme.colors.mutedForeground,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            for (final entry in _contentEntries(
+                              floor,
+                              comment.content,
+                            ))
+                              if (entry.quote.isNotEmpty)
+                                _quote(entry, comment: comment)
+                              else
+                                _block(entry.content!, floor, comment: comment),
+                            if (comment.content.isEmpty)
+                              Text(
+                                comment.body,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  height: 1.7,
+                                ),
+                              ),
+                            if (comment.time != null) ...[
+                              const SizedBox(height: 4),
+                              _timeLabel(comment.time!, onMuted: true),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (state.error != null)
+                    Text(
+                      state.error is CatalogFailure
+                          ? (state.error as CatalogFailure).message
+                          : '点评读取失败，已有内容已保留',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  if (state.hasMore)
+                    TextButton(
+                      key: ValueKey('more-comments-${floor.id}'),
+                      onPressed: state.loading
+                          ? null
+                          : () => reader.moreComments(floor.id),
+                      child: Text(
+                        state.loading
+                            ? '正在加载点评…'
+                            : state.error != null
+                            ? '点评加载失败，点击重试'
+                            : state.total == null
+                            ? '查看更多点评'
+                            : '查看更多点评 · 剩余 ${math.max(0, state.total! - state.visible)} 条',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _floorHeader(ForumReply floor) {
+    final colors = context.theme.colors;
+    return Column(
+      children: [
+        if (floor.floor != 1) Divider(height: 24, color: colors.border),
+        Row(
+          children: [
+            ForumAvatar(
+              onTap: floor.authorId == null
+                  ? null
+                  : () => context.push('/space/javbus:user:${floor.authorId}'),
+              name: floor.author,
+              url: floor.avatarUrl,
+              referer: floor.pageUri!.toString(),
+              size: 32,
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: InkWell(
+                onTap: floor.floor == 1
+                    ? null
+                    : () => _compose(ForumWriteKind.comment, floor: floor),
+                onLongPress: () => _floorMenu(floor),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    heightFactor: 1,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          floor.author,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (floor.time != null) _timeLabel(floor.time!),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (floor.floor == 1)
+              Text('楼主', style: TextStyle(fontSize: 11, color: colors.primary)),
+            if (floor.floor != null) ...[
+              const SizedBox(width: 10),
+              Text(
+                '#${floor.floor}',
+                style: TextStyle(fontSize: 11, color: colors.mutedForeground),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: reader,
+    builder: (context, _) {
+      final item = reader.item;
+      if (item == null) {
+        return Center(
+          child: reader.loading
+              ? const CircularProgressIndicator()
+              : StatusView(
+                  message: reader.error is CatalogFailure
+                      ? (reader.error as CatalogFailure).message
+                      : '帖子读取失败',
+                  action: (reader.error?.toString().contains('登录') ?? false)
+                      ? '登录'
+                      : '重试',
+                  onAction: (reader.error?.toString().contains('登录') ?? false)
+                      ? () => context.push('/me/login')
+                      : () => reader.retry(),
+                ),
+        );
+      }
+      final rows = _entries(), colors = context.theme.colors;
+      final views =
+          (item.tags.isNotEmpty
+                  ? item.tags
+                  : initialSummary?.tags ?? <String>[])
+              .where((tag) => tag.startsWith('浏览 '))
+              .firstOrNull;
+      return ColoredBox(
+        color: colors.card,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: RefreshIndicator(
+                onRefresh: () => reader.refresh(pageUrl: reader.current),
+                child: SizedBox(
+                  key: viewport,
+                  child: CustomScrollView(
+                    key: ValueKey('reader-${widget.id}'),
+                    controller: scroll,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: _width(
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        item.title,
+                                        style: const TextStyle(
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.w600,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    TextButton(
+                                      onPressed: switching || restoring
+                                          ? null
+                                          : toggleAuthor,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: colors.primary,
+                                        minimumSize: const Size(64, 48),
+                                      ),
+                                      child: Text(onlyAuthor ? '看全部' : '看楼主'),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 12,
+                                  runSpacing: 4,
+                                  children: [
+                                    if (item.board != null)
+                                      Text(
+                                        item.board!.label,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.mutedForeground,
+                                        ),
+                                      ),
+                                    if (views != null)
+                                      Text(
+                                        views,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.mutedForeground,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                if (restoring && !switching)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 8),
+                                    child: Text(
+                                      '正在恢复阅读位置…',
+                                      style: TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                if (reader.current != null &&
+                                    (int.tryParse(
+                                              reader
+                                                      .current!
+                                                      .queryParameters['page'] ??
+                                                  '1',
+                                            ) ??
+                                            1) >
+                                        1)
+                                  TextButton(
+                                    onPressed: () async {
+                                      await reader.refresh(
+                                        pageUrl:
+                                            onlyAuthor &&
+                                                reader.authorOnly != null
+                                            ? reader.authorOnly!.replace(
+                                                queryParameters: {
+                                                  ...reader
+                                                      .authorOnly!
+                                                      .queryParameters,
+                                                  'page': '1',
+                                                },
+                                              )
+                                            : null,
+                                      );
+                                      if (mounted && scroll.hasClients) {
+                                        scroll.jumpTo(0);
+                                      }
+                                    },
+                                    child: const Text('回到首楼'),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      SliverList.builder(
+                        itemCount: rows.length,
+                        itemBuilder: (context, i) {
+                          final row = rows[i], floor = row.floor;
+                          return _width(
+                            Padding(
+                              key: keys.putIfAbsent(row.key, GlobalKey.new),
+                              padding: EdgeInsets.fromLTRB(
+                                20,
+                                0,
+                                20,
+                                row.block == -2 ? 0 : 10,
+                              ),
+                              child: row.block == -1
+                                  ? _floorHeader(floor)
+                                  : row.block == -3
+                                  ? ForumSignature(
+                                      key: ValueKey('signature-${floor.id}'),
+                                      children: [
+                                        for (final block in floor.signature)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 6,
+                                            ),
+                                            child: _block(
+                                              block,
+                                              floor,
+                                              signature: true,
+                                            ),
+                                          ),
+                                      ],
+                                    )
+                                  : row.block == -2
+                                  ? _comments(floor)
+                                  : row.quote.isNotEmpty
+                                  ? _quote(row)
+                                  : _block(row.content!, floor),
+                            ),
+                          );
+                        },
+                      ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
+                          child: Center(
+                            child: reader.loading
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : reader.error != null
+                                ? StatusView(
+                                    message: reader.error is CatalogFailure
+                                        ? (reader.error as CatalogFailure)
+                                              .message
+                                        : '回复读取失败，已有内容已保留',
+                                    action: '重试',
+                                    onAction: reader.retry,
+                                  )
+                                : reader.next != null
+                                ? TextButton(
+                                    onPressed: reader.more,
+                                    child: const Text('加载更多回复'),
+                                  )
+                                : Text(
+                                    '回复已全部加载',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: colors.mutedForeground,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: SafeArea(
+                top: false,
+                left: false,
+                right: false,
+                child: ForumReplyAction(
+                  busy: composing,
+                  onPressed: () => _compose(ForumWriteKind.reply),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+  Widget _width(Widget child) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 680),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
+}
+
+class _ForumText extends StatefulWidget {
+  const _ForumText({
+    required this.spans,
+    required this.onLink,
+    this.compact = false,
+    this.quoted = false,
+    this.comment = false,
+    this.onTap,
+    this.onLongPress,
+  });
+  final VoidCallback? onTap, onLongPress;
+  final bool compact;
+  final bool quoted, comment;
+  final List<ForumInline> spans;
+  final ValueChanged<String> onLink;
+  @override
+  State<_ForumText> createState() => _ForumTextState();
+}
+
+class _ForumTextState extends State<_ForumText> {
+  final recognizers = <TapGestureRecognizer>[];
+  void clear() {
+    for (final r in recognizers) {
+      r.dispose();
+    }
+    recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    clear();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    clear();
+    final text = Text.rich(
+      TextSpan(
+        children: [
+          for (final span in widget.spans)
+            TextSpan(
+              text: span.text,
+              style: TextStyle(
+                fontWeight: span.bold ? FontWeight.w600 : null,
+                color: span.link != null || span.magnet != null
+                    ? context.theme.colors.primary
+                    : null,
+                decoration: span.link != null || span.magnet != null
+                    ? TextDecoration.underline
+                    : null,
+              ),
+              recognizer: span.link == null && span.magnet == null
+                  ? null
+                  : (() {
+                      final r = TapGestureRecognizer()
+                        ..onTap = () =>
+                            widget.onLink(span.magnet ?? span.link!.toString());
+                      recognizers.add(r);
+                      return r;
+                    })(),
+            ),
+        ],
+      ),
+      style: TextStyle(
+        fontSize: widget.compact
+            ? 12
+            : widget.quoted
+            ? 13
+            : widget.comment
+            ? 14
+            : 15,
+        height: widget.compact ? 1.5 : 1.7,
+        color: widget.compact || widget.quoted
+            ? context.theme.colors.mutedForeground
+            : context.theme.colors.foreground,
+      ),
+    );
+    return widget.onTap == null && widget.onLongPress == null
+        ? text
+        : Semantics(
+            button: widget.onTap != null,
+            label: widget.onTap == null ? null : '回复这条评论',
+            child: InkWell(
+              onTap: widget.onTap,
+              onLongPress: widget.onLongPress,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  heightFactor: 1,
+                  child: text,
+                ),
+              ),
+            ),
+          );
+  }
+}

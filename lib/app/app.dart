@@ -1,0 +1,299 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../features/forum/forum_page.dart';
+import '../features/forum/post_reader.dart';
+import '../features/forum/site_post_repository.dart';
+import '../features/forum/site_post_composer.dart';
+import '../shared/data/forum_models.dart';
+import '../features/library/library_page.dart';
+import '../features/library/detail_page.dart';
+import '../features/profile/profile_page.dart';
+import '../features/profile/favorites_page.dart';
+import '../features/profile/account_pages.dart';
+import '../features/profile/site_avatar_page.dart';
+import '../features/profile/site_daily_check.dart';
+import '../features/profile/site_message_pages.dart';
+import '../features/auth/login_page.dart';
+import '../features/update/update_about_page.dart';
+import '../features/profile/content_pages.dart';
+import '../features/profile/settings_pages.dart';
+import '../features/profile/space_page.dart';
+import '../features/search/search_page.dart';
+import '../shared/state/app_state.dart';
+import 'theme.dart';
+
+class JNextApp extends ConsumerStatefulWidget {
+  const JNextApp({super.key, this.initialLocation});
+  final String? initialLocation;
+  @override
+  ConsumerState<JNextApp> createState() => _JNextAppState();
+}
+
+class _JNextAppState extends ConsumerState<JNextApp> {
+  final messengerKey = GlobalKey<ScaffoldMessengerState>();
+  late final GoRouter router = GoRouter(
+    observers: [_RouteMessages(messengerKey)],
+    initialLocation:
+        widget.initialLocation ??
+        switch (ref.read(preferencesProvider).getString('mainEntry')) {
+          '/forum' => '/forum',
+          '/favorites' => '/favorites',
+          '/me' => '/me',
+          _ => '/',
+        },
+    routes: [
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, shell) => _Shell(shell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(path: '/', builder: (_, _) => const LibraryPage()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(path: '/forum', builder: (_, _) => const ForumPage()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/favorites',
+                builder: (_, _) => const FavoritesPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(path: '/me', builder: (_, _) => const ProfilePage()),
+            ],
+          ),
+        ],
+      ),
+      GoRoute(path: '/me/login', builder: (_, _) => const SiteLoginPage()),
+      GoRoute(path: '/me/account', builder: (_, _) => const AccountPage()),
+      GoRoute(path: '/me/avatar', builder: (_, _) => const SiteAvatarPage()),
+      GoRoute(
+        path: '/me/edit',
+        builder: (_, _) => const AccountFormPage(kind: 'profile'),
+      ),
+      GoRoute(
+        path: '/me/security',
+        builder: (_, _) => const AccountFormPage(kind: 'security'),
+      ),
+      GoRoute(
+        path: '/me/privacy',
+        builder: (_, _) => const AccountFormPage(kind: 'privacy'),
+      ),
+      GoRoute(
+        path: '/me/credits',
+        builder: (_, _) => const AccountDetailPage(permissions: false),
+      ),
+      GoRoute(
+        path: '/me/permissions',
+        builder: (_, _) => const AccountDetailPage(permissions: true),
+      ),
+      GoRoute(
+        path: '/me/messages',
+        builder: (_, _) => const SiteMessagesPage(),
+      ),
+      GoRoute(
+        path: '/me/chat/:peer',
+        builder: (_, s) => SiteChatPage(
+          uid: s.pathParameters['peer']!.replaceFirst(
+            RegExp(r'^javbus:user:'),
+            '',
+          ),
+        ),
+      ),
+      GoRoute(path: '/me/content', builder: (_, _) => const MyContentPage()),
+      GoRoute(path: '/me/drafts', builder: (_, _) => const DraftsPage()),
+      GoRoute(path: '/me/history', builder: (_, _) => const BrowsingPage()),
+      GoRoute(path: '/me/cache', builder: (_, _) => const CachePage()),
+      GoRoute(path: '/me/about', builder: (_, _) => const UpdateAboutPage()),
+      GoRoute(
+        path: '/space/:id',
+        builder: (_, s) => SpacePage(id: s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/space/:id/details',
+        builder: (_, s) =>
+            SpacePage(id: s.pathParameters['id']!, details: true),
+      ),
+      GoRoute(
+        path: '/forum/suggestions',
+        builder: (_, _) => const SuggestionsPage(),
+      ),
+      GoRoute(
+        path: '/forum/compose/:board',
+        builder: (_, state) => SitePostComposer(
+          prepared: state.extra is SitePostForm
+              ? state.extra as SitePostForm
+              : null,
+          board: ForumBoard.values.firstWhere(
+            (b) => b.id.toString() == state.pathParameters['board'],
+            orElse: () => ForumBoard.discussion,
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/forum/draft/:tid',
+        builder: (_, s) => SitePostComposer(draftId: s.pathParameters['tid']!),
+      ),
+      GoRoute(
+        path: '/genre/:name',
+        builder: (_, state) => MovieCollectionPage(
+          filter: state.pathParameters['name']!,
+          title: state.uri.queryParameters['title'],
+        ),
+      ),
+      GoRoute(
+        path: '/vendor/:id',
+        builder: (_, state) => MovieCollectionPage(
+          filter: state.pathParameters['id']!,
+          title: state.uri.queryParameters['title'],
+          emptyMessage: '该厂商暂时没有影片',
+        ),
+      ),
+      GoRoute(
+        path: '/item/:id',
+        builder: (_, state) => DetailPage(id: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/post/:id',
+        builder: (_, state) => PostPage(
+          id: state.pathParameters['id']!,
+          replyId: state.uri.queryParameters['reply'],
+        ),
+      ),
+      GoRoute(
+        path: '/search',
+        builder: (_, state) => SearchPage(
+          initialScope: state.uri.queryParameters['scope'] == 'forum'
+              ? SearchScope.forum
+              : SearchScope.library,
+        ),
+      ),
+    ],
+    errorBuilder: (context, state) => Scaffold(
+      appBar: AppBar(title: const Text('页面不存在')),
+      body: Center(
+        child: FButton(
+          onPress: () => context.go('/'),
+          child: const Text('返回片源库'),
+        ),
+      ),
+    ),
+  );
+  @override
+  void dispose() {
+    router.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(siteDailyCheckProvider);
+    return MaterialApp.router(
+      title: 'JNext',
+      scaffoldMessengerKey: messengerKey,
+      debugShowCheckedModeBanner: false,
+      routerConfig: router,
+      locale: const Locale('zh', 'CN'),
+      localizationsDelegates: FLocalizations.localizationsDelegates,
+      supportedLocales: FLocalizations.supportedLocales,
+      theme: AppTheme.material(AppTheme.light),
+      darkTheme: AppTheme.material(AppTheme.dark),
+      themeMode: ref.watch(themeProvider),
+      builder: (context, child) {
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+            statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+            systemNavigationBarIconBrightness: dark
+                ? Brightness.light
+                : Brightness.dark,
+          ),
+          child: FTheme(
+            data: dark ? AppTheme.dark : AppTheme.light,
+            child: child!,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Shell extends ConsumerWidget {
+  const _Shell(this.shell);
+  final StatefulNavigationShell shell;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+    resizeToAvoidBottomInset: false,
+    body: SafeArea(bottom: false, child: shell),
+    bottomNavigationBar: SafeArea(
+      top: false,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: context.theme.colors.border)),
+        ),
+        child: FBottomNavigationBar(
+          index: shell.currentIndex,
+          onChange: (index) async {
+            shell.goBranch(index);
+            try {
+              await ref
+                  .read(preferencesProvider)
+                  .setString(
+                    'mainEntry',
+                    ['/', '/forum', '/favorites', '/me'][index],
+                  );
+            } catch (_) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(const SnackBar(content: Text('主入口偏好未保存')));
+              }
+            }
+          },
+          children: const [
+            FBottomNavigationBarItem(
+              icon: Icon(FLucideIcons.library),
+              label: Text('片源库'),
+            ),
+            FBottomNavigationBarItem(
+              icon: Icon(FLucideIcons.messagesSquare),
+              label: Text('论坛'),
+            ),
+            FBottomNavigationBarItem(
+              icon: Icon(FLucideIcons.bookmark),
+              label: Text('收藏'),
+            ),
+            FBottomNavigationBarItem(
+              icon: Icon(FLucideIcons.userRound),
+              label: Text('我的'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _RouteMessages extends NavigatorObserver {
+  _RouteMessages(this.messenger);
+  final GlobalKey<ScaffoldMessengerState> messenger;
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        messenger.currentState?.hideCurrentSnackBar();
+      });
+    }
+  }
+}

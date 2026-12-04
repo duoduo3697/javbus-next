@@ -1,0 +1,53 @@
+JNext Source-Available License
+Version 1.0 — 2026-12-03
+
+Copyright (c) 2026 JNext contributors
+
+1. Scope
+
+This license applies to project-owned code distributed with this license and
+its corresponding installation packages (the "Software"). Third-party code,
+dependencies and assets remain governed by their own licenses and notices.
+This license does not restrict rights granted under those third-party licenses.
+
+2. Permitted use
+
+You may inspect, study, modify and compile the Software for your own personal,
+non-commercial use. You may create public forks and share original or modified
+source code for non-commercial purposes, provided that you retain this license,
+all applicable copyright notices and a link to the original project:
+https://github.com/duoduo3697/javbus-next
+
+Source copies and modifications distributed under this permission must retain
+these use and distribution restrictions.
+
+3. Restrictions
+
+Commercial use of the Software is prohibited, including selling it, charging
+for its distribution or monetizing it through advertising.
+
+Without prior written permission from the project maintainer, you may not:
+(a) list or upload the Software to any application store; or
+(b) publicly distribute official installation packages, modified builds or
+    repackaged versions of the Software.
+
+When sharing the project, provide links to the official GitHub project or
+its official Releases pages. Do not distribute installation packages directly
+in communities or group chats.
+
+4. Other versions
+
+This license applies to versions distributed under these terms. It does not
+withdraw permissions already granted for earlier versions under MIT or any
+other license. No permission to use third-party material beyond its own
+license is granted here.
+
+5. Disclaimer
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

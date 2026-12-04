@@ -1,0 +1,245 @@
+import 'dart:convert';
+import 'dart:math';
+
+import '../../shared/data/catalog.dart';
+import '../../shared/data/local_store.dart';
+import 'javbus_client.dart';
+import 'javbus_parser.dart';
+import '../forum/forum_read_repository.dart';
+import '../forum/javbus_forum_parser.dart';
+
+/// Site catalog and saved summaries; failures never fall back to fictional data.
+class JavbusCatalogRepository implements CatalogRepository {
+  JavbusCatalogRepository(this.store, {JavbusClient? client, this.forum})
+    : client = client ?? JavbusClient();
+  final LocalStore store;
+  final JavbusClient client;
+  final ForumReadRepository? forum;
+  final Map<String, CatalogItem> _recent = {};
+
+  @override
+  Future<List<CatalogGenre>> fetchGenres() async =>
+      JavbusParser.genres(await client.get(Uri.parse('$javbusOrigin/genre')));
+
+  @override
+  Future<List<MovieResource>> fetchResources(CatalogItem movie) async {
+    if (!movie.isRemoteMovie) throw const CatalogFailure('内容标识无效');
+    var uri = movie.movieInfo?.resourcesUri;
+    // Missing parameters must not prevent reading the rest of the detail.
+    uri ??= (await load(movie.id))?.movieInfo?.resourcesUri;
+    final referer = Uri.tryParse(movie.pageUrl ?? '');
+    if (uri == null ||
+        !JavbusClient.isSiteUri(uri) ||
+        uri.path != '/ajax/uncledatoolsbyajax.php' ||
+        uri.queryParameters['uc'] != '0' ||
+        referer == null ||
+        JavbusParser.movieId(referer) != movie.id) {
+      throw const CatalogFailure('未能读取影片资源参数，请重试');
+    }
+    final request = uri.replace(
+      queryParameters: {
+        ...uri.queryParameters,
+        'floor': '${Random().nextInt(1000) + 1}',
+      },
+    );
+    final response = await client.get(request, referer: referer);
+    if (response.uri != request) throw const CatalogFailure('网站返回了其他资源页面，请重试');
+    return JavbusParser.resources(response);
+  }
+
+  void _keep(CatalogItem item) {
+    _recent.remove(item.id);
+    // Keep summaries only: an actress profile must not retain entire work pages.
+    _recent[item.id] = item.movieInfo == null && item.actressInfo == null
+        ? item
+        : CatalogItem(
+            id: item.id,
+            kind: item.kind,
+            title: item.title,
+            subtitle: item.subtitle,
+            body: '',
+
+            pageUrl: item.pageUrl,
+            coverUrl: item.coverUrl,
+          );
+    while (_recent.length > 128) {
+      _recent.remove(_recent.keys.first);
+    }
+  }
+
+  @override
+  CatalogItem? find(String id) => forum?.find(id) ?? _recent[id];
+
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async {
+    if (query.kind == ContentKind.post && forum != null) {
+      return forum!.fetch(query, page, pageUrl: pageUrl);
+    }
+    if (query.kind == ContentKind.post) {
+      throw const CatalogFailure('论坛服务暂不可用');
+    }
+    final directory = query.kind == ContentKind.actress;
+    final keyword = query.keyword.trim();
+    final filter = query.filter;
+    final filtered = filter == null ? null : JavbusParser.taxonomyUri(filter);
+    if ((filter != null && filtered == null) ||
+        (directory && (filter != null || keyword.isNotEmpty)) ||
+        (filter != null && keyword.isNotEmpty)) {
+      throw const CatalogFailure('当前筛选条件不可用');
+    }
+    final uri =
+        pageUrl ??
+        (page == 0
+            ? directory
+                  ? Uri.parse('$javbusOrigin/actresses')
+                  : filtered ??
+                        (keyword.isEmpty
+                            ? Uri.parse('$javbusOrigin/')
+                            : Uri.parse(
+                                '$javbusOrigin/search/${Uri.encodeComponent(keyword.replaceAll(' ', '+'))}&type=&parent=ce',
+                              ))
+            : throw const CatalogFailure('缺少下一页信息，请刷新后重试'));
+    if (directory
+        ? !RegExp(r'^/actresses(?:/\d+)?/?$').hasMatch(uri.path)
+        : !JavbusParser.matchesMoviePath(
+            uri,
+            search: keyword.isNotEmpty,
+            filter: filter,
+          )) {
+      throw const CatalogFailure('分页地址与当前列表不匹配，请刷新后重试');
+    }
+    final response = await client.get(
+      uri,
+      allMovies:
+          filter != null &&
+          (filter.startsWith('javbus:studio:') ||
+              filter.startsWith('javbus:label:')),
+    );
+    final result = directory
+        ? JavbusParser.actresses(response, page)
+        : JavbusParser.listing(
+            response,
+            page,
+            search: keyword.isNotEmpty,
+            filter: filter,
+            allowEmpty: filter != null,
+          );
+    for (final item in result.items) {
+      _keep(item);
+    }
+    return result;
+  }
+
+  @override
+  Future<CatalogItem?> load(String id) async {
+    if (id.startsWith('javbus:post:') && forum != null) {
+      return (await forum!.thread(id)).item;
+    }
+    if (!isRemoteCatalogId(id)) return null;
+    final actress = id.startsWith('javbus:actress:');
+    final uri = actress
+        ? JavbusParser.taxonomyUri(id)
+        : Uri.tryParse('$javbusOrigin/${id.substring('javbus:movie:'.length)}');
+    if (uri == null ||
+        (actress ? JavbusParser.actressId(uri) : JavbusParser.movieId(uri)) !=
+            id) {
+      throw const CatalogFailure('内容标识无效');
+    }
+    final page = await client.get(uri);
+    final item = actress
+        ? JavbusParser.actressDetail(page, id)
+        : JavbusParser.detail(page, id);
+    _keep(item);
+    for (final actor in item.movieInfo?.actresses ?? <CatalogItem>[]) {
+      _keep(actor);
+    }
+    for (final movie
+        in item.actressInfo?.firstWorks?.items ?? <CatalogItem>[]) {
+      _keep(movie);
+    }
+    return item;
+  }
+
+  @override
+  Future<CatalogItem?> summary(String id) async =>
+      (await summaries([id])).firstOrNull;
+
+  @override
+  Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
+    final selected = ids.toList();
+    if (selected.isEmpty) return [];
+    // One local read for a large collection, with no network or per-row SQLite calls.
+    final saved = selected.any(isRemoteContentId)
+        ? await store.records('catalog-summary/')
+        : <String, String>{};
+    final result = <CatalogItem>[];
+    for (final id in selected) {
+      final recent = find(id);
+      if (recent != null) {
+        result.add(recent);
+        continue;
+      }
+      if (!isRemoteContentId(id)) continue;
+      final post = id.startsWith('javbus:post:');
+      final actress = id.startsWith('javbus:actress:');
+      final kind = post
+          ? ContentKind.post
+          : actress
+          ? ContentKind.actress
+          : ContentKind.movie;
+      String? identity(Uri uri) => post
+          ? JavbusForumParser.postId(uri)
+          : actress
+          ? JavbusParser.actressId(uri)
+          : JavbusParser.movieId(uri);
+      try {
+        final raw = saved['catalog-summary/$id'];
+        if (raw != null) {
+          final json = jsonDecode(raw) as Map<String, dynamic>;
+          final uri = Uri.parse(json['page'] as String);
+          if (identity(uri) == id) {
+            result.add(
+              CatalogItem(
+                id: id,
+                kind: kind,
+                title: json['title'] as String,
+                subtitle: json['subtitle'] as String,
+                body: '',
+
+                pageUrl: uri.toString(),
+                coverUrl: json['cover'] as String?,
+                board: post
+                    ? JavbusForumParser.board(json['board']?.toString())
+                    : null,
+              ),
+            );
+            continue;
+          }
+        }
+      } on Object {
+        /* A damaged record falls back to a safe local label. */
+      }
+      final uri = post
+          ? JavbusForumParser.threadUri(id)
+          : actress
+          ? JavbusParser.taxonomyUri(id)
+          : Uri.tryParse(
+              '$javbusOrigin/${id.substring('javbus:movie:'.length)}',
+            );
+      if (uri != null && identity(uri) == id) {
+        result.add(
+          CatalogItem(
+            id: id,
+            kind: kind,
+            title: post ? '帖子 ${id.split(':').last}' : id.split(':').last,
+            subtitle: '本地摘要不可用，点击重新加载',
+            body: '',
+
+            pageUrl: uri.toString(),
+          ),
+        );
+      }
+    }
+    return result;
+  }
+}

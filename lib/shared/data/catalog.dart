@@ -1,0 +1,156 @@
+import 'forum_models.dart';
+
+enum ContentKind { movie, actress, post }
+
+bool isRemoteCatalogId(String id) =>
+    id.startsWith('javbus:movie:') || id.startsWith('javbus:actress:');
+
+bool isRemoteContentId(String id) =>
+    isRemoteCatalogId(id) || id.startsWith('javbus:post:');
+
+class CatalogGenre {
+  const CatalogGenre({required this.id, required this.name, this.group});
+  final String id, name;
+  final String? group;
+}
+
+class CatalogVendor {
+  const CatalogVendor({required this.id, required this.name});
+  final String id, name;
+}
+
+class CatalogItem {
+  const CatalogItem({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.subtitle,
+    required this.body,
+    this.tags = const [],
+    this.authorId,
+    this.board,
+    this.category,
+    this.pinned = false,
+    this.pageUrl,
+    this.coverUrl,
+    this.movieInfo,
+    this.actressInfo,
+    this.favoritePageUrl,
+    this.images = const [],
+    this.authorAvatarUrl,
+    this.collectedAt,
+  });
+  final String id;
+  final ContentKind kind;
+  final String title;
+  final String subtitle;
+  final String body;
+  final List<String> tags;
+  final String? authorId;
+  final ForumBoard? board;
+  final String? category;
+  final bool pinned;
+  final String? pageUrl;
+  final String? coverUrl;
+  final MovieInfo? movieInfo;
+  final ActressInfo? actressInfo;
+  final String? favoritePageUrl;
+  final List<ForumImage> images;
+  final String? authorAvatarUrl;
+  final String? collectedAt;
+  bool get isRemoteMovie => id.startsWith('javbus:movie:');
+  bool get isRemoteActress => id.startsWith('javbus:actress:');
+  bool get isRemotePost => id.startsWith('javbus:post:');
+  bool get isRemote => isRemoteContentId(id);
+}
+
+class MovieImage {
+  const MovieImage(this.thumbnail, this.fullSize);
+  final String thumbnail, fullSize;
+}
+
+class MovieInfo {
+  const MovieInfo({
+    this.fields = const {},
+    this.performers = const [],
+    this.images = const [],
+    this.actresses = const [],
+    this.genres = const [],
+    this.vendors = const {},
+    this.resourcesUri,
+    this.siteFavorites = const {},
+    this.favoriteOwner,
+    this.favoriteRevision = 0,
+  });
+  final Map<String, String> fields;
+  final List<String> performers;
+  final List<MovieImage> images;
+  final List<CatalogItem> actresses;
+  final List<CatalogGenre> genres;
+  final Map<String, CatalogVendor> vendors;
+  final Uri? resourcesUri;
+  final Map<String, bool> siteFavorites;
+  final String? favoriteOwner;
+  final int favoriteRevision;
+}
+
+class MovieResource {
+  const MovieResource({
+    required this.name,
+    required this.magnet,
+    this.size,
+    this.date,
+    this.tags = const [],
+  });
+  final String name, magnet;
+  final String? size, date;
+  final List<String> tags;
+}
+
+class ActressInfo {
+  const ActressInfo({this.fields = const {}, this.firstWorks, this.worksError});
+  final Map<String, String> fields;
+  final ContentPage? firstWorks;
+  final CatalogFailure? worksError;
+}
+
+class CatalogFailure implements Exception {
+  const CatalogFailure(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class FeedQuery {
+  const FeedQuery(
+    this.kind, {
+    this.keyword = '',
+    this.filter,
+    this.board,
+    this.order = ForumOrder.published,
+    this.pinnedOnly = false,
+  });
+  final ContentKind kind;
+  final String keyword;
+  final String? filter;
+  final ForumBoard? board;
+  final ForumOrder order;
+  final bool pinnedOnly;
+}
+
+class ContentPage {
+  const ContentPage(this.items, this.nextPage, {this.nextUrl});
+  final List<CatalogItem> items;
+  final int? nextPage;
+  final Uri? nextUrl;
+}
+
+abstract interface class CatalogRepository {
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl});
+  CatalogItem? find(String id);
+  Future<CatalogItem?> load(String id);
+  Future<CatalogItem?> summary(String id);
+  Future<List<CatalogItem>> summaries(Iterable<String> ids);
+  Future<List<CatalogGenre>> fetchGenres();
+  Future<List<MovieResource>> fetchResources(CatalogItem movie);
+}

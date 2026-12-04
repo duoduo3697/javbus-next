@@ -1,0 +1,41 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../shared/data/catalog.dart';
+import '../../shared/data/forum_models.dart';
+
+final forumReadRepositoryProvider = Provider<ForumReadRepository?>(
+  (ref) => null,
+);
+
+class ForumThreadPage {
+  const ForumThreadPage(
+    this.item,
+    this.floors, {
+    this.next,
+    required this.uri,
+    this.serverTime,
+    this.timeOffset,
+    this.authorOnly,
+  });
+  final CatalogItem item;
+  final List<ForumReply> floors;
+  final Uri? next;
+  final Uri uri;
+  final DateTime? serverTime;
+  final Duration? timeOffset;
+  final Uri? authorOnly;
+}
+
+class ForumCommentPage {
+  const ForumCommentPage(this.items, {this.next, this.total});
+  final List<ForumComment> items;
+  final Uri? next;
+  final int? total;
+}
+
+abstract interface class ForumReadRepository {
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl});
+  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid});
+  Future<ForumCommentPage> comments(String id, String pid, Uri pageUrl);
+  CatalogItem? find(String id);
+}

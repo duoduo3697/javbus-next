@@ -1,0 +1,140 @@
+import 'package:jnext/shared/data/local_store.dart';
+import 'package:jnext/shared/data/catalog.dart';
+
+import 'dart:convert';
+
+class MemoryStore implements LocalStore {
+  @override
+  Future<void> replaceFavorites(
+    ContentKind kind,
+    List<CatalogItem> items, {
+    required String owner,
+  }) async {
+    if (failWrites) throw StateError('unavailable');
+    final prefix = kind == ContentKind.movie
+        ? 'javbus:movie:'
+        : kind == ContentKind.actress
+        ? 'javbus:actress:'
+        : 'javbus:post:';
+    final timePrefix = 'favorite-time/$owner/$prefix';
+    values.removeWhere((key, _) => key.startsWith(timePrefix));
+    final saved = savedFor(owner);
+    saved.removeWhere((id) => id.startsWith(prefix));
+    for (final item in items) {
+      saved.add(item.id);
+      _saveSummary(item, favoriteOwner: owner);
+    }
+  }
+
+  final Set<String> saved = {};
+  final owners = <String, Set<String>>{};
+  Set<String> savedFor(String owner) => owner == 'javbus:guest'
+      ? saved
+      : owners.putIfAbsent(owner, () => <String>{});
+  bool failWrites = false;
+  @override
+  Future<Set<String>> favorites({String owner = 'javbus:guest'}) async => {
+    ...savedFor(owner),
+  };
+  @override
+  Future<void> setFavorite(
+    String id,
+    bool value, {
+    String owner = 'javbus:guest',
+    CatalogItem? summary,
+  }) async {
+    if (failWrites) throw StateError('unavailable');
+    _saveSummary(summary, favoriteOwner: value ? owner : null);
+    if (value) {
+      savedFor(owner).add(id);
+    } else {
+      savedFor(owner).remove(id);
+      values.remove('favorite-time/$owner/$id');
+    }
+  }
+
+  final values = <String, String>{};
+  final histories = <String, List<String>>{};
+  @override
+  Future<Map<String, String>> records(String prefix) async =>
+      Map.fromEntries(values.entries.where((e) => e.key.startsWith(prefix)));
+  @override
+  Future<void> writeRecord(String key, String? data) async {
+    if (failWrites) throw StateError('unavailable');
+    if (data == null) {
+      values.remove(key);
+    } else {
+      values[key] = data;
+    }
+  }
+
+  @override
+  Future<Map<String, String>> listDrafts(String prefix) async =>
+      Map.fromEntries(drafts.entries.where((e) => e.key.startsWith(prefix)));
+  @override
+  Future<List<String>> history(String kind) async => [...?histories[kind]];
+  @override
+  Future<void> visit(String id, String kind, {CatalogItem? summary}) async {
+    _saveSummary(summary);
+    histories[kind] = [
+      id,
+      ...?histories[kind]?.where((e) => e != id),
+    ].take(500).toList();
+  }
+
+  void _saveSummary(CatalogItem? item, {String? favoriteOwner}) {
+    if (item == null || !item.isRemote) return;
+    if (favoriteOwner != null && item.collectedAt != null) {
+      values['favorite-time/$favoriteOwner/${item.id}'] = item.collectedAt!;
+    }
+    values['catalog-summary/${item.id}'] = jsonEncode({
+      'title': item.title,
+      'subtitle': item.subtitle,
+      'page': item.pageUrl,
+      'cover': item.coverUrl,
+    });
+  }
+
+  @override
+  Future<void> removeHistory(String kind, {String? id}) async {
+    if (id == null) {
+      histories[kind] = [];
+    } else {
+      histories[kind]?.remove(id);
+    }
+  }
+
+  final Map<String, String> drafts = {};
+  @override
+  Future<String?> readDraft(String key) async => drafts[key];
+  @override
+  Future<void> writeDraft(String key, String? data) async {
+    if (failWrites) throw StateError('unavailable');
+    if (data == null) {
+      drafts.remove(key);
+      values.remove('forum-pending/$key');
+    } else {
+      drafts[key] = data;
+    }
+  }
+}
+
+class TestCatalogRepository implements CatalogRepository {
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async =>
+      const ContentPage([], null);
+  @override
+  CatalogItem? find(String id) => null;
+  @override
+  Future<CatalogItem?> load(String id) async => find(id);
+  @override
+  Future<CatalogItem?> summary(String id) async => find(id);
+  @override
+  Future<List<CatalogItem>> summaries(Iterable<String> ids) async => [
+    for (final id in ids) ?await summary(id),
+  ];
+  @override
+  Future<List<CatalogGenre>> fetchGenres() async => [];
+  @override
+  Future<List<MovieResource>> fetchResources(CatalogItem movie) async => [];
+}
