@@ -223,17 +223,20 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                               )
                             : captchaFailed || challenge?.image == null
                             ? const Icon(FLucideIcons.imageOff, size: 20)
-                            : Image.memory(
-                                challenge!.image!,
-                                fit: BoxFit.contain,
-                                semanticLabel: '登录验证码',
-                                errorBuilder: (_, _, _) {
-                                  imageFailed();
-                                  return const Icon(
-                                    FLucideIcons.imageOff,
-                                    size: 20,
-                                  );
-                                },
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.memory(
+                                  challenge!.image!,
+                                  fit: BoxFit.contain,
+                                  semanticLabel: '登录验证码',
+                                  errorBuilder: (_, _, _) {
+                                    imageFailed();
+                                    return const Icon(
+                                      FLucideIcons.imageOff,
+                                      size: 20,
+                                    );
+                                  },
+                                ),
                               ),
                       ),
                     ),
