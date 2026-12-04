@@ -1,0 +1,39 @@
+name: Bug report / 问题反馈
+description: Report a reproducible problem / 反馈可复现的问题
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English and Chinese are welcome. / 可以使用中文或英文。
+        Search existing issues first. For vulnerabilities, use [private reporting](https://github.com/duoduo3697/javbus-next/security/advisories/new).
+        请先搜索已有问题。安全漏洞请私密报告；不要上传账号、密码、Cookie、私信或敏感截图。
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version and device / 版本与设备
+      description: Copy version and system information from My → About. Include whether this is an official or self-built APK. / 从“我的 → 关于”复制版本与系统信息，并说明使用官方包还是自行编译。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Include login or guest state if relevant; do not share credentials. / 如有关系，请说明登录或访客状态，不要提供凭据。
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / 预期与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Additional evidence / 补充信息
+      description: Optional sanitized logs or screenshots. Remove personal data and explicit content. / 可选，附脱敏日志或截图，移除个人信息和露骨内容。

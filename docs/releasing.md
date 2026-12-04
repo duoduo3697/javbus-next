@@ -1,0 +1,49 @@
+# Android 发布
+
+官方源码和 APK 统一位于 [duoduo3697/javbus-next](https://github.com/duoduo3697/javbus-next)。当前采用本机签名与人工发布，不在普通 PR 或 CI 中存放发布密钥。
+
+## 一次性签名准备
+
+正式签名是后续覆盖更新的身份，应长期保留。密钥和密码只放仓库外，并由维护者另存一份离线备份；只留本机副本不算完成备份。不要上传到 Issue、PR、Release、CI 附件或源码仓库。
+
+尚无正式密钥时，可使用 JDK 的 `keytool` 创建，交互输入强密码，不把真实密码放在命令或 shell 历史中：
+
+```sh
+keytool -genkeypair -keystore /private/path/jnext-release.p12 \
+  -storetype PKCS12 -alias jnext -keyalg RSA -keysize 4096 \
+  -sigalg SHA256withRSA -validity 10000 -dname "CN=JNext"
+```
+
+将 [签名配置示例](../android/key.properties.example) 复制为 `android/key.properties`，填入仓库外密钥的绝对路径、别名和密码。PKCS12 使用相同的密钥库密码与私钥密码。限制配置与密钥的文件权限；两者均已被 Git 忽略。`release` 缺失签名配置时必须构建失败，`debug` 构建继续使用开发签名。
+
+## 版本与构建
+
+1. 从最新 `main` 建立分支，更新 `pubspec.yaml` 的版本与构建号。保持包名 `io.github.jnext`，versionCode 必须递增。
+2. 执行 [贡献指南](../CONTRIBUTING.md) 中的格式、分析、测试和 debug 构建检查，通过 PR 与 `verify` 检查后 Squash 合并。
+3. 从已合并且工作区干净的 `main` 构建普通入口。首个公开包采用 ARM64，不包含诊断入口：
+
+```sh
+flutter pub get --enforce-lockfile
+flutter build apk -t lib/main.dart --release --target-platform android-arm64
+```
+
+4. 用 Android SDK 的 `apksigner verify --verbose --print-certs` 检查最终 APK，确认正式证书 SHA-256；用 `aapt dump badging` 核对 `io.github.jnext`、版本、最低 API 24 和 `arm64-v8a`。包名、版本和证书有一项不符都不能发布。
+5. 将 APK 命名为 `jnext-<version>-android-arm64.apk`，以此最终文件名生成 `SHA256SUMS.txt`，并在同目录执行 `shasum -a 256 -c SHA256SUMS.txt`。另外保留公开证书指纹、构建环境和源码提交，私钥不随附件分发。
+
+```sh
+shasum -a 256 jnext-<version>-android-arm64.apk > SHA256SUMS.txt
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+历史测试包使用不同签名。不得为验证正式包而卸载、清数据或覆盖既有测试安装；全新安装使用独立空白设备。正式签名之间的升级另以同签名且 versionCode 递增的包验证。签名变更不能承诺无损迁移。
+
+## Release 草稿与发布
+
+1. 在本仓库 Releases 创建草稿，标签使用 `v<version>`，目标选择对应的已合并提交。
+2. 附上最终 APK 与 `SHA256SUMS.txt`。说明功能、Android 7.0／ARM64 要求、首次激活、已知限制、历史测试签名无法直接覆盖及公开证书 SHA-256。真实已验收与尚待验证分别写明。
+3. 由维护者审阅具体草稿、附件校验与签名备份后确认公开发布。App 只读取非草稿、非预发布的 `releases/latest`；标记为预发布的测试版不会进入 App 更新入口。
+4. 发布后匿名核对 `releases/latest` 的标签、附件名、长度与 digest，匿名下载附件并与本地 SHA-256 对比；在适用设备检查下载与安装链路，明确未完成项。
+
+不替换已发布版本的附件，修正包应提高版本并新建 Release。官方发布包应保留仓库外副本，便于恢复和核对。
+
+签名配置参考 [Flutter Android 发布指南](https://docs.flutter.dev/deployment/android) 与 [Android 应用签名说明](https://developer.android.com/studio/publish/app-signing)。
