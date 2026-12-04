@@ -20,7 +20,7 @@ keytool -genkeypair -keystore /private/path/jnext-release.p12 \
 
 1. 从最新 `main` 建立分支，更新 `pubspec.yaml` 的版本与构建号。保持包名 `io.github.jnext`，versionCode 必须递增。
 2. 执行 [贡献指南](../CONTRIBUTING.md) 中的格式、分析、测试和 debug 构建检查，通过 PR 与 `verify` 检查后 Squash 合并。
-3. 从已合并且工作区干净的 `main` 构建普通入口。首个公开包采用 ARM64，不包含诊断入口：
+3. 从已合并且工作区干净的 `main` 构建普通入口。构建配置按 Flutter 的 `--target-platform` 过滤依赖库 ABI，避免单架构包造成兼容性误判；debug 沿用所选目标，`--split-per-abi` 沿用 Flutter 的拆包行为。首个正式包选择 ARM64，使用以下命令，不包含诊断入口：
 
 ```sh
 flutter pub get --enforce-lockfile
@@ -31,7 +31,7 @@ flutter build apk -t lib/main.dart --release --target-platform android-arm64
 5. 将 APK 命名为 `jnext-<version>-android-arm64.apk`，以此最终文件名生成 `SHA256SUMS.txt`，并在同目录执行 `shasum -a 256 -c SHA256SUMS.txt`。另外保留公开证书指纹、构建环境和源码提交，私钥不随附件分发。
 
 ```sh
-shasum -a 256 jnext-<version>-android-arm64.apk > SHA256SUMS.txt
+shasum -a 256 jnext-0.1.2-android-arm64.apk > SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
