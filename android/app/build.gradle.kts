@@ -11,6 +11,14 @@ val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.isFile) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
+val requestedAbis = project.findProperty("target-platform")?.toString()?.split(",")?.map {
+    when (it) {
+        "android-arm" -> "armeabi-v7a"
+        "android-arm64" -> "arm64-v8a"
+        "android-x64" -> "x86_64"
+        else -> error("Unsupported Flutter target platform: $it")
+    }
+}
 
 android {
     namespace = "io.github.jnext"
@@ -34,6 +42,13 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Flutter's defaults include all supported ABIs, even for a single-target build.
+        if (requestedAbis != null && project.findProperty("split-per-abi") != "true") {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(requestedAbis)
+            }
+        }
     }
 
     signingConfigs {
