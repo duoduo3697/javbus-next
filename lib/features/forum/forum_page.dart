@@ -503,9 +503,25 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
                   children: [
                     for (final item in items)
                       ListTile(
-                        title: Text(
-                          item.title,
-                          style: const TextStyle(fontSize: 14),
+                        title: Consumer(
+                          builder: (context, ref, _) {
+                            final read = ref.watch(
+                              browsingProvider('post').select(
+                                (history) =>
+                                    history.value?.contains(item.id) ?? false,
+                              ),
+                            );
+                            final colors = context.theme.colors;
+                            return Text(
+                              item.title,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: read
+                                    ? colors.mutedForeground
+                                    : colors.foreground,
+                              ),
+                            );
+                          },
                         ),
                         trailing: const Icon(
                           FLucideIcons.chevronRight,

@@ -302,6 +302,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     final item = reader.item;
     if (item != null && !visited) {
       visited = true;
+      final scope = ProviderScope.containerOf(context, listen: false);
       unawaited(
         ref
             .read(favoritesProvider.notifier)
@@ -312,10 +313,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         store
             .visit(widget.id, 'post', summary: item)
             .then((_) {
-              if (mounted) {
-                ref.invalidate(browsingProvider('post'));
-                ref.invalidate(catalogSummaryProvider(widget.id));
-              }
+              scope.invalidate(browsingProvider('post'));
+              scope.invalidate(catalogSummaryProvider(widget.id));
             })
             .catchError((Object _) {}),
       );
@@ -381,8 +380,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       if (!mounted || !scroll.hasClients) return;
       final ctx = keys[target]?.currentContext;
       if (ctx != null && ctx.mounted) {
-        await Scrollable.ensureVisible(
-          ctx,
+        // Keep anchor restoration inside this reader, not the outer forum tabs.
+        await scroll.position.ensureVisible(
+          ctx.findRenderObject()!,
           alignment: 0,
           duration: Duration.zero,
         );
@@ -930,7 +930,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   : initialSummary?.tags ?? <String>[])
               .where((tag) => tag.startsWith('浏览 '))
               .firstOrNull;
-      return ColoredBox(
+      final content = ColoredBox(
         color: colors.card,
         child: Stack(
           children: [
@@ -1002,14 +1002,6 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                                       ),
                                   ],
                                 ),
-                                if (restoring && !switching)
-                                  const Padding(
-                                    padding: EdgeInsets.only(top: 8),
-                                    child: Text(
-                                      '正在恢复阅读位置…',
-                                      style: TextStyle(fontSize: 12),
-                                    ),
-                                  ),
                                 if (reader.current != null &&
                                     (int.tryParse(
                                               reader
@@ -1100,7 +1092,17 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                       ),
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
+                          padding:
+                              !reader.loading &&
+                                  reader.error == null &&
+                                  reader.next == null
+                              ? EdgeInsets.fromLTRB(
+                                  80,
+                                  12,
+                                  80,
+                                  20 + MediaQuery.paddingOf(context).bottom,
+                                )
+                              : const EdgeInsets.fromLTRB(20, 20, 20, 100),
                           child: Center(
                             child: reader.loading
                                 ? const SizedBox(
@@ -1152,6 +1154,26 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                 ),
               ),
             ),
+          ],
+        ),
+      );
+      return ColoredBox(
+        color: colors.card,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Offstage(offstage: restoring, child: content),
+            ),
+            if (restoring)
+              const Center(
+                child: SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    semanticsLabel: '正在恢复阅读位置',
+                  ),
+                ),
+              ),
           ],
         ),
       );

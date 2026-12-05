@@ -10,6 +10,7 @@ import '../state/app_state.dart';
 import '../state/feed_controller.dart';
 import 'catalog_image.dart';
 import '../../features/forum/forum_images.dart';
+import '../../features/profile/profile_repository.dart';
 
 abstract final class AppLayout {
   static const splitWidth = 840.0;
@@ -412,7 +413,7 @@ class PostListSurface extends StatelessWidget {
   );
 }
 
-class PostTile extends StatelessWidget {
+class PostTile extends ConsumerWidget {
   const PostTile({
     super.key,
     required this.item,
@@ -434,7 +435,11 @@ class PostTile extends StatelessWidget {
   final String? collectedAt;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final read = ref.watch(
+      browsingProvider('post')
+          .select((history) => history.value?.contains(item.id) ?? false),
+    );
     final colors = context.theme.colors;
     final parts = item.subtitle.split(' · ');
     final byline = item.isRemotePost && parts.firstOrNull == item.board?.label
@@ -482,10 +487,11 @@ class PostTile extends StatelessWidget {
               children: [
                 Text(
                   item.title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w600,
                     height: 1.45,
+                    color: read ? colors.mutedForeground : colors.foreground,
                   ),
                 ),
                 if (totalImages > 0) ...[
