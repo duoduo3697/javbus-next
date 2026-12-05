@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +16,7 @@ import '../../shared/data/platform_actions.dart';
 import '../../shared/data/magnet_link.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/copy_feedback.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart';
 import 'forum_read_repository.dart';
@@ -48,6 +49,45 @@ class _Entry {
   String get key => '${floor.id}:$block';
 }
 
+class _PressSelectionDelegate extends StaticSelectionContainerDelegate {
+  Offset? origin;
+  @override
+  SelectedContent? getSelectedContent() {
+    final parts = <String>[
+      for (final selectable in selectables)
+        if (selectable.getSelectedContent() case final content?)
+          if (content.plainText.isNotEmpty) content.plainText,
+    ];
+    if (parts.isEmpty) return null;
+    final text = parts.join('\n');
+    return SelectedContent(
+      plainText: text.endsWith('\n')
+          ? text.substring(0, text.length - 1)
+          : text,
+    );
+  }
+
+  @override
+  SelectionResult dispatchSelectionEvent(SelectionEvent event) {
+    final point = origin;
+    return super.dispatchSelectionEvent(
+      event is SelectAllSelectionEvent && point != null
+          ? SelectWordSelectionEvent(globalPosition: point)
+          : event,
+    );
+  }
+}
+
+class _ParagraphSelectionDelegate extends StaticSelectionContainerDelegate {
+  @override
+  SelectedContent? getSelectedContent() {
+    final content = super.getSelectedContent();
+    return content == null || content.plainText.isEmpty
+        ? content
+        : SelectedContent(plainText: '${content.plainText}\n');
+  }
+}
+
 class RemotePostReaderState extends ConsumerState<RemotePostReader>
     with WidgetsBindingObserver {
   CatalogItem? initialSummary;
@@ -60,7 +100,51 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   (String, double)? allAnchor;
   double allOffset = 0;
   bool switching = false, openingMagnet = false;
+  final selectionKey = GlobalKey<SelectionAreaState>();
+  final selectionFocus = FocusNode();
+  final selectionDelegate = _PressSelectionDelegate();
   bool get onlyAuthor => allReader != null;
+
+  Future<void> saveReadingPosition() async {
+    timer?.cancel();
+    _save();
+    await writes.catchError((Object _) {});
+  }
+
+  void _selectAtPress(Offset position) {
+    final region = selectionKey.currentState?.selectableRegion;
+    if (region == null) return;
+    selectionFocus.requestFocus();
+    selectionDelegate.origin = position;
+    region.selectAll(SelectionChangedCause.toolbar);
+    selectionDelegate.origin = null;
+    if (selectionDelegate.getSelectedContent()?.plainText.isEmpty ?? true) {
+      region.clearSelection();
+      return;
+    }
+  }
+
+  Widget _selectionMenu(BuildContext context, SelectableRegionState region) =>
+      AdaptiveTextSelectionToolbar.buttonItems(
+        anchors: region.contextMenuAnchors,
+        buttonItems: [
+          for (final item in region.contextMenuButtonItems)
+            if (item.type == ContextMenuButtonType.copy)
+              ContextMenuButtonItem(
+                type: ContextMenuButtonType.copy,
+                onPressed: () async {
+                  final text = selectionDelegate
+                      .getSelectedContent()
+                      ?.plainText;
+                  if (text == null || text.isEmpty) return;
+                  await copyText(context, text);
+                  if (region.mounted) region.clearSelection();
+                },
+              )
+            else
+              item,
+        ],
+      );
 
   void showMagnets() => showPostMagnets(
     context,
@@ -416,6 +500,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     reader.dispose();
     allReader?.dispose();
     scroll.dispose();
+    selectionFocus.dispose();
+    selectionDelegate.dispose();
     super.dispose();
   }
 
@@ -460,6 +546,10 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     ForumReply? floor,
     ForumComment? comment,
   }) async {
+    if (selectionDelegate.value.status != SelectionStatus.none) {
+      selectionKey.currentState?.selectableRegion.clearSelection();
+      return;
+    }
     if (composing) return;
     if (ref.read(forumWriteRepositoryProvider) == null) {
       inform(
@@ -567,7 +657,12 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     );
   }
 
-  Future<void> _floorMenu(ForumReply floor, {ForumComment? comment}) async {
+  Future<void> _floorMenu(
+    ForumReply floor, {
+    ForumComment? comment,
+    Offset? selectionAt,
+  }) async {
+    final point = selectionAt;
     final author = comment?.author ?? floor.author;
     final authorId = comment == null ? floor.authorId : comment.authorId;
     final time = comment == null ? floor.time : comment.time;
@@ -607,9 +702,15 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
               ),
               ListTile(
                 leading: const Icon(FLucideIcons.copy),
-                title: const Text('复制内容'),
+                title: const Text('复制全部'),
                 onTap: () => Navigator.pop(context, 'copy'),
               ),
+              if (point != null)
+                ListTile(
+                  leading: const Icon(FLucideIcons.textSelect),
+                  title: const Text('选中复制'),
+                  onTap: () => Navigator.pop(context, 'select'),
+                ),
               if (authorId != null)
                 ListTile(
                   leading: const Icon(FLucideIcons.user),
@@ -632,10 +733,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       case 'reply':
         await _compose(ForumWriteKind.comment, floor: floor, comment: comment);
       case 'copy':
-        await Clipboard.setData(
-          ClipboardData(text: comment?.body ?? floor.body),
-        );
-        if (mounted) inform(context, '内容已复制');
+        await copyText(context, comment?.body ?? floor.body);
+      case 'select':
+        if (point != null) _selectAtPress(point);
       case 'space':
         if (authorId != null) context.push('/space/javbus:user:$authorId');
       case 'append':
@@ -710,9 +810,13 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                     floor: floor,
                     comment: comment,
                   ),
-            onLongPress: !interactive || signature
+            onLongPress: signature
                 ? null
-                : () => _floorMenu(floor, comment: comment),
+                : (position) => _floorMenu(
+                    floor,
+                    comment: comment,
+                    selectionAt: position,
+                  ),
           );
     return body;
   }
@@ -1159,22 +1263,30 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       );
       return ColoredBox(
         color: colors.card,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: Offstage(offstage: restoring, child: content),
-            ),
-            if (restoring)
-              const Center(
-                child: SizedBox.square(
-                  dimension: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    semanticsLabel: '正在恢复阅读位置',
-                  ),
+        child: SelectionArea(
+          key: selectionKey,
+          focusNode: selectionFocus,
+          contextMenuBuilder: _selectionMenu,
+          child: SelectionContainer(
+            delegate: selectionDelegate,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Offstage(offstage: restoring, child: content),
                 ),
-              ),
-          ],
+                if (restoring)
+                  const Center(
+                    child: SizedBox.square(
+                      dimension: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: '正在恢复阅读位置',
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       );
     },
@@ -1197,7 +1309,8 @@ class _ForumText extends StatefulWidget {
     this.onTap,
     this.onLongPress,
   });
-  final VoidCallback? onTap, onLongPress;
+  final VoidCallback? onTap;
+  final ValueChanged<Offset>? onLongPress;
   final bool compact;
   final bool quoted, article;
   final List<ForumInline> spans;
@@ -1208,6 +1321,7 @@ class _ForumText extends StatefulWidget {
 
 class _ForumTextState extends State<_ForumText> {
   final recognizers = <TapGestureRecognizer>[];
+  final selectionDelegate = _ParagraphSelectionDelegate();
   void clear() {
     for (final r in recognizers) {
       r.dispose();
@@ -1218,6 +1332,7 @@ class _ForumTextState extends State<_ForumText> {
   @override
   void dispose() {
     clear();
+    selectionDelegate.dispose();
     super.dispose();
   }
 
@@ -1269,15 +1384,22 @@ class _ForumTextState extends State<_ForumText> {
             : context.theme.colors.foreground,
       ),
     );
+    final selectable = SelectionContainer(
+      delegate: selectionDelegate,
+      child: text,
+    );
     return widget.onTap == null && widget.onLongPress == null
-        ? text
+        ? selectable
         : Semantics(
             button: widget.onTap != null,
             label: widget.onTap == null ? null : '回复这条评论',
-            child: InkWell(
-              onTap: widget.onTap,
-              onLongPress: widget.onLongPress,
-              child: text,
+            child: GestureDetector(
+              onLongPressStart: widget.onLongPress == null
+                  ? null
+                  : (details) => widget.onLongPress!(details.globalPosition),
+              child: widget.onTap == null
+                  ? selectable
+                  : InkWell(onTap: widget.onTap, child: selectable),
             ),
           );
   }

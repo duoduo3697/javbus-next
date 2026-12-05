@@ -144,7 +144,7 @@ void main() {
       await tester.longPress(name);
       await tester.pumpAndSettle();
       expect(find.textContaining('2026年12月2日 19:51:13'), findsOneWidget);
-      expect(find.text('复制内容').hitTestable(), findsOneWidget);
+      expect(find.text('复制全部').hitTestable(), findsOneWidget);
       expect(site.adapter.calls.where((r) => r.method == 'POST'), isEmpty);
       expect(tester.takeException(), isNull);
     },

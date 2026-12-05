@@ -139,6 +139,7 @@ class ForumBoardView extends ConsumerStatefulWidget {
 class _ForumBoardViewState extends ConsumerState<ForumBoardView>
     with AutomaticKeepAliveClientMixin {
   String? selected;
+  bool expanding = false;
   GlobalKey<PostReaderState> readerKey = GlobalKey<PostReaderState>();
   @override
   bool get wantKeepAlive => true;
@@ -217,6 +218,29 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
                   onPressed: () => readerKey.currentState?.showMagnets(),
                 ),
                 FavoriteButton(id: selected!),
+                if (split)
+                  IconButton(
+                    tooltip: '展开详情',
+                    icon: const Icon(
+                      FLucideIcons.maximize2,
+                      semanticLabel: '展开详情',
+                    ),
+                    onPressed: expanding
+                        ? null
+                        : () async {
+                            final id = selected!;
+                            setState(() => expanding = true);
+                            try {
+                              await readerKey.currentState
+                                  ?.saveReadingPosition();
+                              if (context.mounted && selected == id) {
+                                await context.push('/post/$id');
+                              }
+                            } finally {
+                              if (mounted) setState(() => expanding = false);
+                            }
+                          },
+                  ),
                 IconButton(
                   tooltip: '关闭详情',
                   onPressed: () => setState(() => selected = null),

@@ -1,8 +1,8 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/platform_actions.dart';
+import '../../shared/widgets/copy_feedback.dart';
 import '../profile/profile_widgets.dart';
 import 'app_update.dart';
 
@@ -102,13 +102,12 @@ class UpdateAboutPage extends ConsumerWidget {
             outline: true,
             action: () async {
               final data = await ref.read(platformActionsProvider).systemInfo();
-              await Clipboard.setData(
-                ClipboardData(
-                  text:
-                      'JNext ${data['version']}\n${data['system']}\n${data['device']}',
-                ),
-              );
-              if (context.mounted) inform(context, '版本与系统信息已复制');
+              if (context.mounted) {
+                await copyText(
+                  context,
+                  'JNext ${data['version']}\n${data['system']}\n${data['device']}',
+                );
+              }
             },
           ),
           const SizedBox(height: 12),

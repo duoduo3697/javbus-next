@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/platform_actions.dart';
+import '../../shared/widgets/copy_feedback.dart';
 import 'forum_magnets.dart';
 
 Future<void> openPostMagnet(
@@ -56,17 +57,11 @@ class _MagnetSheetState extends ConsumerState<_MagnetSheet> {
   Future<void> copy(String value) async {
     if (copying) return;
     setState(() => copying = true);
-    var message = '磁力链接已复制';
     try {
-      await Clipboard.setData(ClipboardData(text: value));
-    } on Object {
-      message = '复制失败，请重试';
+      await copyText(context, value);
     } finally {
       if (mounted) {
         setState(() => copying = false);
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(message)));
       }
     }
   }

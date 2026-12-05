@@ -266,7 +266,7 @@ void main() {
       await tester.tap(find.byTooltip('复制磁力'));
       await tester.pumpAndSettle();
       expect(clipboard, magnet);
-      expect(find.text('磁力链接已复制'), findsOneWidget);
+      expect(find.text('已复制'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('打开应用'));

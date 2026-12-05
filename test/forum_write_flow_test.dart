@@ -140,7 +140,7 @@ void main() {
     await mountWriter(tester, f, const Size(914, 411));
     await tester.longPress(find.text('横屏楼层正文'));
     await tester.pumpAndSettle();
-    expect(find.text('复制内容').hitTestable(), findsOneWidget);
+    expect(find.text('复制全部').hitTestable(), findsOneWidget);
     expect(find.text('查看作者空间').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -154,7 +154,7 @@ void main() {
       await mountWriter(tester, f, const Size(412, 892));
       await tester.longPress(find.text('未知账号的评论'));
       await tester.pumpAndSettle();
-      expect(find.text('复制内容'), findsOneWidget);
+      expect(find.text('复制全部'), findsOneWidget);
       expect(find.text('查看作者空间'), findsNothing);
       expect(f.posts, 0);
     },
@@ -193,7 +193,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.longPress(find.text('第二楼内容'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('复制内容'));
+      await tester.tap(find.text('复制全部'));
       await tester.pumpAndSettle();
       expect(copied, '第二楼内容');
       await tester.tap(find.text('楼中评论内容'));

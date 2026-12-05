@@ -49,6 +49,8 @@ class PostReaderState extends ConsumerState<PostReader> {
   var remoteKey = GlobalKey<RemotePostReaderState>();
   String? identityKey;
   void showMagnets() => remoteKey.currentState?.showMagnets();
+  Future<void> saveReadingPosition() async =>
+      remoteKey.currentState?.saveReadingPosition();
 
   @override
   Widget build(BuildContext context) {
