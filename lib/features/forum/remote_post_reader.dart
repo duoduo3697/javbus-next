@@ -1146,19 +1146,21 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                         itemCount: rows.length,
                         itemBuilder: (context, i) {
                           final row = rows[i], floor = row.floor;
+                          final beforeReplies =
+                              i + 1 < rows.length && rows[i + 1].block == -2;
                           return _width(
                             Padding(
                               key: keys.putIfAbsent(row.key, GlobalKey.new),
                               padding: EdgeInsets.fromLTRB(
                                 20 +
-                                    (row.block != -1 &&
-                                            (floor.floor != 1 ||
-                                                row.block == -2)
+                                    (row.block != -1 && floor.floor != 1
                                         ? ForumCommentLayout.contentInset
                                         : 0),
                                 0,
                                 20,
-                                row.block == -2 || row.block == -4
+                                row.block == -2 ||
+                                        row.block == -4 ||
+                                        beforeReplies
                                     ? 8
                                     : floor.floor == 1
                                     ? 10

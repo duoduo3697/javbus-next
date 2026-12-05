@@ -165,10 +165,10 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
     return LayoutBuilder(
       builder: (context, constraints) {
         final split = AppLayout.useSplit(context, constraints.maxWidth);
-        Widget list() => PostListSurface(
-          child: Stack(
-            children: [
-              _ForumPostList(
+        Widget list() => Stack(
+          children: [
+            PostListSurface(
+              child: _ForumPostList(
                 key: ValueKey(
                   '${widget.board.id}:${preference.filter}:${preference.order}:${identity?.owner}:${identity?.sessionValid}',
                 ),
@@ -190,9 +190,14 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
                   }
                 },
               ),
-              Positioned(
-                right: 16,
-                bottom: 16,
+            ),
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: SafeArea(
+                top: false,
+                left: false,
+                right: false,
                 child: FloatingActionButton(
                   heroTag: 'post-${widget.board.id}',
                   tooltip: '发帖',
@@ -205,8 +210,8 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
                   child: const Icon(FLucideIcons.plus, semanticLabel: '发帖'),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         );
         Widget detail() => Column(
           children: [
