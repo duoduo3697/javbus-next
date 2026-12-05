@@ -8,9 +8,13 @@ class MovieGallery extends StatefulWidget {
     super.key,
     required this.item,
     required this.initialIndex,
-  });
+  }) : coverOnly = false;
+  const MovieGallery.cover({super.key, required this.item})
+    : initialIndex = 0,
+      coverOnly = true;
   final CatalogItem item;
   final int initialIndex;
+  final bool coverOnly;
   @override
   State<MovieGallery> createState() => _MovieGalleryState();
 }
@@ -26,21 +30,33 @@ class _MovieGalleryState extends State<MovieGallery> {
 
   @override
   Widget build(BuildContext context) {
-    final images = widget.item.movieInfo!.images;
+    final images = widget.coverOnly
+        ? [
+            MovieImage(
+              '',
+              widget.item.movieInfo?.fullCoverUrl ?? widget.item.coverUrl!,
+            ),
+          ]
+        : widget.item.movieInfo!.images;
     return Scaffold(
       backgroundColor: const Color(0xff111113),
       appBar: AppBar(
         backgroundColor: const Color(0xff111113),
         foregroundColor: Colors.white,
-        title: Text('${index + 1} / ${images.length}'),
+        title: Text(
+          widget.coverOnly ? '封面' : '${index + 1} / ${images.length}',
+        ),
       ),
-      body: PageView.builder(
-        controller: pages,
-        itemCount: images.length,
-        onPageChanged: (value) => setState(() => index = value),
-        itemBuilder: (_, page) => _ZoomMovieImage(
-          url: images[page].fullSize,
-          referer: widget.item.pageUrl!,
+      body: SafeArea(
+        child: PageView.builder(
+          controller: pages,
+          itemCount: images.length,
+          onPageChanged: (value) => setState(() => index = value),
+          itemBuilder: (_, page) => _ZoomMovieImage(
+            url: images[page].fullSize,
+            fallbackUrl: widget.coverOnly ? null : images[page].thumbnail,
+            referer: widget.item.pageUrl!,
+          ),
         ),
       ),
     );
@@ -48,8 +64,13 @@ class _MovieGalleryState extends State<MovieGallery> {
 }
 
 class _ZoomMovieImage extends StatefulWidget {
-  const _ZoomMovieImage({required this.url, required this.referer});
+  const _ZoomMovieImage({
+    required this.url,
+    required this.referer,
+    this.fallbackUrl,
+  });
   final String url, referer;
+  final String? fallbackUrl;
   @override
   State<_ZoomMovieImage> createState() => _ZoomMovieImageState();
 }
@@ -73,6 +94,7 @@ class _ZoomMovieImageState extends State<_ZoomMovieImage> {
       child: Center(
         child: CatalogImage(
           url: widget.url,
+          fallbackUrl: widget.fallbackUrl,
           referer: widget.referer,
           aspectRatio: null,
           fit: BoxFit.contain,

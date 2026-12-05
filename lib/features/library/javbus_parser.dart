@@ -569,7 +569,11 @@ abstract final class JavbusParser {
     );
   }
 
-  static CatalogItem detail(JavbusPage page, String expectedId) {
+  static CatalogItem detail(
+    JavbusPage page,
+    String expectedId, {
+    String? posterUrl,
+  }) {
     if (page.status == 404) throw const CatalogFailure('影片已不存在或暂时不可用');
     final document = page.document;
     final cover = document.querySelector('.bigImage');
@@ -689,9 +693,11 @@ abstract final class JavbusParser {
       body: '',
 
       pageUrl: page.uri.replace(query: null, fragment: null).toString(),
-      coverUrl: imageUri(page.uri, cover.attributes['href'])?.toString(),
+      coverUrl:
+          posterUrl ?? imageUri(page.uri, cover.attributes['href'])?.toString(),
       tags: tags,
       movieInfo: MovieInfo(
+        fullCoverUrl: imageUri(page.uri, cover.attributes['href'])?.toString(),
         favoriteOwner: page.owner,
         favoriteRevision: page.favoriteRevision,
         siteFavorites: favoriteControls(page)
