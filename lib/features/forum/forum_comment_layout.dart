@@ -15,6 +15,7 @@ class ForumCommentLayout extends StatelessWidget {
     this.onReply,
     this.onLongPress,
     this.trailing,
+    this.isOriginalPoster = false,
   });
 
   static const contentInset = 52.0;
@@ -23,6 +24,7 @@ class ForumCommentLayout extends StatelessWidget {
   final List<Widget> children;
   final VoidCallback? onAuthor, onReply, onLongPress;
   final Widget? trailing;
+  final bool isOriginalPoster;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -56,13 +58,44 @@ class ForumCommentLayout extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: Text(
-                        author,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: context.theme.colors.foreground,
-                        ),
+                      child: Wrap(
+                        spacing: 4,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            author,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: context.theme.colors.foreground,
+                            ),
+                          ),
+                          if (isOriginalPoster)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Color.alphaBlend(
+                                  context.theme.colors.primary.withValues(
+                                    alpha: .08,
+                                  ),
+                                  context.theme.colors.card,
+                                ),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '楼主',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  height: 16 / 11,
+                                  color: context.theme.colors.primary,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     if (trailing != null) ...[

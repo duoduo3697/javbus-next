@@ -28,6 +28,7 @@ class ForumThreadController extends ChangeNotifier {
   final ForumReadRepository repository;
   final String id;
   CatalogItem? item;
+  String? authorId;
   List<ForumReply> floors = [];
   final comments = <String, FloorComments>{};
   Uri? next, current, authorOnly;
@@ -91,6 +92,14 @@ class ForumThreadController extends ChangeNotifier {
       }
       _visited.add(page.uri);
       item = page.item;
+      // Later pages may omit the topic header and first floor.
+      authorId =
+          page.item.authorId ??
+          page.floors
+              .where((floor) => floor.floor == 1)
+              .firstOrNull
+              ?.authorId ??
+          authorId;
       floors = <String, ForumReply>{
         if (!replace)
           for (final floor in floors) floor.id: floor,

@@ -863,6 +863,12 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     ),
   );
 
+  bool _isOriginalPoster(String? userId) {
+    final authorId =
+        reader.authorId ?? allReader?.authorId ?? initialSummary?.authorId;
+    return userId != null && authorId != null && userId == authorId;
+  }
+
   Widget _comments(ForumReply floor) {
     final state = reader.comments[floor.id]!;
     return Column(
@@ -874,6 +880,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
             padding: const EdgeInsets.only(bottom: 8),
             child: ForumCommentLayout(
               author: comment.author,
+              isOriginalPoster: _isOriginalPoster(comment.authorId),
               avatarUrl: comment.avatarUrl,
               referer: floor.pageUri!.toString(),
               onAuthor: comment.authorId == null
@@ -963,6 +970,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           ),
         ForumCommentLayout(
           author: floor.author,
+          isOriginalPoster:
+              floor.floor == 1 || _isOriginalPoster(floor.authorId),
           avatarUrl: floor.avatarUrl,
           referer: floor.pageUri!.toString(),
           onAuthor: floor.authorId == null
@@ -975,13 +984,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (floor.floor == 1)
-                Text(
-                  '楼主',
-                  style: TextStyle(fontSize: 11, color: colors.primary),
-                ),
               if (floor.floor != null) ...[
-                const SizedBox(width: 8),
                 Text(
                   '#${floor.floor}',
                   style: TextStyle(fontSize: 11, color: colors.mutedForeground),
