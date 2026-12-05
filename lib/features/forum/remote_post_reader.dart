@@ -1156,7 +1156,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                               key: keys.putIfAbsent(row.key, GlobalKey.new),
                               padding: EdgeInsets.fromLTRB(
                                 20 +
-                                    (row.block != -1 && floor.floor != 1
+                                    (row.block != -1 &&
+                                            (floor.floor != 1 ||
+                                                row.block == -2)
                                         ? ForumCommentLayout.contentInset
                                         : 0),
                                 0,

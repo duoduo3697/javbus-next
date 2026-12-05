@@ -32,7 +32,7 @@ void main() {
   for (final size in [const Size(412, 892), const Size(1280, 800)]) {
     for (final scale in [1.0, 1.3]) {
       testWidgets(
-        'first-floor reply follows its body column at $size / $scale',
+        'first-floor and ordinary inline replies start in the same column at $size / $scale',
         (tester) async {
           final site = ForumFixtureSite()..threadMarkup = spacingMarkup;
           addTearDown(site.transport.close);
@@ -50,6 +50,8 @@ void main() {
           final firstInset =
               tester.getTopLeft(author('首楼回复者')).dx -
               tester.getTopLeft(firstBody).dx;
+          final replyColumn = tester.getTopLeft(author('首楼回复者')).dx;
+          expect(firstInset, ForumCommentLayout.contentInset);
           final firstGap =
               tester.getTopLeft(author('首楼回复者')).dy -
               tester.getBottomLeft(firstBody).dy;
@@ -59,8 +61,8 @@ void main() {
           await state.scroll.position.ensureVisible(tester.renderObject(body));
           await tester.pumpAndSettle();
           expect(
-            tester.getTopLeft(author('评论回复者')).dx - tester.getTopLeft(body).dx,
-            closeTo(firstInset, .1),
+            tester.getTopLeft(author('评论回复者')).dx,
+            closeTo(replyColumn, .1),
           );
           final time = find.text('2026年1月1日 12:02');
           expect(
