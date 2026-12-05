@@ -22,13 +22,11 @@ class ModuleHeader extends StatelessWidget {
   const ModuleHeader({
     super.key,
     required this.tabs,
-    required this.scope,
     this.controller,
     this.leading,
     this.onTabTap,
   });
   final List<String> tabs;
-  final SearchScope scope;
   final TabController? controller;
   final Widget? leading;
   final ValueChanged<int>? onTabTap;
@@ -54,7 +52,7 @@ class ModuleHeader extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: IconButton(
               tooltip: '搜索',
-              onPressed: () => context.push('/search?scope=${scope.name}'),
+              onPressed: () => context.push('/search'),
               icon: const Icon(
                 FLucideIcons.search,
                 size: 24,
@@ -131,49 +129,77 @@ class ItemCard extends StatelessWidget {
   final CatalogItem item;
   final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: onTap ?? () => openItem(context, item),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (item.coverUrl != null && item.pageUrl != null)
-            CatalogImage(
-              url: item.coverUrl!,
-              referer: item.pageUrl!,
-              maxDecodeWidth: item.kind == ContentKind.actress ? 320 : 640,
-            )
-          else
-            AspectRatio(
-              aspectRatio: .8,
-              child: ColoredBox(
-                color: context.theme.colors.muted,
-                child: const Center(child: Icon(FLucideIcons.imageOff)),
+  Widget build(BuildContext context) {
+    final actor = item.kind == ContentKind.actress;
+    Widget image() => item.coverUrl != null && item.pageUrl != null
+        ? CatalogImage(
+            url: item.coverUrl!,
+            referer: item.pageUrl!,
+            aspectRatio: actor ? 1 : .8,
+            maxDecodeWidth: actor ? 320 : 960,
+          )
+        : AspectRatio(
+            aspectRatio: actor ? 1 : .8,
+            child: ColoredBox(
+              color: context.theme.colors.muted,
+              child: Center(
+                child: Icon(
+                  actor ? FLucideIcons.userRound : FLucideIcons.imageOff,
+                ),
               ),
             ),
-          const SizedBox(height: 10),
-          Text(
-            item.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            item.subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: context.theme.colors.mutedForeground,
+          );
+    return Semantics(
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap ?? () => openItem(context, item),
+        child: Column(
+          crossAxisAlignment: actor
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: [
+            if (actor)
+              Center(
+                child: SizedBox.square(
+                  dimension: 80,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: image(),
+                  ),
+                ),
+              )
+            else
+              image(),
+            const SizedBox(height: 10),
+            Text(
+              item.displayTitle,
+              maxLines: actor ? 2 : 1,
+              textAlign: actor ? TextAlign.center : TextAlign.start,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                height: actor ? 1.3 : null,
+              ),
             ),
-          ),
-        ],
+            if (!actor) ...[
+              const SizedBox(height: 4),
+              Text(
+                item.subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class ItemGrid extends StatelessWidget {
@@ -184,7 +210,12 @@ class ItemGrid extends StatelessWidget {
     builder: (context, constraints) {
       final width = constraints.crossAxisExtent - 32;
       final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-      final columns = (width / (170 * math.max(1, scale))).floor().clamp(1, 6);
+      final actors =
+          items.isNotEmpty &&
+          items.every((item) => item.kind == ContentKind.actress);
+      final columns = (width / ((actors ? 112 : 170) * math.max(1, scale)))
+          .floor()
+          .clamp(1, actors ? 10 : 6);
       final cellWidth = (width - (columns - 1) * 16) / columns;
       return SliverPadding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -197,7 +228,9 @@ class ItemGrid extends StatelessWidget {
             crossAxisCount: columns,
             crossAxisSpacing: 16,
             mainAxisSpacing: 16,
-            mainAxisExtent: cellWidth * 1.25 + 64 * scale,
+            mainAxisExtent: actors
+                ? 90 + 44 * scale
+                : cellWidth * 1.25 + 64 * scale,
           ),
         ),
       );
@@ -385,6 +418,7 @@ class PostTile extends StatelessWidget {
     required this.item,
     this.selected = false,
     this.showBoard = true,
+    this.showPostDetails = true,
     this.onTap,
     this.metadata,
     this.trailing,
@@ -393,6 +427,7 @@ class PostTile extends StatelessWidget {
   final CatalogItem item;
   final bool selected;
   final bool showBoard;
+  final bool showPostDetails;
   final VoidCallback? onTap;
   final String? metadata;
   final Widget? trailing;
@@ -407,19 +442,21 @@ class PostTile extends StatelessWidget {
         : parts;
     // Older favorite summaries store a source label, not an author.
     final sourceOnly = item.isRemotePost && item.subtitle == '站内帖子收藏';
-    final author = metadata == null && !sourceOnly
+    final author = showPostDetails && metadata == null && !sourceOnly
         ? byline.firstOrNull ?? ''
         : '';
     final time = byline.skip(1).join(' · ');
     final details = [
-      metadata ?? time,
+      metadata ?? (showPostDetails ? time : ''),
       if (collectedAt != null) '收藏于 $collectedAt',
     ].where((value) => value.isNotEmpty).join(' · ');
-    final reply = item.tags
-        .where((tag) => tag.startsWith('回复 ') || tag.contains('条回复'))
-        .firstOrNull;
+    final reply = showPostDetails
+        ? item.tags
+              .where((tag) => tag.startsWith('回复 ') || tag.contains('条回复'))
+              .firstOrNull
+        : null;
     final count = reply?.replaceFirst('回复 ', '').replaceFirst(' 条回复', '');
-    final totalImages = item.images.length;
+    final totalImages = showPostDetails ? item.images.length : 0;
     final radius = BorderRadius.circular(16);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
@@ -496,7 +533,7 @@ class PostTile extends StatelessWidget {
                       ),
                     ),
                 ],
-                if (showBoard && item.board != null) ...[
+                if (showPostDetails && showBoard && item.board != null) ...[
                   const SizedBox(height: 8),
                   Text(
                     item.board!.label,
@@ -507,7 +544,7 @@ class PostTile extends StatelessWidget {
                   ),
                 ],
                 if (author.isNotEmpty ||
-                    item.authorAvatarUrl != null ||
+                    (showPostDetails && item.authorAvatarUrl != null) ||
                     details.isNotEmpty ||
                     count != null ||
                     trailing != null) ...[
@@ -515,7 +552,8 @@ class PostTile extends StatelessWidget {
                   Row(
                     children: [
                       if (author.isNotEmpty ||
-                          (metadata == null &&
+                          (showPostDetails &&
+                              metadata == null &&
                               item.authorAvatarUrl != null)) ...[
                         ForumAvatar(
                           name: author.isEmpty ? '帖子作者' : author,
@@ -642,7 +680,7 @@ class _FavoriteButtonState extends ConsumerState<FavoriteButton> {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : Icon(
-              selected ? FLucideIcons.bookmarkCheck : FLucideIcons.bookmark,
+              selected ? Icons.favorite : Icons.favorite_border,
               semanticLabel: selected ? '取消收藏' : '收藏',
               color: selected ? context.theme.colors.primary : null,
               size: 24,

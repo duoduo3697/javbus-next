@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../forum/forum_time.dart';
 import 'profile_repository.dart';
 
 class FavoritesPage extends StatelessWidget {
@@ -26,7 +27,7 @@ class FavoritesPage extends StatelessWidget {
             tabAlignment: TabAlignment.center,
             tabs: [
               Tab(text: '影片'),
-              Tab(text: '女优'),
+              Tab(text: '演员'),
               Tab(text: '帖子'),
             ],
           ),
@@ -45,21 +46,57 @@ class FavoritesPage extends StatelessWidget {
   );
 }
 
-class _FavoriteList extends ConsumerWidget {
+class _FavoriteList extends ConsumerStatefulWidget {
   const _FavoriteList({required this.kind});
   final ContentKind kind;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_FavoriteList> createState() => _FavoriteListState();
+}
+
+class _FavoriteListState extends ConsumerState<_FavoriteList>
+    with AutomaticKeepAliveClientMixin {
+  bool syncErrorHandled = false;
+  @override
+  bool get wantKeepAlive => true;
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final kind = widget.kind;
     final favorites = ref.watch(favoritesProvider);
+    final sync = ref.watch(loginFavoriteSyncProvider);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final savedItems = ref.watch(favoriteItemsProvider(owner));
-    final entries = (savedItems.asData?.value ?? [])
+    final entries = (savedItems.value ?? [])
         .where((entry) => entry.item.kind == kind)
         .toList();
+    if (kind == ContentKind.post) {
+      final dates = {
+        for (final entry in entries)
+          entry.item.id: ForumTime.parse(
+            RegExp(r'^\d{4}-\d{1,2}-\d{1,2}$').hasMatch(entry.collectedAt ?? '')
+                ? '${entry.collectedAt} 00:00'
+                : entry.collectedAt,
+          ),
+      };
+      entries.sort((a, b) {
+        final firstOrder = a.recentOrder, secondOrder = b.recentOrder;
+        if (firstOrder != null || secondOrder != null) {
+          if (firstOrder == null) return 1;
+          if (secondOrder == null) return -1;
+          return firstOrder.compareTo(secondOrder);
+        }
+        final first = dates[a.item.id], second = dates[b.item.id];
+        if (first == null && second != null) return 1;
+        if (second == null && first != null) return -1;
+        final time = first == null ? 0 : second!.compareTo(first);
+        return time != 0 ? time : a.item.id.compareTo(b.item.id);
+      });
+    }
     final items = entries.map((entry) => entry.item).toList();
     Future<void> refresh() async {
       try {
         await ref.read(favoritesProvider.notifier).refresh(kind: kind);
+        if (mounted) setState(() => syncErrorHandled = true);
       } catch (e) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -77,7 +114,22 @@ class _FavoriteList extends ConsumerWidget {
         key: PageStorageKey('favorites-${kind.name}'),
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (favorites.isLoading || savedItems.isLoading)
+          if (sync.isLoading)
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('正在同步收藏…', textAlign: TextAlign.center),
+              ),
+            ),
+          if (!syncErrorHandled && sync.asData?.value[kind] != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text('同步未完成，已有内容已保留。下拉重试\n${sync.requireValue[kind]}'),
+              ),
+            ),
+          if ((favorites.isLoading || savedItems.isLoading) &&
+              !savedItems.hasValue)
             const SliverFillRemaining(
               child: Center(child: CircularProgressIndicator()),
             )
@@ -91,6 +143,10 @@ class _FavoriteList extends ConsumerWidget {
                 ),
               ),
             )
+          else if (items.isEmpty && sync.isLoading)
+            const SliverFillRemaining(
+              child: Center(child: CircularProgressIndicator()),
+            )
           else if (items.isEmpty)
             const SliverFillRemaining(
               hasScrollBody: false,
@@ -101,6 +157,7 @@ class _FavoriteList extends ConsumerWidget {
               itemCount: items.length,
               itemBuilder: (context, index) => PostTile(
                 item: items[index],
+                showPostDetails: false,
                 collectedAt: entries[index].collectedAt,
               ),
             )

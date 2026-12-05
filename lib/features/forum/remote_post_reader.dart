@@ -21,6 +21,7 @@ import '../profile/profile_widgets.dart';
 import 'forum_read_repository.dart';
 import 'forum_thread_controller.dart';
 import 'forum_images.dart';
+import 'forum_comment_layout.dart';
 import 'forum_signature.dart';
 import 'forum_reply_action.dart';
 import 'forum_time.dart';
@@ -192,28 +193,25 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     );
   }
 
-  Widget _timeLabel(String value, {bool onMuted = false}) =>
-      ValueListenableBuilder(
-        valueListenable: timeTicks,
-        builder: (context, _, _) {
-          final label = ForumTime.label(value, now: reader.siteNow);
-          return Semantics(
-            label: '$label，发布于${ForumTime.full(value)}',
-            excludeSemantics: true,
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                color: onMuted
-                    ? context.theme.colors.foreground
-                    : context.theme.colors.mutedForeground,
-              ),
-            ),
-          );
-        },
+  Widget _timeLabel(String value) => ValueListenableBuilder(
+    valueListenable: timeTicks,
+    builder: (context, _, _) {
+      final label = ForumTime.label(value, now: reader.siteNow);
+      return Semantics(
+        label: '$label，发布于${ForumTime.full(value)}',
+        excludeSemantics: true,
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11,
+            color: context.theme.colors.mutedForeground,
+          ),
+        ),
       );
+    },
+  );
 
   Future<void> _start() async {
     Map<String, dynamic>? saved;
@@ -259,8 +257,19 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   List<_Entry> _entries() => [
     for (final floor in reader.floors) ...[
-      _Entry(floor, -1, null),
-      ..._contentEntries(floor, floor.content),
+      // Put the first content block beside the avatar without building a whole
+      // long floor at once. Original block keys remain valid reading anchors.
+      if (floor.floor == 1 || floor.content.isEmpty)
+        _Entry(floor, -1, null)
+      else
+        _Entry(
+          floor,
+          -1,
+          _contentEntries(floor, floor.content).first.content,
+          quote: _contentEntries(floor, floor.content).first.quote,
+        ),
+      ..._contentEntries(floor, floor.content).skip(floor.floor == 1 ? 0 : 1),
+      if (floor.floor != 1 && floor.time != null) _Entry(floor, -4, null),
       if (floor.signature.isNotEmpty) _Entry(floor, -3, null),
       _Entry(floor, -2, null),
     ],
@@ -690,7 +699,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
             onLink: _link,
             compact: signature,
             quoted: block.quoted,
-            comment: comment != null,
+            article: floor.floor == 1 && comment == null,
             onTap:
                 !interactive ||
                     signature ||
@@ -708,14 +717,10 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     return body;
   }
 
-  Widget _quote(_Entry row, {ForumComment? comment}) => InkWell(
-    onTap: row.floor.floor == 1 && comment == null
-        ? null
-        : () => _compose(
-            ForumWriteKind.comment,
-            floor: row.floor,
-            comment: comment,
-          ),
+  Widget _quote(_Entry row, {ForumComment? comment}) => GestureDetector(
+    excludeFromSemantics: true,
+    // Consume reference taps so the enclosing reply target stays inactive here.
+    onTap: () {},
     onLongPress: () => _floorMenu(row.floor, comment: comment),
     child: Container(
       key: comment == null
@@ -759,174 +764,137 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (state.items.isNotEmpty || state.next != null)
+        for (final comment in state.items.take(state.visible))
           Padding(
-            padding: const EdgeInsets.only(left: 24, top: 8),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-              decoration: BoxDecoration(
-                color: AppTheme.replySurface(context.theme),
-                borderRadius: BorderRadius.circular(12),
+            key: ValueKey('comment-${comment.id}'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: ForumCommentLayout(
+              author: comment.author,
+              avatarUrl: comment.avatarUrl,
+              referer: floor.pageUri!.toString(),
+              onAuthor: comment.authorId == null
+                  ? null
+                  : () =>
+                        context.push('/space/javbus:user:${comment.authorId}'),
+              onReply: () => _compose(
+                ForumWriteKind.comment,
+                floor: floor,
+                comment: comment,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final comment in state.items.take(state.visible))
-                    Padding(
-                      key: ValueKey('comment-${comment.id}'),
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: InkWell(
-                        onLongPress: () => _floorMenu(floor, comment: comment),
-                        onTap: () => _compose(
-                          ForumWriteKind.comment,
-                          floor: floor,
-                          comment: comment,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                ForumAvatar(
-                                  onTap: comment.authorId == null
-                                      ? null
-                                      : () => context.push(
-                                          '/space/javbus:user:${comment.authorId}',
-                                        ),
-                                  name: comment.author,
-                                  url: comment.avatarUrl,
-                                  referer: floor.pageUri!.toString(),
-                                  size: 24,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    '${comment.author}${comment.replyTo == null ? '' : ' 回复 ${comment.replyTo}'}',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color:
-                                          context.theme.colors.mutedForeground,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            for (final entry in _contentEntries(
-                              floor,
-                              comment.content,
-                            ))
-                              if (entry.quote.isNotEmpty)
-                                _quote(entry, comment: comment)
-                              else
-                                _block(entry.content!, floor, comment: comment),
-                            if (comment.content.isEmpty)
-                              Text(
-                                comment.body,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  height: 1.7,
-                                ),
-                              ),
-                            if (comment.time != null) ...[
-                              const SizedBox(height: 4),
-                              _timeLabel(comment.time!, onMuted: true),
-                            ],
-                          ],
-                        ),
-                      ),
+              onLongPress: () => _floorMenu(floor, comment: comment),
+              children: [
+                if (comment.replyTo != null)
+                  Text(
+                    '回复 ${comment.replyTo}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.theme.colors.mutedForeground,
                     ),
-                  if (state.error != null)
-                    Text(
-                      state.error is CatalogFailure
-                          ? (state.error as CatalogFailure).message
-                          : '点评读取失败，已有内容已保留',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  if (state.hasMore)
-                    TextButton(
-                      key: ValueKey('more-comments-${floor.id}'),
-                      onPressed: state.loading
-                          ? null
-                          : () => reader.moreComments(floor.id),
-                      child: Text(
-                        state.loading
-                            ? '正在加载点评…'
-                            : state.error != null
-                            ? '点评加载失败，点击重试'
-                            : state.total == null
-                            ? '查看更多点评'
-                            : '查看更多点评 · 剩余 ${math.max(0, state.total! - state.visible)} 条',
-                      ),
-                    ),
+                  ),
+                for (final entry in _contentEntries(floor, comment.content))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: entry.quote.isNotEmpty
+                        ? _quote(entry, comment: comment)
+                        : _block(
+                            entry.content!,
+                            floor,
+                            comment: comment,
+                            interactive: false,
+                          ),
+                  ),
+                if (comment.content.isEmpty)
+                  Text(
+                    comment.body,
+                    style: const TextStyle(fontSize: 15, height: 1.5),
+                  ),
+                if (comment.time != null) ...[
+                  const SizedBox(height: 3),
+                  _timeLabel(comment.time!),
                 ],
-              ),
+              ],
+            ),
+          ),
+        if (state.error != null)
+          Text(
+            state.error is CatalogFailure
+                ? (state.error as CatalogFailure).message
+                : '回复读取失败，已有内容已保留',
+            style: const TextStyle(fontSize: 12),
+          ),
+        if (state.hasMore)
+          TextButton(
+            key: ValueKey('more-comments-${floor.id}'),
+            onPressed: state.loading
+                ? null
+                : () => reader.moreComments(floor.id),
+            child: Text(
+              state.loading
+                  ? '正在加载回复…'
+                  : state.error != null
+                  ? '回复加载失败，点击重试'
+                  : state.total == null
+                  ? '查看更多回复'
+                  : '查看更多回复 · 剩余 ${math.max(0, state.total! - state.visible)} 条',
             ),
           ),
       ],
     );
   }
 
-  Widget _floorHeader(ForumReply floor) {
+  Widget _floorHeader(_Entry row) {
+    final floor = row.floor;
+    final first = row.content == null
+        ? null
+        : _Entry(floor, 0, row.content, quote: row.quote);
     final colors = context.theme.colors;
     return Column(
       children: [
-        if (floor.floor != 1) Divider(height: 24, color: colors.border),
-        Row(
-          children: [
-            ForumAvatar(
-              onTap: floor.authorId == null
-                  ? null
-                  : () => context.push('/space/javbus:user:${floor.authorId}'),
-              name: floor.author,
-              url: floor.avatarUrl,
-              referer: floor.pageUri!.toString(),
-              size: 32,
+        if (floor.floor != 1)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: ForumCommentLayout.contentInset,
             ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: InkWell(
-                onTap: floor.floor == 1
-                    ? null
-                    : () => _compose(ForumWriteKind.comment, floor: floor),
-                onLongPress: () => _floorMenu(floor),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
-                  ),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    heightFactor: 1,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          floor.author,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (floor.time != null) _timeLabel(floor.time!),
-                      ],
-                    ),
-                  ),
+            child: Divider(height: 16, color: colors.border),
+          ),
+        ForumCommentLayout(
+          author: floor.author,
+          avatarUrl: floor.avatarUrl,
+          referer: floor.pageUri!.toString(),
+          onAuthor: floor.authorId == null
+              ? null
+              : () => context.push('/space/javbus:user:${floor.authorId}'),
+          onReply: floor.floor == 1
+              ? null
+              : () => _compose(ForumWriteKind.comment, floor: floor),
+          onLongPress: () => _floorMenu(floor),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (floor.floor == 1)
+                Text(
+                  '楼主',
+                  style: TextStyle(fontSize: 11, color: colors.primary),
                 ),
-              ),
-            ),
-            if (floor.floor == 1)
-              Text('楼主', style: TextStyle(fontSize: 11, color: colors.primary)),
-            if (floor.floor != null) ...[
-              const SizedBox(width: 10),
-              Text(
-                '#${floor.floor}',
-                style: TextStyle(fontSize: 11, color: colors.mutedForeground),
-              ),
+              if (floor.floor != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  '#${floor.floor}',
+                  style: TextStyle(fontSize: 11, color: colors.mutedForeground),
+                ),
+              ],
             ],
+          ),
+          children: [
+            if (floor.floor == 1 && floor.time != null) _timeLabel(floor.time!),
+            if (first != null)
+              Padding(
+                key: keys.putIfAbsent(first.key, GlobalKey.new),
+                padding: EdgeInsets.zero,
+                child: first.quote.isNotEmpty
+                    ? _quote(first)
+                    : _block(first.content!, floor, interactive: false),
+              ),
           ],
         ),
       ],
@@ -1086,13 +1054,24 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                             Padding(
                               key: keys.putIfAbsent(row.key, GlobalKey.new),
                               padding: EdgeInsets.fromLTRB(
-                                20,
+                                20 +
+                                    (row.block != -1 &&
+                                            (floor.floor != 1 ||
+                                                row.block == -2)
+                                        ? ForumCommentLayout.contentInset
+                                        : 0),
                                 0,
                                 20,
-                                row.block == -2 ? 0 : 10,
+                                row.block == -2 || row.block == -4
+                                    ? 8
+                                    : floor.floor == 1
+                                    ? 10
+                                    : 4,
                               ),
                               child: row.block == -1
-                                  ? _floorHeader(floor)
+                                  ? _floorHeader(row)
+                                  : row.block == -4
+                                  ? _timeLabel(floor.time!)
                                   : row.block == -3
                                   ? ForumSignature(
                                       key: ValueKey('signature-${floor.id}'),
@@ -1192,13 +1171,13 @@ class _ForumText extends StatefulWidget {
     required this.onLink,
     this.compact = false,
     this.quoted = false,
-    this.comment = false,
+    this.article = false,
     this.onTap,
     this.onLongPress,
   });
   final VoidCallback? onTap, onLongPress;
   final bool compact;
-  final bool quoted, comment;
+  final bool quoted, article;
   final List<ForumInline> spans;
   final ValueChanged<String> onLink;
   @override
@@ -1255,10 +1234,14 @@ class _ForumTextState extends State<_ForumText> {
             ? 12
             : widget.quoted
             ? 13
-            : widget.comment
-            ? 14
             : 15,
-        height: widget.compact ? 1.5 : 1.7,
+        height: widget.compact
+            ? 1.5
+            : widget.quoted
+            ? 1.6
+            : widget.article
+            ? 1.7
+            : 1.5,
         color: widget.compact || widget.quoted
             ? context.theme.colors.mutedForeground
             : context.theme.colors.foreground,
@@ -1272,14 +1255,7 @@ class _ForumTextState extends State<_ForumText> {
             child: InkWell(
               onTap: widget.onTap,
               onLongPress: widget.onLongPress,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  heightFactor: 1,
-                  child: text,
-                ),
-              ),
+              child: text,
             ),
           );
   }

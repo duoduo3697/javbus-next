@@ -261,15 +261,15 @@ void main() {
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -1900));
       await tester.pumpAndSettle();
       expect(repo.calls, 1);
-      await tester.ensureVisible(find.text('复制磁力'));
+      await tester.ensureVisible(find.byTooltip('复制磁力'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('复制磁力'));
+      await tester.tap(find.byTooltip('复制磁力'));
       await tester.pumpAndSettle();
       expect(clipboard, magnet);
       expect(find.text('磁力链接已复制'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('打开应用'));
+      await tester.tap(find.byTooltip('打开应用'));
       await tester.pumpAndSettle();
       expect(opened, magnet);
       expect(find.text('未找到可处理磁力链接的应用，可先复制链接'), findsOneWidget);

@@ -95,6 +95,8 @@ for dark in [false, true] {
             try write(xml, "\(res)/mipmap-anydpi-v\(version)/\(name)\(suffix).xml")
         }
     }
+    try render(192, radius: 23, dark: dark)
+        .write(to: url("assets/branding/jnext-icon\(suffix).png"))
     for (density, size) in [("mdpi",48), ("hdpi",72), ("xhdpi",96), ("xxhdpi",144), ("xxxhdpi",192)] {
         try render(size, radius: 23, dark: dark)
             .write(to: url("\(res)/mipmap-\(density)/ic_launcher\(suffix).png"))

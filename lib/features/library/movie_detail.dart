@@ -1,0 +1,527 @@
+import 'dart:math' as math;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../shared/data/catalog.dart';
+import '../../shared/widgets/catalog_image.dart';
+import '../../shared/widgets/catalog_image_provider.dart';
+import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/content_tag.dart';
+import 'movie_gallery.dart';
+import 'movie_resources.dart';
+
+class MovieDetail extends StatefulWidget {
+  const MovieDetail({super.key, required this.item});
+  final CatalogItem item;
+  @override
+  State<MovieDetail> createState() => _MovieDetailState();
+}
+
+class _MovieDetailState extends State<MovieDetail> {
+  bool expanded = false;
+  final summaryKey = GlobalKey(),
+      scrollKey = GlobalKey(),
+      resourcesKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('影片详情'),
+      actions: [
+        FavoriteButton(id: widget.item.id, item: widget.item),
+        const SizedBox(width: 8),
+      ],
+    ),
+    body: LayoutBuilder(
+      builder: (context, constraints) {
+        final split = AppLayout.useSplit(context, constraints.maxWidth);
+        final summary = _MovieSummary(
+          key: summaryKey,
+          item: widget.item,
+          expanded: expanded,
+          split: split,
+          onExpand: () => setState(() => expanded = !expanded),
+        );
+        final media = CustomScrollView(
+          key: scrollKey,
+          slivers: [
+            if (!split) SliverToBoxAdapter(child: summary),
+            ..._previews(widget.item),
+            MovieResourcesSliver(key: resourcesKey, movie: widget.item),
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+          ],
+        );
+        if (!split) return media;
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1200),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  flex: 42,
+                  child: SingleChildScrollView(child: summary),
+                ),
+                VerticalDivider(width: 1, color: context.theme.colors.border),
+                Expanded(flex: 58, child: media),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
+  List<Widget> _previews(CatalogItem item) {
+    final images = item.movieInfo?.images ?? <MovieImage>[];
+    if (images.isEmpty || item.pageUrl == null) return [];
+    return [
+      SliverToBoxAdapter(
+        child: _detailWidth(
+          const Padding(
+            padding: EdgeInsets.only(top: 20, bottom: 12),
+            child: _Heading('预览图'),
+          ),
+        ),
+      ),
+      SliverLayoutBuilder(
+        builder: (context, constraints) => SliverPadding(
+          padding: EdgeInsets.symmetric(
+            horizontal: math.max(20, (constraints.crossAxisExtent - 680) / 2),
+          ),
+          sliver: SliverGrid.builder(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              childAspectRatio: 16 / 9,
+            ),
+            itemCount: images.length,
+            itemBuilder: (context, index) => Semantics(
+              button: true,
+              label: '查看预览图 ${index + 1}',
+              child: InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        MovieGallery(item: item, initialIndex: index),
+                  ),
+                ),
+                child: CatalogImage(
+                  url: images[index].fullSize,
+                  referer: item.pageUrl!,
+                  aspectRatio: 16 / 9,
+                  maxDecodeWidth: 720,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+}
+
+Widget _detailWidth(Widget child) => Center(
+  child: ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 720),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  ),
+);
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+  );
+}
+
+class _MovieSummary extends StatelessWidget {
+  const _MovieSummary({
+    super.key,
+    required this.item,
+    required this.expanded,
+    required this.onExpand,
+    required this.split,
+  });
+  final CatalogItem item;
+  final bool expanded, split;
+  final VoidCallback onExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = item.movieInfo;
+    final fields = info?.fields ?? <String, String>{};
+    final code = fields['识别码'];
+    final title = code == null
+        ? item.displayTitle
+        : item.displayTitle.replaceFirst(
+            RegExp('^${RegExp.escape(code)}\\s+'),
+            '',
+          );
+    final identifier = code ?? item.subtitle;
+    return _detailWidth(
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) => SizedBox(
+                width: double.infinity,
+                height: math.min(
+                  constraints.maxWidth / 1.8,
+                  MediaQuery.sizeOf(context).height * .45,
+                ),
+                child: item.coverUrl != null && item.pageUrl != null
+                    ? CatalogImage(
+                        url: item.coverUrl!,
+                        referer: item.pageUrl!,
+                        aspectRatio: null,
+                        fit: BoxFit.contain,
+                        maxDecodeWidth: 1440,
+                        borderRadius: BorderRadius.circular(8),
+                      )
+                    : const Center(child: Icon(FLucideIcons.imageOff)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (identifier.isNotEmpty) ...[
+              Text(
+                identifier,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+            if (fields.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              for (final field in fields.entries.where((f) => f.key != '识别码'))
+                _MovieField(
+                  label: field.key,
+                  value: field.value,
+                  link: info?.vendors[field.key],
+                ),
+            ],
+            if (info != null &&
+                (info.actresses.isNotEmpty || info.performers.isNotEmpty)) ...[
+              const SizedBox(height: 16),
+              const _Heading('演员'),
+              const SizedBox(height: 8),
+              _MovieCast(
+                item: item,
+                expanded: expanded,
+                onExpand: onExpand,
+                split: split,
+              ),
+            ],
+            if (item.tags.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const _Heading('类型'),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 0,
+                children: [
+                  for (final tag in item.tags)
+                    if (info?.genres.where((g) => g.name == tag).firstOrNull
+                        case final CatalogGenre genre)
+                      ContentTag(
+                        label: tag,
+                        onPressed: () => openGenre(context, genre),
+                      )
+                    else
+                      ContentTag(label: tag),
+                ],
+              ),
+            ],
+            if (info == null && item.body.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                item.body,
+                style: const TextStyle(fontSize: 15, height: 1.6),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MovieField extends StatelessWidget {
+  const _MovieField({required this.label, required this.value, this.link});
+  final String label, value;
+  final CatalogVendor? link;
+  @override
+  Widget build(BuildContext context) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width:
+                76 *
+                math.max(1, MediaQuery.textScalerOf(context).scale(13) / 13),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.5,
+                color: context.theme.colors.mutedForeground,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.45,
+                color: link == null
+                    ? context.theme.colors.foreground
+                    : context.theme.colors.primary,
+              ),
+            ),
+          ),
+          if (link != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, top: 2),
+              child: Icon(
+                FLucideIcons.chevronRight,
+                size: 14,
+                color: context.theme.colors.primary,
+              ),
+            ),
+        ],
+      ),
+    );
+    final row = ConstrainedBox(
+      key: ValueKey('movie-field-$label'),
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Align(alignment: Alignment.centerLeft, child: content),
+    );
+    return link == null
+        ? row
+        : Semantics(
+            link: true,
+            child: InkWell(
+              onTap: () => openVendor(context, link!, label),
+              child: row,
+            ),
+          );
+  }
+}
+
+class _MovieCast extends StatelessWidget {
+  const _MovieCast({
+    required this.item,
+    required this.expanded,
+    required this.onExpand,
+    required this.split,
+  });
+  final CatalogItem item;
+  final bool expanded, split;
+  final VoidCallback onExpand;
+  @override
+  Widget build(BuildContext context) {
+    final actors = item.movieInfo!.actresses;
+    final names = {
+      for (final actor in actors) ...[actor.title, actor.displayTitle],
+    };
+    final entries = <({CatalogItem? actor, String name})>[
+      for (final actor in actors) (actor: actor, name: actor.displayTitle),
+      for (final name in item.movieInfo!.performers.where(
+        (name) => !names.contains(name),
+      ))
+        (actor: null, name: name),
+    ];
+    final shown = expanded ? entries : entries.take(4).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = math.max(
+              1,
+              MediaQuery.textScalerOf(context).scale(14) / 14,
+            );
+            final columns = constraints.maxWidth >= (split ? 360 : 520) * scale
+                ? 2
+                : 1;
+            final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 0,
+              children: [
+                for (final entry in shown)
+                  SizedBox(
+                    width: width,
+                    child: _ActorRow(
+                      key: ValueKey(entry.actor?.id ?? entry.name),
+                      actor: entry.actor,
+                      name: entry.name,
+                      referer: item.pageUrl,
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        if (entries.length > 4)
+          TextButton.icon(
+            key: const ValueKey('movie-cast-toggle'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              visualDensity: VisualDensity.standard,
+            ),
+            onPressed: () {
+              final collapsing = expanded;
+              onExpand();
+              if (collapsing) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (context.mounted) {
+                    Scrollable.ensureVisible(context, alignment: .1);
+                  }
+                });
+              }
+            },
+            icon: Icon(
+              expanded ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
+              size: 16,
+            ),
+            label: Text(expanded ? '收起演员' : '展开全部 ${entries.length} 位演员'),
+          ),
+      ],
+    );
+  }
+}
+
+class _ActorRow extends StatelessWidget {
+  const _ActorRow({
+    super.key,
+    required this.actor,
+    required this.name,
+    required this.referer,
+  });
+  final CatalogItem? actor;
+  final String name;
+  final String? referer;
+  @override
+  Widget build(BuildContext context) {
+    final person = actor;
+    final body = Row(
+      children: [
+        ExcludeSemantics(
+          child: _ActorPortrait(actor: person, name: name, referer: referer),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(name, style: const TextStyle(fontSize: 14, height: 1.4)),
+        ),
+        if (person != null)
+          const Padding(
+            padding: EdgeInsets.only(left: 4),
+            child: Icon(FLucideIcons.chevronRight, size: 12),
+          ),
+      ],
+    );
+    return Row(
+      children: [
+        Expanded(
+          child: person == null
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: body,
+                )
+              : Semantics(
+                  link: true,
+                  child: InkWell(
+                    onTap: () => openItem(context, person),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: body,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        if (person != null)
+          SizedBox.square(
+            dimension: 48,
+            child: FavoriteButton(id: person.id, item: person),
+          ),
+      ],
+    );
+  }
+}
+
+class _ActorPortrait extends ConsumerWidget {
+  const _ActorPortrait({
+    required this.actor,
+    required this.name,
+    required this.referer,
+  });
+  final CatalogItem? actor;
+  final String name;
+  final String? referer;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final fallback = ColoredBox(
+      color: context.theme.colors.muted,
+      child: Center(
+        child: Text(
+          name.isEmpty ? '演' : String.fromCharCode(name.runes.first),
+          style: TextStyle(
+            fontSize: 14,
+            color: context.theme.colors.mutedForeground,
+          ),
+        ),
+      ),
+    );
+    final url = actor?.coverUrl;
+    final image = url == null || referer == null
+        ? null
+        : ref
+              .watch(catalogImageProvider((url: url, referer: referer!)))
+              .asData
+              ?.value;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: SizedBox.square(
+        dimension: 32,
+        child: image == null
+            ? fallback
+            : Image.memory(
+                image,
+                cacheWidth: 128,
+                fit: BoxFit.cover,
+                excludeFromSemantics: true,
+                errorBuilder: (_, _, _) => fallback,
+              ),
+      ),
+    );
+  }
+}

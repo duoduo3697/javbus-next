@@ -155,7 +155,7 @@ class FakeSite {
     if (u.path == '/') {
       return body(
         signed(r)
-            ? '<a href="/member/&mdl=favor&mod=ce&sort=0">影片收藏</a><a href="/member/&mdl=favor&sort=4">女优收藏</a><a href="/member.php?mdl=logout">退出</a>'
+            ? '<a href="/member/&mdl=favor&mod=ce&sort=0">影片收藏</a><a href="/member/&mdl=favor&sort=4">演员收藏</a><a href="/member.php?mdl=logout">退出</a>'
             : guestPage,
       );
     }
@@ -211,6 +211,33 @@ class FakeSite {
       );
     }
     return body('missing', status: 404);
+  }
+}
+
+class ActorFallbackSite extends FakeSite {
+  bool missingAll = false;
+  bool onlyUnrelatedWorks = false;
+  @override
+  ResponseBody respond(RequestOptions r) {
+    if (r.uri.path == '/star/alpha') {
+      if (onlyUnrelatedWorks) {
+        return body(fixture('actress').replaceAll('DEMO-001', 'DEMO-002'));
+      }
+      return body(
+        fixture('actress')
+            .replaceAll('DEMO-001', 'SWAP')
+            .replaceAll('DEMO-002', 'DEMO-001')
+            .replaceAll('SWAP', 'DEMO-002'),
+      );
+    }
+    if (r.uri.path.startsWith('/search/')) {
+      return body(fixture('list').replaceAll('/page/7', '/search/fixture/7'));
+    }
+    if (r.uri.path == '/DEMO-002' ||
+        (missingAll && r.uri.path == '/DEMO-001')) {
+      return body(moviePage().replaceAll('/star/alpha', '/star/unrelated'));
+    }
+    return super.respond(r);
   }
 }
 
@@ -580,6 +607,65 @@ void main() {
     expect(post.uri.queryParameters['code'], 'actress-opaque');
     expect(post.headers['referer'], '$javbusOrigin/DEMO-001');
   });
+  test('actor detail skips a film missing the exact actor control and verifies one write', () async {
+    final site = ActorFallbackSite();
+    final auth = await authenticated(site, MemorySession());
+    addTearDown(auth.dispose);
+    final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+    final remote = SiteFavorites(auth, repo);
+    final actor = (await repo.load('javbus:actress:alpha'))!;
+    expect(await remote.status(actor), isFalse);
+    await remote.set(actor, true);
+    expect(site.actress, isTrue);
+    expect(site.posts, 1);
+    expect(
+      site.calls
+          .where((r) => r.uri.path == '/ajax/addfavorite.php')
+          .single
+          .headers['referer'],
+      '$javbusOrigin/DEMO-001',
+    );
+    expect(await remote.status(actor), isTrue);
+  });
+  test('actor detail retains proven source after summary replacement and searches exact identity when works only show aliases', () async {
+    final site = ActorFallbackSite()..onlyUnrelatedWorks = true;
+    final auth = await authenticated(site, MemorySession());
+    addTearDown(auth.dispose);
+    final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+    await repo.load('javbus:movie:DEMO-001');
+    final actor = (await repo.load('javbus:actress:alpha'))!;
+    expect(repo.find(actor.id)?.favoritePageUrl, '$javbusOrigin/DEMO-001');
+    final remote = SiteFavorites(auth, repo);
+    expect(await remote.status(actor), isFalse);
+    expect(site.calls.where((r) => r.uri.path.startsWith('/search/')), isEmpty);
+    final freshRepo = JavbusCatalogRepository(
+      MemoryStore(),
+      client: auth.client,
+    );
+    final directActor = (await freshRepo.load(actor.id))!;
+    await SiteFavorites(auth, freshRepo).set(directActor, true);
+    expect(site.actress, isTrue);
+    expect(site.posts, 1);
+    expect(
+      site.calls.where((r) => r.uri.path.startsWith('/search/')),
+      hasLength(1),
+    );
+  });
+  test(
+    'actor lookup cannot use another actor control or send a speculative write',
+    () async {
+      final site = ActorFallbackSite()..missingAll = true;
+      final auth = await authenticated(site, MemorySession());
+      addTearDown(auth.dispose);
+      final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+      final actor = (await repo.load('javbus:actress:alpha'))!;
+      await expectLater(
+        SiteFavorites(auth, repo).set(actor, true),
+        throwsA(isA<CatalogFailure>()),
+      );
+      expect(site.posts, 0);
+    },
+  );
   test('uncertain favorite response is re-read and never blindly posts a second toggle', () async {
     final site = FakeSite()..failAfterWrite = true;
     final auth = await authenticated(site, MemorySession());

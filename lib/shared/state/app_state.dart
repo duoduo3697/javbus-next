@@ -36,11 +36,11 @@ final catalogSummaryProvider = FutureProvider.autoDispose
       (ref, id) => ref.watch(catalogProvider).summary(id),
       retry: (_, _) => null,
     );
-final favoriteItemsProvider = FutureProvider.autoDispose
-    .family<List<({CatalogItem item, String? collectedAt})>, String>((
-      ref,
-      owner,
-    ) async {
+final favoriteItemsProvider =
+    FutureProvider.family<
+      List<({CatalogItem item, String? collectedAt, int? recentOrder})>,
+      String
+    >((ref, owner) async {
       final current = ref.watch(
         profileProvider.select((p) => p.asData?.value.owner),
       );
@@ -57,9 +57,19 @@ final favoriteItemsProvider = FutureProvider.autoDispose
       final times = items.any((item) => item.isRemotePost)
           ? await store.records(prefix)
           : <String, String>{};
+      final orderKey = 'favorite-order/$owner/post';
+      final recent =
+          (await store.records(orderKey))[orderKey]?.split('\n') ?? <String>[];
+      final recentOrder = {
+        for (var i = 0; i < recent.length; i++) recent[i]: i,
+      };
       return [
         for (final item in items)
-          (item: item, collectedAt: times['$prefix${item.id}']),
+          (
+            item: item,
+            collectedAt: times['$prefix${item.id}'],
+            recentOrder: recentOrder[item.id],
+          ),
       ];
     });
 final themeProvider = NotifierProvider<ThemeController, ThemeMode>(
@@ -85,6 +95,37 @@ final favoritesProvider =
     AsyncNotifierProvider<FavoritesController, Set<String>>(
       FavoritesController.new,
     );
+
+// A restored session is not a new login. Only a successful interactive login
+// starts one read-only pass; ordinary verification and tab changes do not.
+final loginFavoriteSyncProvider = FutureProvider<Map<ContentKind, String>>((
+  ref,
+) async {
+  final session = ref.watch(
+    profileProvider.select(
+      (value) => (value.asData?.value.owner, value.asData?.value.sessionValid),
+    ),
+  );
+  final auth = ref.watch(authRepositoryProvider);
+  if (auth == null ||
+      session.$2 != true ||
+      auth.loginRevision != auth.revision) {
+    return {};
+  }
+  final ticket = auth.revision;
+  final controller = ref.read(favoritesProvider.notifier);
+  await ref.read(favoritesProvider.future);
+  final errors = <ContentKind, String>{};
+  for (final kind in ContentKind.values) {
+    if (!ref.mounted || !auth.verified || auth.revision != ticket) return {};
+    try {
+      await controller.refresh(kind: kind);
+    } catch (error) {
+      errors[kind] = error is CatalogFailure ? error.message : '收藏同步失败';
+    }
+  }
+  return errors;
+}, retry: (_, _) => null);
 
 class FavoritesController extends AsyncNotifier<Set<String>> {
   Future<void> _pending = Future.value();
@@ -113,6 +154,9 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
     final auth = ref.read(authRepositoryProvider);
     final ticket = auth?.revision;
     return _serialize(() async {
+      if (owner != requestedOwner || auth?.revision != ticket) {
+        throw const CatalogFailure('账号状态已变化');
+      }
       final store = ref.read(localStoreProvider);
       final remote = ref.read(siteFavoritesProvider);
       if (remote != null &&
@@ -123,6 +167,9 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
           throw const CatalogFailure('账号状态已变化');
         }
         await store.replaceFavorites(kind, items, owner: requestedOwner);
+        if (kind == ContentKind.post) {
+          await store.writeRecord('favorite-order/$requestedOwner/post', null);
+        }
       }
       final saved = {...await store.favorites(owner: requestedOwner)};
       if (owner == requestedOwner && auth?.revision == ticket) {
@@ -172,6 +219,18 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
       await ref
           .read(localStoreProvider)
           .setFavorite(id, selected, owner: requestedOwner, summary: summary);
+      if (id.startsWith('javbus:post:') &&
+          (!selected || !current.contains(id))) {
+        final store = ref.read(localStoreProvider);
+        final key = 'favorite-order/$requestedOwner/post';
+        final recent =
+            (await store.records(key))[key]?.split('\n') ?? <String>[];
+        recent.remove(id);
+        if (selected) recent.insert(0, id);
+        // Keep confirmed additions first until manual sync supplies site dates.
+        // A local action order is not a website collection timestamp.
+        await store.writeRecord(key, recent.isEmpty ? null : recent.join('\n'));
+      }
       final updated = {...current};
       if (selected) {
         updated.add(id);

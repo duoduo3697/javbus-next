@@ -1,11 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:jnext/app/app.dart';
 import 'package:jnext/features/auth/auth_repository.dart';
 import 'package:jnext/features/forum/forum_read_repository.dart';
 import 'package:jnext/features/forum/javbus_forum_repository.dart';
+import 'package:jnext/features/forum/forum_images.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
@@ -70,17 +72,51 @@ void main() {
         await tester.tap(find.byType(PostTile).first);
         await tester.pumpAndSettle();
         expect(find.text('虚构帖子正文'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.byType(ForumAvatar), findsNothing);
+        expect(find.text('网站建议'), findsNothing);
+        expect(find.textContaining('虚构作者'), findsNothing);
+        final router = GoRouter.of(tester.element(find.byType(PostTile).first));
+        router.push('/post/javbus:post:103');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('收藏'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('取消收藏'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.text('虚构收藏 103'), findsOneWidget);
+        expect(find.byType(PostTile), findsNWidgets(3));
+        expect(
+          tester.widget<PostTile>(find.byType(PostTile).first).item.id,
+          'javbus:post:103',
+        );
+        await tester.drag(
+          find.byKey(const PageStorageKey('favorites-post')),
+          const Offset(0, 450),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('虚构收藏 103'), findsOneWidget);
+        expect(find.byType(ForumAvatar), findsNothing);
+        expect(
+          tester.widget<PostTile>(find.byType(PostTile).first).item.id,
+          'javbus:post:103',
+        );
+        expect(find.text('收藏于 2026-12-05 10:30:12'), findsOneWidget);
+        await tester.tap(find.text('虚构收藏 101'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('取消收藏'));
         await tester.pumpAndSettle();
-        expect(f.posts.length, 1);
+        expect(f.posts.length, 2);
         expect(f.ids, isNot(contains(101)));
         expect(find.byTooltip('收藏'), findsOneWidget);
         expect(await store.favorites(owner: 'javbus:user:42'), {
           'javbus:post:102',
+          'javbus:post:103',
         });
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
-        expect(find.byType(PostTile), findsOneWidget);
+        expect(find.byType(PostTile), findsNWidgets(2));
         expect(tester.takeException(), isNull);
       },
     );

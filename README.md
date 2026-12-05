@@ -20,9 +20,11 @@ Respect other people's privacy. Do not include account credentials, private mess
 
 ## Features
 
+First-time use starts with ZIP activation. After activation, the offline guest catalog offers 50 real films, curated collections, local favorites, personal ratings and notes. Website features below require a verified site login. Guest records remain on this device and are not uploaded to the website.
+
 - **Browse and search**: Movies, categories and profiles.
 - **Community**: Browse, search and interact with posts.
-- **Favorites**: Separate categories with manual synchronization.
+- **Favorites**: Separate categories, synchronization after each login, and manual refresh.
 - **Personal center**: Account, messages, history and settings.
 
 Light, dark and system appearance, with layouts for phones and tablets. Resource links can be copied or opened in external apps.

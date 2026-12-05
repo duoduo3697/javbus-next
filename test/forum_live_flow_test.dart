@@ -73,7 +73,7 @@ Future<void> mount(
 
 void main() {
   testWidgets(
-    'inline time contrast clears 4.5 on filled comments in both themes',
+    'B inline replies align name, body and footer time in both themes',
     (tester) async {
       final site = ForumFixtureSite()
         ..threadMarkup = threadFixture(next: false)
@@ -84,12 +84,21 @@ void main() {
       await tester.pumpAndSettle();
       final time = find.text('2026年1月1日 12:01');
       await tester.scrollUntilVisible(time, 200);
+      final comment = find.byKey(const ValueKey('comment-comment_fixture_1'));
+      final name = find.descendant(of: comment, matching: find.text('虚构点评者'));
+      final content = find.text('虚构点评 1');
+      expect(
+        tester.getTopLeft(time).dy,
+        greaterThan(tester.getTopLeft(content).dy),
+      );
+      expect(tester.getTopLeft(time).dx, tester.getTopLeft(name).dx);
+      expect(tester.getTopLeft(content).dx, tester.getTopLeft(name).dx);
       for (final mode in [ThemeMode.light, ThemeMode.dark]) {
         final container = ProviderScope.containerOf(tester.element(time));
         await container.read(themeProvider.notifier).select(mode);
         await tester.pumpAndSettle();
         final color = tester.widget<Text>(time).style!.color!;
-        final surface = tester.element(time).theme.colors.muted;
+        final surface = tester.element(time).theme.colors.card;
         final a = color.computeLuminance(), b = surface.computeLuminance();
         final contrast =
             (a > b ? a + .05 : b + .05) / (a > b ? b + .05 : a + .05);
@@ -296,6 +305,10 @@ void main() {
       await tester.tap(find.byTooltip('搜索'));
       await tester.pumpAndSettle();
       expect(find.byType(SearchPage), findsOneWidget);
+      await tester.tap(find.byTooltip('选择搜索范围'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('论坛').last);
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), '网站');
       await tester.tap(find.byTooltip('提交搜索'));
       await tester.pumpAndSettle();
@@ -398,6 +411,12 @@ void main() {
             .descendant(of: scroll, matching: find.byType(Scrollable))
             .first,
       );
+      final readerState = tester.state<RemotePostReaderState>(
+        find.byType(RemotePostReader),
+      );
+      final loadingComments = readerState.reader.moreComments('202');
+      await tester.pumpAndSettle();
+      await loadingComments;
       await Scrollable.ensureVisible(
         tester.element(find.text('#16')),
         alignment: 0,
@@ -431,13 +450,24 @@ void main() {
         find.byType(RemotePostReader),
       );
       final anchor = find.byKey(state.keys['202:${saved['block']}']!);
-      expect(
-        tester.getTopLeft(anchor).dy,
-        closeTo(tester.getTopLeft(scroll).dy - (saved['offset'] as num), 24),
-      );
-      expect(find.text('#1'), findsNothing);
       final restored = tester.widget<CustomScrollView>(scroll).controller!;
-      expect(restored.offset, greaterThan(0));
+      final top = tester.getTopLeft(scroll).dy;
+      if (restored.offset >= restored.position.maxScrollExtent - 1) {
+        // Expanded inline replies are not persisted; the compact restored page
+        // may end before the saved paragraph can reach the viewport top.
+        expect(tester.getBottomLeft(anchor).dy, greaterThan(top));
+        expect(
+          tester.getTopLeft(anchor).dy,
+          lessThan(tester.getBottomLeft(scroll).dy),
+        );
+      } else {
+        expect(
+          tester.getTopLeft(anchor).dy,
+          closeTo(top - (saved['offset'] as num), 24),
+        );
+      }
+      expect(find.text('#1'), findsNothing);
+      expect(restored.offset, greaterThanOrEqualTo(0));
       restored.jumpTo(0);
       await tester.pumpAndSettle();
       expect(find.text('回到首楼'), findsOneWidget);

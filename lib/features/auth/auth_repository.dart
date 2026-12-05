@@ -31,6 +31,7 @@ class AuthRepository extends ChangeNotifier {
   bool verified = false;
   String? status;
   int revision = 0;
+  int? loginRevision;
   bool _disposed = false;
   Future<void> _writes = Future.value();
   Future<void>? _verification;
@@ -55,7 +56,7 @@ class AuthRepository extends ChangeNotifier {
         decodeCookies(Map<String, dynamic>.from(value['cookies'] as Map)),
         owner: user!.owner,
       );
-      status = '会话待验证，当前显示账号缓存';
+      status = '会话待验证';
     } on Object {
       user = null;
       await store.clear();
@@ -109,7 +110,7 @@ class AuthRepository extends ChangeNotifier {
       _notify();
     } catch (error) {
       if (ticket == revision && !verified) {
-        status = '会话未能验证，仅显示账号缓存';
+        status = '会话未能验证，可重新登录';
         _notify();
       }
       rethrow;
@@ -120,6 +121,7 @@ class AuthRepository extends ChangeNotifier {
     if (verified) throw const CatalogFailure('请先退出当前账号');
     _login?.close();
     _login = _loginClient();
+    challenge = null;
     final page = await _login!.get(
       Uri.parse('$javbusOrigin/forum/member.php?mod=logging&action=login'),
       allowLogin: true,
@@ -136,7 +138,12 @@ class AuthRepository extends ChangeNotifier {
     }
     if (form.captchaScript == null) return form;
     final script = await transport.get(
-      form.captchaScript!,
+      form.captchaScript!.replace(
+        queryParameters: {
+          ...form.captchaScript!.queryParameters,
+          '_': DateTime.now().microsecondsSinceEpoch.toString(),
+        },
+      ),
       referer: form.page,
       allowLogin: true,
     );
@@ -217,6 +224,7 @@ class AuthRepository extends ChangeNotifier {
       }
       revision++;
       user = identity;
+      loginRevision = revision;
       verified = true;
       status = catalogWarning;
       client.replaceCookies(transport.cookies, owner: identity.owner);
@@ -278,8 +286,11 @@ class AuthRepository extends ChangeNotifier {
     verified = false;
     status = '登录已失效，请重新登录';
     client.replaceCookies(DefaultCookieJar());
-    await _serialize(store.clear);
-    _notify();
+    try {
+      await _serialize(store.clear);
+    } finally {
+      _notify();
+    }
   }
 
   Future<String?> logout() async {

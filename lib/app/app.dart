@@ -156,7 +156,9 @@ class _JNextAppState extends ConsumerState<JNextApp> {
         builder: (_, state) => MovieCollectionPage(
           filter: state.pathParameters['id']!,
           title: state.uri.queryParameters['title'],
-          emptyMessage: '该厂商暂时没有影片',
+          emptyMessage: state.pathParameters['id']!.startsWith('javbus:series:')
+              ? '该系列暂时没有影片'
+              : '该厂商暂时没有影片',
         ),
       ),
       GoRoute(
@@ -170,14 +172,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
           replyId: state.uri.queryParameters['reply'],
         ),
       ),
-      GoRoute(
-        path: '/search',
-        builder: (_, state) => SearchPage(
-          initialScope: state.uri.queryParameters['scope'] == 'forum'
-              ? SearchScope.forum
-              : SearchScope.library,
-        ),
-      ),
+      GoRoute(path: '/search', builder: (_, _) => const SearchPage()),
     ],
     errorBuilder: (context, state) => Scaffold(
       appBar: AppBar(title: const Text('页面不存在')),
@@ -198,6 +193,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
   @override
   Widget build(BuildContext context) {
     ref.watch(siteDailyCheckProvider);
+    ref.watch(loginFavoriteSyncProvider);
     return MaterialApp.router(
       title: 'JNext',
       scaffoldMessengerKey: messengerKey,
@@ -271,7 +267,7 @@ class _Shell extends ConsumerWidget {
               label: Text('论坛'),
             ),
             FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.bookmark),
+              icon: Icon(Icons.favorite_border),
               label: Text('收藏'),
             ),
             FBottomNavigationBarItem(

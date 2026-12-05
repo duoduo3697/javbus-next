@@ -436,7 +436,27 @@ abstract final class JavbusForumParser {
     int? quoteId;
     var quoteCount = 0;
     void flush() {
-      if (spans.any((s) => s.text.trim().isNotEmpty)) {
+      while (spans.isNotEmpty && spans.first.text.trimLeft().isEmpty) {
+        spans.removeAt(0);
+      }
+      while (spans.isNotEmpty && spans.last.text.trimRight().isEmpty) {
+        spans.removeLast();
+      }
+      if (spans.isNotEmpty) {
+        final first = spans.first;
+        spans[0] = ForumInline(
+          first.text.trimLeft(),
+          link: first.link,
+          magnet: first.magnet,
+          bold: first.bold,
+        );
+        final last = spans.last;
+        spans[spans.length - 1] = ForumInline(
+          last.text.trimRight(),
+          link: last.link,
+          magnet: last.magnet,
+          bold: last.bold,
+        );
         result.add(
           ForumBlock(spans: List.of(spans), quoted: quoted, quoteId: quoteId),
         );
@@ -548,7 +568,18 @@ abstract final class JavbusForumParser {
       final nextMagnet = n.localName == 'a'
           ? (rawLink != null && isMagnetLink(rawLink) ? rawLink : null)
           : magnet;
-      final nextLink = n.localName == 'a' ? webUri(base, rawLink) : link;
+      // Quoted source headers are context, not an exit to the website.
+      final sourceHeader =
+          quoted &&
+          n.localName == 'a' &&
+          (RegExp(r'發表於|发表于|發表于|发表於').hasMatch(n.text) ||
+              Uri.tryParse(rawLink ?? '')?.queryParameters['goto'] ==
+                  'findpost');
+      final nextLink = sourceHeader
+          ? null
+          : n.localName == 'a'
+          ? webUri(base, rawLink)
+          : link;
       for (final child in n.nodes) {
         walk(
           child,

@@ -15,7 +15,7 @@ import 'support.dart';
 void main() {
   for (final size in [const Size(320, 640), const Size(1280, 800)]) {
     testWidgets(
-      'native login preserves guest ownership and does not auto-sync at $size',
+      'native login preserves guest ownership and starts one favorite sync at $size',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.platformDispatcher.textScaleFactorTestValue = size.width < 400
@@ -85,7 +85,7 @@ void main() {
         expect(find.text('访客测试收藏'), findsNothing);
         expect(
           site.calls.where((r) => r.uri.path.startsWith('/member/')),
-          isEmpty,
+          isNotEmpty,
         );
         expect(site.calls.where((r) => r.method == 'POST'), hasLength(1));
         await tester.tap(find.byTooltip('账号与设置'));

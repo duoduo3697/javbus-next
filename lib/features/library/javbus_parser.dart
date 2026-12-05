@@ -250,7 +250,8 @@ abstract final class JavbusParser {
   static String? actressId(Uri uri) => _taxonomyId(uri, 'star', 'actress');
   static String? vendorId(Uri uri) =>
       _taxonomyId(uri, 'studio', 'studio') ??
-      _taxonomyId(uri, 'label', 'label');
+      _taxonomyId(uri, 'label', 'label') ??
+      _taxonomyId(uri, 'series', 'series');
 
   static Uri? taxonomyUri(String id) {
     final path = id.startsWith('javbus:genre:')
@@ -261,6 +262,8 @@ abstract final class JavbusParser {
         ? 'studio'
         : id.startsWith('javbus:label:')
         ? 'label'
+        : id.startsWith('javbus:series:')
+        ? 'series'
         : null;
     if (path == null) return null;
     final uri = Uri.tryParse('$javbusOrigin/$path/${id.split(':').last}');
@@ -350,7 +353,7 @@ abstract final class JavbusParser {
       id: id,
       kind: ContentKind.actress,
       title: name,
-      subtitle: '女优资料',
+      subtitle: '',
       body: '',
 
       pageUrl: taxonomyUri(id).toString(),
@@ -365,7 +368,7 @@ abstract final class JavbusParser {
   static ContentPage actresses(JavbusPage page, int index) {
     if (page.status != 200 ||
         !RegExp(r'^/actresses(?:/\d+)?/?$').hasMatch(page.uri.path)) {
-      throw const CatalogFailure('女优目录暂时不可用，请重试');
+      throw const CatalogFailure('演员目录暂时不可用，请重试');
     }
     final result = <String, CatalogItem>{};
     for (final node in page.document.querySelectorAll('a.avatar-box')) {
@@ -373,7 +376,7 @@ abstract final class JavbusParser {
       if (item != null) result[item.id] = item;
     }
     if (result.isEmpty && !_emptyResult(page)) {
-      throw const CatalogFailure('未能识别女优目录，网站结构可能已变化');
+      throw const CatalogFailure('未能识别演员目录，网站结构可能已变化');
     }
     final next = _next(
       page,
@@ -409,7 +412,7 @@ abstract final class JavbusParser {
         ? null
         : _actress(box, page.uri, href: page.uri.toString());
     if (page.status != 200 || item == null || item.id != id) {
-      throw const CatalogFailure('女优资料已不可用或网站结构发生变化');
+      throw const CatalogFailure('演员资料已不可用或网站结构发生变化');
     }
     const labels = {
       '生日': '生日',
@@ -601,14 +604,19 @@ abstract final class JavbusParser {
       if (header == null) continue;
       final label = labels[header.text.replaceAll(RegExp(r'[:：\s]'), '')];
       if (label == null) continue;
-      if (label == '制作商' || label == '发行商') {
+      if (label == '制作商' || label == '发行商' || label == '系列') {
         for (final anchor in p.querySelectorAll('a[href]')) {
           final uri = page.uri.resolve(anchor.attributes['href']!);
           final id = vendorId(uri);
           final name = anchor.text.trim();
           if (id != null &&
               name.isNotEmpty &&
-              uri.pathSegments.first == (label == '制作商' ? 'studio' : 'label')) {
+              uri.pathSegments.first ==
+                  switch (label) {
+                    '制作商' => 'studio',
+                    '发行商' => 'label',
+                    _ => 'series',
+                  }) {
             vendors[label] = CatalogVendor(id: id, name: name);
             break;
           }
@@ -645,7 +653,10 @@ abstract final class JavbusParser {
         href: link.attributes['href'],
         name: link.text.trim(),
       );
-      if (item != null) actresses[item.id] = item;
+      if (item != null &&
+          (actresses[item.id]?.coverUrl == null || item.coverUrl != null)) {
+        actresses[item.id] = item;
+      }
     }
     final genres = <String, CatalogGenre>{};
     for (final node in document.querySelectorAll('.info a[href]')) {

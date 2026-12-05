@@ -83,12 +83,12 @@ void main() {
       );
       await tester.tap(find.text('林间'));
       await tester.pumpAndSettle();
-      expect(find.text('人物资料'), findsOneWidget);
+      expect(find.text('演员资料'), findsOneWidget);
       expect(
         transport.calls.where((r) => r.uri.path == '/star/alpha'),
         hasLength(1),
       );
-      expect(find.text('生日：2000-01-02'), findsOneWidget);
+      expect(find.text('2000-01-02'), findsOneWidget);
       await tester.drag(
         find.byType(CustomScrollView).last,
         const Offset(0, -2000),
@@ -107,7 +107,7 @@ void main() {
         transport.calls.where((r) => r.uri.path == '/genre'),
         hasLength(1),
       );
-      await tester.tap(find.text('女优'));
+      await tester.tap(find.text('演员'));
       await tester.pumpAndSettle();
       expect(transport.calls.any((r) => r.uri.path == '/actresses'), isTrue);
       expect(tester.takeException(), isNull);
@@ -121,11 +121,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('剧情与旅行'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('女优'));
+    await tester.tap(find.text('演员'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(ItemCard).hitTestable().first);
     await tester.pumpAndSettle();
-    expect(find.text('人物资料'), findsOneWidget);
+    expect(find.text('演员资料'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

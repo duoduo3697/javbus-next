@@ -5,16 +5,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:jnext/app/app.dart';
 import 'package:jnext/app/theme.dart';
-import 'package:jnext/features/library/detail_page.dart';
+import 'package:jnext/features/library/movie_gallery.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
+import 'package:jnext/shared/widgets/catalog_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';
 
-CatalogItem movie(int index, {bool details = false}) => CatalogItem(
+CatalogItem movie(
+  int index, {
+  bool details = false,
+  List<MovieImage> images = const [],
+}) => CatalogItem(
   id: 'javbus:movie:DEMO-$index',
   kind: ContentKind.movie,
   title: '虚构真实协议影片 $index',
@@ -23,12 +28,17 @@ CatalogItem movie(int index, {bool details = false}) => CatalogItem(
 
   pageUrl: 'https://www.javbus.com/DEMO-$index',
   movieInfo: details
-      ? const MovieInfo(fields: {'时长': '120 分钟'}, performers: ['虚构人物'])
+      ? MovieInfo(
+          fields: const {'时长': '120 分钟'},
+          performers: const ['虚构人物'],
+          images: images,
+        )
       : null,
 );
 
 class FlowRepository extends TestCatalogRepository {
   bool failDetail = true;
+  List<MovieImage> images = const [];
   final queries = <String, Completer<ContentPage>>{};
   final seenUrls = <Uri?>[];
   @override
@@ -55,7 +65,7 @@ class FlowRepository extends TestCatalogRepository {
       failDetail = false;
       throw const CatalogFailure('详情请求失败，请重试');
     }
-    return movie(int.parse(id.split('-').last), details: true);
+    return movie(int.parse(id.split('-').last), details: true, images: images);
   }
 
   @override
@@ -88,6 +98,32 @@ Future<void> launch(
 }
 
 void main() {
+  testWidgets(
+    'detail preview uses the full source instead of the small thumbnail',
+    (tester) async {
+      final repo = FlowRepository()
+        ..failDetail = false
+        ..images = const [
+          MovieImage(
+            'https://images.example.test/tiny.jpg',
+            'https://images.example.test/full.jpg',
+          ),
+        ];
+      await launch(tester, repo, MemoryStore());
+      await tester.tap(find.byType(ItemCard).first);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('预览图'), 200);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<CatalogImage>(find.byType(CatalogImage))
+            .map((image) => image.url),
+        contains('https://images.example.test/full.jpg'),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'search return releases keyboard focus and same keyword can be submitted again',
     (tester) async {
@@ -149,11 +185,13 @@ void main() {
       ),
     );
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.material(AppTheme.light),
-        home: FTheme(
-          data: AppTheme.light,
-          child: const MovieGallery(item: item, initialIndex: 0),
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.material(AppTheme.light),
+          home: FTheme(
+            data: AppTheme.light,
+            child: const MovieGallery(item: item, initialIndex: 0),
+          ),
         ),
       ),
     );
@@ -186,7 +224,8 @@ void main() {
       expect(await store.history('movie'), isEmpty);
       await tester.tap(find.text('重试'));
       await tester.pumpAndSettle();
-      expect(find.text('时长：120 分钟'), findsOneWidget);
+      expect(find.text('时长'), findsOneWidget);
+      expect(find.text('120 分钟'), findsOneWidget);
       expect(await store.history('movie'), [card.item.id]);
       await tester.tap(find.byTooltip('收藏'));
       await tester.pumpAndSettle();

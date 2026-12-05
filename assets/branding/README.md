@@ -17,3 +17,5 @@ swift tool/generate_app_icons.swift
 iOS Contents.json 使用 1024 单尺寸 Any／Dark 条目，由 Xcode 派生所需尺寸。Any 保持不透明；Dark 按 [Apple 图标目录文档](https://developer.apple.com/documentation/xcode/configuring-your-app-icon) 使用透明底上的浅红 J，背景由系统提供。两者均不预制外部圆角；本机没有完整 Xcode，尚未编译 iOS 图标目录。
 
 上述 Android / iOS 矢量和 PNG 均来源于本 SVG，由同一脚本生成；生成器内的断言检查轮廓尺寸和安全区。真实设备结果和未验证项见 [接入状态](../../docs/remaining-integration-status.md)。
+
+登录页使用 `jnext-icon.png` 与 `jnext-icon_dark.png`，为同一生成器输出的 192×192 PNG，与 Android xxxhdpi 圆角方形资源逐字节一致。两张共用原有 SVG 轮廓与浅深色方案，作为 Flutter 素材跨平台复用，不用系统字体近似字形，不引入 SVG 运行依赖。

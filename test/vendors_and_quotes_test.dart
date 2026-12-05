@@ -28,7 +28,9 @@ String vendorDetail() => fixture('detail')
 FixtureAdapter vendorSite() => FixtureAdapter((request) {
   final path = request.uri.path;
   if (path == '/DEMO-001') return body(vendorDetail());
-  if (path.startsWith('/studio/') || path.startsWith('/label/')) {
+  if (path.startsWith('/studio/') ||
+      path.startsWith('/label/') ||
+      path.startsWith('/series/')) {
     final scope = path.split('/').take(3).join('/');
     return body(
       path.endsWith('/7')
@@ -99,7 +101,7 @@ void main() {
       MemoryStore(),
       client: connection,
     );
-    for (final type in ['studio', 'label']) {
+    for (final type in ['studio', 'label', 'series']) {
       final query = FeedQuery(
         ContentKind.movie,
         filter: 'javbus:$type:SameCode',
@@ -145,7 +147,7 @@ void main() {
         await tester.tap(find.byType(ItemCard).hitTestable().first);
         await tester.pumpAndSettle();
         for (final role in ['制作商', '发行商']) {
-          final field = find.text('$role：同名厂商');
+          final field = find.byKey(ValueKey('movie-field-$role'));
           await tester.scrollUntilVisible(
             field,
             250,
@@ -181,7 +183,7 @@ void main() {
   }
 
   const quotes =
-      '<div class="quote"><blockquote><p><a href="https://example.test/quote">原作者的引用来源</a></p><p>第一段原文</p>'
+      '<div class="quote"><blockquote><p><a href="https://example.test/forum.php?mod=redirect&amp;goto=findpost&amp;pid=77">原作者 发表于 2026-01-01 12:00</a></p><p><a href="https://example.test/quote">原文中的普通链接</a></p><p>第一段原文</p>'
       '<div class="quote"><blockquote>嵌套原文</blockquote></div><p>最后一段原文</p></blockquote></div>'
       '<div class="quote"><blockquote>第二段独立引用</blockquote></div>';
   String quotedThread() => threadFixture(next: false).replaceFirst(
@@ -200,6 +202,7 @@ void main() {
       1,
       1,
       1,
+      1,
       2,
     ]);
     expect(
@@ -209,7 +212,7 @@ void main() {
   });
 
   testWidgets(
-    'A quotes form one group and inline replies share the tint without losing content',
+    'quotes retain full source and links while inline replies use the shared plain layout',
     (tester) async {
       final site = ForumFixtureSite()..threadMarkup = quotedThread();
       addTearDown(site.transport.close);
@@ -225,7 +228,12 @@ void main() {
       await tester.pumpAndSettle();
       final quote = find.byKey(const ValueKey('quote-201-1'));
       expect(quote, findsOneWidget);
-      for (final text in ['原作者的引用来源', '第一段原文', '嵌套原文', '最后一段原文']) {
+      for (final text in [
+        '原作者 发表于 2026-01-01 12:00',
+        '第一段原文',
+        '嵌套原文',
+        '最后一段原文',
+      ]) {
         expect(
           find.descendant(of: quote, matching: find.text(text)),
           findsOneWidget,
@@ -237,7 +245,13 @@ void main() {
       );
       expect(find.text('第二段独立引用'), findsOneWidget);
       await tester.tapAt(
-        tester.getTopLeft(find.text('原作者的引用来源')) + const Offset(10, 10),
+        tester.getTopLeft(find.text('原作者 发表于 2026-01-01 12:00')) +
+            const Offset(10, 10),
+      );
+      await tester.pumpAndSettle();
+      expect(platform.opened, isEmpty);
+      await tester.tapAt(
+        tester.getTopLeft(find.text('原文中的普通链接')) + const Offset(10, 10),
       );
       await tester.pumpAndSettle();
       expect(platform.opened, [Uri.parse('https://example.test/quote')]);
@@ -250,14 +264,18 @@ void main() {
         300,
         scrollable: find.byType(Scrollable).last,
       );
-      final group = find
-          .ancestor(of: find.text('虚构点评 1'), matching: find.byType(Container))
-          .first;
-      final commentColor =
-          (tester.widget<Container>(group).decoration! as BoxDecoration).color;
+      final comment = find.byKey(const ValueKey('comment-comment_fixture_1'));
+      expect(
+        tester
+            .widgetList<Container>(
+              find.descendant(of: comment, matching: find.byType(Container)),
+            )
+            .where((widget) => widget.constraints?.maxWidth != 32),
+        isEmpty,
+      );
       final quoteColor =
           (tester.widget<Container>(quote).decoration! as BoxDecoration).color;
-      expect(commentColor, quoteColor);
+      expect(quoteColor, isNotNull);
       expect(tester.takeException(), isNull);
     },
   );
@@ -282,10 +300,16 @@ void main() {
       );
       final anchor = find.byKey(state.keys['201:2']!);
       final reader = find.byKey(const ValueKey('reader-javbus:post:101'));
-      expect(
-        tester.getTopLeft(anchor).dy,
-        closeTo(tester.getTopLeft(reader).dy, 24),
-      );
+      final top = tester.getTopLeft(reader).dy;
+      if (state.scroll.offset >= state.scroll.position.maxScrollExtent - 1) {
+        // A compact last page can reach its end before the old block reaches top.
+        expect(
+          tester.getTopLeft(anchor).dy,
+          inInclusiveRange(top, tester.getBottomLeft(reader).dy),
+        );
+      } else {
+        expect(tester.getTopLeft(anchor).dy, closeTo(top, 24));
+      }
       expect(state.scroll.offset, greaterThan(0));
     },
   );

@@ -58,6 +58,9 @@ class CatalogItem {
   final List<ForumImage> images;
   final String? authorAvatarUrl;
   final String? collectedAt;
+  String get displayTitle => kind == ContentKind.actress
+      ? title.replaceFirst(RegExp(r'\s*[（(]?[有無无][碼码][）)]?\s*$'), '').trim()
+      : title;
   bool get isRemoteMovie => id.startsWith('javbus:movie:');
   bool get isRemoteActress => id.startsWith('javbus:actress:');
   bool get isRemotePost => id.startsWith('javbus:post:');

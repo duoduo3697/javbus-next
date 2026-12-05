@@ -37,7 +37,9 @@ class ProfileController extends AsyncNotifier<ProfileState> {
 
       auth.addListener(changed);
       ref.onDispose(() => auth.removeListener(changed));
-      if (auth.user != null) unawaited(auth.verify().catchError((Object _) {}));
+      if (auth.user != null && !auth.verified) {
+        unawaited(auth.verify().catchError((Object _) {}));
+      }
       return current();
     }
     return const ProfileState('javbus:guest', {});
