@@ -89,6 +89,11 @@ void main() {
           tester.getTopLeft(name).dx,
           tester.getTopLeft(find.text('正文仍从昵称左缘开始')).dx,
         );
+        expect(
+          tester.getRect(find.text('正文仍从昵称左缘开始')).top -
+              tester.getRect(name).bottom,
+          closeTo(4, .01),
+        );
         expect(tester.getRect(badge).right, lessThanOrEqualTo(250));
         final foreground = tester.widget<Text>(badge).style!.color!;
         final decoration =

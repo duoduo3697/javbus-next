@@ -290,6 +290,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 11,
+            height: 14 / 11,
             color: context.theme.colors.mutedForeground,
           ),
         ),
@@ -339,6 +340,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     if (mounted) setState(() => restoring = false);
   }
 
+  bool _timeInHeader(ForumReply floor) =>
+      floor.floor != 1 && floor.time != null && floor.content.length <= 1;
+
   List<_Entry> _entries() => [
     for (final floor in reader.floors) ...[
       // Put the first content block beside the avatar without building a whole
@@ -353,7 +357,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           quote: _contentEntries(floor, floor.content).first.quote,
         ),
       ..._contentEntries(floor, floor.content).skip(floor.floor == 1 ? 0 : 1),
-      if (floor.floor != 1 && floor.time != null) _Entry(floor, -4, null),
+      if (floor.floor != 1 && floor.time != null && !_timeInHeader(floor))
+        _Entry(floor, -4, null),
       if (floor.signature.isNotEmpty) _Entry(floor, -3, null),
       _Entry(floor, -2, null),
     ],
@@ -904,7 +909,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   ),
                 for (final entry in _contentEntries(floor, comment.content))
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.only(
+                      bottom: ForumCommentLayout.textGap,
+                    ),
                     child: entry.quote.isNotEmpty
                         ? _quote(entry, comment: comment)
                         : _block(
@@ -920,7 +927,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                     style: const TextStyle(fontSize: 15, height: 1.5),
                   ),
                 if (comment.time != null) ...[
-                  const SizedBox(height: 3),
+                  if (comment.content.isEmpty)
+                    const SizedBox(height: ForumCommentLayout.textGap),
                   _timeLabel(comment.time!),
                 ],
               ],
@@ -959,6 +967,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         ? null
         : _Entry(floor, 0, row.content, quote: row.quote);
     final colors = context.theme.colors;
+    final inlineTime = _timeInHeader(floor);
     return Column(
       children: [
         if (floor.floor != 1)
@@ -1002,6 +1011,14 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                     ? _quote(first)
                     : _block(first.content!, floor, interactive: false),
               ),
+            if (inlineTime) ...[
+              const SizedBox(height: ForumCommentLayout.textGap),
+              KeyedSubtree(
+                // Keep saved timestamp anchors valid after joining this row.
+                key: keys.putIfAbsent('${floor.id}:-4', GlobalKey.new),
+                child: _timeLabel(floor.time!),
+              ),
+            ],
           ],
         ),
       ],
@@ -1165,11 +1182,13 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                                 20,
                                 row.block == -2 ||
                                         row.block == -4 ||
+                                        (row.block == -1 &&
+                                            _timeInHeader(floor)) ||
                                         beforeReplies
                                     ? 8
                                     : floor.floor == 1
                                     ? 10
-                                    : 4,
+                                    : ForumCommentLayout.textGap,
                               ),
                               child: row.block == -1
                                   ? _floorHeader(row)
