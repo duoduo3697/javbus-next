@@ -250,7 +250,8 @@ abstract final class JavbusParser {
   static String? actressId(Uri uri) => _taxonomyId(uri, 'star', 'actress');
   static String? vendorId(Uri uri) =>
       _taxonomyId(uri, 'studio', 'studio') ??
-      _taxonomyId(uri, 'label', 'label');
+      _taxonomyId(uri, 'label', 'label') ??
+      _taxonomyId(uri, 'series', 'series');
 
   static Uri? taxonomyUri(String id) {
     final path = id.startsWith('javbus:genre:')
@@ -261,6 +262,8 @@ abstract final class JavbusParser {
         ? 'studio'
         : id.startsWith('javbus:label:')
         ? 'label'
+        : id.startsWith('javbus:series:')
+        ? 'series'
         : null;
     if (path == null) return null;
     final uri = Uri.tryParse('$javbusOrigin/$path/${id.split(':').last}');
@@ -601,14 +604,19 @@ abstract final class JavbusParser {
       if (header == null) continue;
       final label = labels[header.text.replaceAll(RegExp(r'[:：\s]'), '')];
       if (label == null) continue;
-      if (label == '制作商' || label == '发行商') {
+      if (label == '制作商' || label == '发行商' || label == '系列') {
         for (final anchor in p.querySelectorAll('a[href]')) {
           final uri = page.uri.resolve(anchor.attributes['href']!);
           final id = vendorId(uri);
           final name = anchor.text.trim();
           if (id != null &&
               name.isNotEmpty &&
-              uri.pathSegments.first == (label == '制作商' ? 'studio' : 'label')) {
+              uri.pathSegments.first ==
+                  switch (label) {
+                    '制作商' => 'studio',
+                    '发行商' => 'label',
+                    _ => 'series',
+                  }) {
             vendors[label] = CatalogVendor(id: id, name: name);
             break;
           }
@@ -645,7 +653,10 @@ abstract final class JavbusParser {
         href: link.attributes['href'],
         name: link.text.trim(),
       );
-      if (item != null) actresses[item.id] = item;
+      if (item != null &&
+          (actresses[item.id]?.coverUrl == null || item.coverUrl != null)) {
+        actresses[item.id] = item;
+      }
     }
     final genres = <String, CatalogGenre>{};
     for (final node in document.querySelectorAll('.info a[href]')) {

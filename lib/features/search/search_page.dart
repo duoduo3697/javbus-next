@@ -6,21 +6,48 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/content_tag.dart';
 import '../forum/forum_read_repository.dart';
 import '../profile/profile_repository.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key, required this.initialScope});
-  final SearchScope initialScope;
+  const SearchPage({super.key});
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
 }
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final input = TextEditingController();
-  late SearchScope scope = widget.initialScope;
+  late SearchScope scope;
   String? keyword;
   int submission = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    scope = ref.read(preferencesProvider).getString('search.scope') == 'forum'
+        ? SearchScope.forum
+        : SearchScope.library;
+  }
+
+  String scopeLabel(SearchScope value) =>
+      value == SearchScope.library ? '片源库' : '论坛';
+
+  Future<void> selectScope(SearchScope value) async {
+    if (scope == value) return;
+    setState(() => scope = value);
+    final search = keyword == null ? null : submit(keyword!);
+    try {
+      await ref.read(preferencesProvider).setString('search.scope', value.name);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('搜索范围偏好未保存')));
+      }
+    }
+    if (search != null) await search;
+  }
+
   Future<void> submit(String value) async {
     final term = value.trim();
     if (term.isEmpty) return;
@@ -60,6 +87,51 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           textInputAction: TextInputAction.search,
           hint: scope == SearchScope.library ? '搜索影片名称或识别码' : '搜索讨论、互助和网站建议',
           onSubmit: submit,
+          prefixBuilder: (context, _, _) => Padding(
+            padding: const EdgeInsets.only(left: 8, right: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PopupMenuButton<SearchScope>(
+                  tooltip: '选择搜索范围',
+                  position: PopupMenuPosition.under,
+                  onSelected: selectScope,
+                  itemBuilder: (_) => [
+                    for (final value in SearchScope.values)
+                      CheckedPopupMenuItem(
+                        value: value,
+                        checked: scope == value,
+                        child: Text(scopeLabel(value)),
+                      ),
+                  ],
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            scopeLabel(scope),
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(FLucideIcons.chevronDown, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  height: 20,
+                  child: VerticalDivider(
+                    width: 12,
+                    color: context.theme.colors.border,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
         actions: [
           IconButton(
@@ -69,102 +141,72 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: Row(
+      body: keyword == null
+          ? ListView(
+              padding: const EdgeInsets.all(20),
               children: [
-                for (final (value, title) in [
-                  (SearchScope.library, '片源库'),
-                  (SearchScope.forum, '论坛'),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: FButton(
-                      variant: scope == value ? .primary : .outline,
-                      onPress: () {
-                        setState(() => scope = value);
-                        if (keyword != null) submit(keyword!);
-                      },
-                      child: Text(title),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '最近搜索',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (history.isNotEmpty)
+                      IconButton(
+                        tooltip: '清空当前搜索历史',
+                        icon: const Icon(
+                          FLucideIcons.trash2,
+                          size: 20,
+                          semanticLabel: '清空当前搜索历史',
+                        ),
+                        onPressed: () async {
+                          try {
+                            await ref
+                                .read(historyProvider.notifier)
+                                .clear(scope);
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('历史清空失败，请重试')),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (history.isEmpty) const StatusView(message: '还没有搜索记录'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 0,
+                  children: [
+                    for (final term in history)
+                      ContentTag(label: term, onPressed: () => submit(term)),
+                  ],
+                ),
               ],
+            )
+          : ContentFeed(
+              key: ValueKey(
+                scope == SearchScope.forum && realForum
+                    ? 'forum-search:$owner'
+                    : '${scope.name}:$keyword:$submission',
+              ),
+              submission: submission,
+              query: FeedQuery(
+                scope == SearchScope.library
+                    ? ContentKind.movie
+                    : ContentKind.post,
+                keyword: keyword!,
+                order: ForumOrder.updated,
+              ),
             ),
-          ),
-          Expanded(
-            child: keyword == null
-                ? ListView(
-                    padding: const EdgeInsets.all(20),
-                    children: [
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              '最近搜索',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          if (history.isNotEmpty)
-                            IconButton(
-                              tooltip: '清空当前搜索历史',
-                              icon: const Icon(
-                                FLucideIcons.trash2,
-                                size: 20,
-                                semanticLabel: '清空当前搜索历史',
-                              ),
-                              onPressed: () async {
-                                try {
-                                  await ref
-                                      .read(historyProvider.notifier)
-                                      .clear(scope);
-                                } catch (_) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('历史清空失败，请重试'),
-                                      ),
-                                    );
-                                  }
-                                }
-                              },
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      if (history.isEmpty) const StatusView(message: '还没有搜索记录'),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final term in history)
-                            ActionChip(
-                              label: Text(term),
-                              onPressed: () => submit(term),
-                            ),
-                        ],
-                      ),
-                    ],
-                  )
-                : ContentFeed(
-                    key: ValueKey(
-                      scope == SearchScope.forum && realForum
-                          ? 'forum-search:$owner'
-                          : '${scope.name}:$keyword:$submission',
-                    ),
-                    submission: submission,
-                    query: FeedQuery(
-                      scope == SearchScope.library
-                          ? ContentKind.movie
-                          : ContentKind.post,
-                      keyword: keyword!,
-                      order: ForumOrder.updated,
-                    ),
-                  ),
-          ),
-        ],
-      ),
     );
   }
 }

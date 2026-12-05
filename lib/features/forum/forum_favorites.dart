@@ -144,7 +144,12 @@ abstract final class ForumFavoritesParser {
             pageUrl: JavbusForumParser.threadUri(id).toString(),
             collectedAt: row
                 .querySelectorAll('span.xg1')
-                .map((e) => e.attributes['title'] ?? e.text.trim())
+                .map(
+                  (e) =>
+                      e.attributes['title'] ??
+                      e.querySelector('[title]')?.attributes['title'] ??
+                      e.text.trim(),
+                )
                 .where(
                   (s) => RegExp(
                     r'^\d{4}-\d{1,2}-\d{1,2}(?: \d{1,2}:\d{2}(?::\d{2})?)?$',

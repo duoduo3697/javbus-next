@@ -22,27 +22,64 @@ class SiteFavorites {
 
   Future<JavbusFavoriteControl> _control(CatalogItem item, int ticket) async {
     auth.check(ticket);
-    Uri? source;
+    final sources = <Uri>{};
+    Future<JavbusFavoriteControl?> read(String? url) async {
+      final source = Uri.tryParse(url ?? '');
+      if (source == null ||
+          JavbusParser.movieId(source) == null ||
+          !sources.add(source)) {
+        return null;
+      }
+      final page = await auth.client.get(source);
+      auth.check(ticket);
+      return JavbusParser.favoriteControls(page)[item.id];
+    }
+
     if (item.isRemoteMovie) {
-      source = Uri.tryParse(item.pageUrl ?? '');
+      final control = await read(item.pageUrl);
+      if (control != null) return control;
     } else if (item.isRemoteActress) {
-      source = Uri.tryParse(item.favoritePageUrl ?? '');
-      if (source == null || JavbusParser.movieId(source) == null) {
-        final full = item.actressInfo == null
-            ? await catalog.load(item.id)
-            : item;
-        final first = full?.actressInfo?.firstWorks?.items.firstOrNull;
-        source = first?.pageUrl == null ? null : Uri.tryParse(first!.pageUrl!);
+      for (final url in [
+        item.favoritePageUrl,
+        catalog.find(item.id)?.favoritePageUrl,
+      ]) {
+        final control = await read(url);
+        if (control != null) return control;
+      }
+      final full = item.actressInfo == null
+          ? await catalog.load(item.id)
+          : item;
+      auth.check(ticket);
+      final works = full?.actressInfo?.firstWorks?.items ?? <CatalogItem>[];
+      final first = await read(works.firstOrNull?.pageUrl);
+      if (first != null) return first;
+      // Actor pages can mix aliases and compilations without the exact control.
+      // Search supplies candidates only; stable identity still comes from HTML.
+      if (full != null && full.title.trim().isNotEmpty) {
+        ContentPage? matches;
+        try {
+          matches = await catalog.fetch(
+            FeedQuery(ContentKind.movie, keyword: full.title),
+            0,
+          );
+        } on CatalogFailure {
+          // Existing works remain usable when the optional search is unavailable.
+        }
+        auth.check(ticket);
+        for (final work in matches?.items ?? <CatalogItem>[]) {
+          final control = await read(work.pageUrl);
+          if (control != null) return control;
+        }
+      }
+      for (final work in works.skip(1)) {
+        final control = await read(work.pageUrl);
+        if (control != null) return control;
       }
     }
-    if (source == null || JavbusParser.movieId(source) == null) {
+    if (sources.isEmpty) {
       throw const CatalogFailure('网站未提供可验证的收藏入口，暂时无法修改');
     }
-    final page = await auth.client.get(source);
-    auth.check(ticket);
-    final control = JavbusParser.favoriteControls(page)[item.id];
-    if (control == null) throw const CatalogFailure('未能读取此内容的站内收藏控件，请刷新详情后重试');
-    return control;
+    throw const CatalogFailure('未能读取此内容的站内收藏控件，请刷新详情后重试');
   }
 
   Future<bool> status(CatalogItem item) async {
@@ -106,8 +143,10 @@ class SiteFavorites {
       /* Unknown response is not success. */
     }
     auth.check(ticket);
-    final actual = await _control(item, ticket);
-    if (actual.selected != selected) {
+    final actualPage = await auth.client.get(control.page);
+    auth.check(ticket);
+    final actual = JavbusParser.favoriteControls(actualPage)[item.id];
+    if (actual == null || actual.selected != selected) {
       throw CatalogFailure(
         responseValid ? '站内收藏状态未确认，请重试' : '操作结果未确认，已有收藏状态已保留，请稍后重试',
       );

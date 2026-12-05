@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:jnext/app/app.dart';
 import 'package:jnext/app/theme.dart';
-import 'package:jnext/features/library/detail_page.dart';
+import 'package:jnext/features/library/movie_gallery.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
@@ -224,7 +224,8 @@ void main() {
       expect(await store.history('movie'), isEmpty);
       await tester.tap(find.text('重试'));
       await tester.pumpAndSettle();
-      expect(find.text('时长：120 分钟'), findsOneWidget);
+      expect(find.text('时长'), findsOneWidget);
+      expect(find.text('120 分钟'), findsOneWidget);
       expect(await store.history('movie'), [card.item.id]);
       await tester.tap(find.byTooltip('收藏'));
       await tester.pumpAndSettle();

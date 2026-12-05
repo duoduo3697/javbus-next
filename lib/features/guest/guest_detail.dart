@@ -63,7 +63,7 @@ class _GuestDetailState extends State<_GuestDetail> {
               ? null
               : () => change(() => widget.library.toggleFavorite(f.id)),
           icon: Icon(
-            entry.favorite ? FLucideIcons.bookmarkCheck : FLucideIcons.bookmark,
+            entry.favorite ? Icons.favorite : Icons.favorite_border,
             color: entry.favorite ? context.theme.colors.primary : null,
           ),
         ),

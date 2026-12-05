@@ -360,7 +360,7 @@ class _SavedButtonState extends State<_SavedButton> {
   Widget build(BuildContext context) => IconButton(
     tooltip: widget.saved ? '取消收藏' : '收藏',
     icon: Icon(
-      widget.saved ? FLucideIcons.bookmarkCheck : FLucideIcons.bookmark,
+      widget.saved ? Icons.favorite : Icons.favorite_border,
       color: widget.saved ? context.theme.colors.primary : null,
     ),
     onPressed: busy

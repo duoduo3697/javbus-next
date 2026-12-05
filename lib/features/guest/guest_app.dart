@@ -221,7 +221,7 @@ class _GuestShell extends ConsumerWidget {
               label: Text('发现'),
             ),
             FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.bookmark),
+              icon: Icon(Icons.favorite_border),
               label: Text('收藏'),
             ),
             FBottomNavigationBarItem(

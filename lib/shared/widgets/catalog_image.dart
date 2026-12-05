@@ -16,6 +16,7 @@ class CatalogImage extends ConsumerWidget {
     this.maxDecodeWidth = 1280,
     this.maxDecodeHeight = 1920,
     this.backgroundColor,
+    this.borderRadius = const BorderRadius.all(Radius.circular(16)),
   });
   final String url, referer;
   final double? aspectRatio;
@@ -23,6 +24,7 @@ class CatalogImage extends ConsumerWidget {
   final int maxDecodeWidth;
   final int? maxDecodeHeight;
   final Color? backgroundColor;
+  final BorderRadius borderRadius;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -67,7 +69,7 @@ class CatalogImage extends ConsumerWidget {
       ),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: borderRadius,
       child: ColoredBox(
         color: backgroundColor ?? context.theme.colors.muted,
         child: aspectRatio == null

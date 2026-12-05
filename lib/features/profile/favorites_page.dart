@@ -79,6 +79,12 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
           ),
       };
       entries.sort((a, b) {
+        final firstOrder = a.recentOrder, secondOrder = b.recentOrder;
+        if (firstOrder != null || secondOrder != null) {
+          if (firstOrder == null) return 1;
+          if (secondOrder == null) return -1;
+          return firstOrder.compareTo(secondOrder);
+        }
         final first = dates[a.item.id], second = dates[b.item.id];
         if (first == null && second != null) return 1;
         if (second == null && first != null) return -1;
@@ -151,6 +157,7 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
               itemCount: items.length,
               itemBuilder: (context, index) => PostTile(
                 item: items[index],
+                showPostDetails: false,
                 collectedAt: entries[index].collectedAt,
               ),
             )

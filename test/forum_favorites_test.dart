@@ -70,6 +70,12 @@ class ForumFavoriteFixture {
           next: n == 1 && sorted.length > 1
               ? 'home.php?mod=space&uid=42&do=favorite&type=all&page=2'
               : null,
+        ).replaceFirst(
+          favoriteRow(103),
+          favoriteRow(103).replaceFirst(
+            '<span class="xg1">2026-11-20 22:52</span>',
+            '<span class="xg1">(<span title="2026-12-05 10:30:12">刚刚</span>)</span>',
+          ),
         ),
       );
     }
@@ -129,6 +135,45 @@ class CountingSummaryStore extends MemoryStore {
 }
 
 void main() {
+  test('visible favorite summaries update after adding a post and refreshing unchanged IDs', () async {
+    final f = ForumFavoriteFixture();
+    await f.initialize();
+    addTearDown(f.close);
+    final store = MemoryStore();
+    final c = await containerFor(f.auth, store);
+    addTearDown(c.dispose);
+    final provider = favoriteItemsProvider('javbus:user:42');
+    c.listen(provider, (_, _) {});
+    expect(await c.read(provider.future), isEmpty);
+    final ctrl = c.read(favoritesProvider.notifier);
+    await ctrl.toggle('javbus:post:103', item: favoriteItem(103));
+    await c.pump();
+    expect((await c.read(provider.future)).map((e) => e.item.id), [
+      'javbus:post:103',
+    ]);
+    expect((await c.read(provider.future)).single.recentOrder, 0);
+    c.invalidate(provider);
+    expect((await c.read(provider.future)).single.recentOrder, 0);
+    expect(await store.records('favorite-order/javbus:user:43/'), isEmpty);
+    expect(f.posts, hasLength(1));
+    f.failSecond = true;
+    await expectLater(
+      ctrl.refresh(kind: ContentKind.post),
+      throwsA(isA<CatalogFailure>()),
+    );
+    expect((await c.read(provider.future)).single.recentOrder, 0);
+    f.failSecond = false;
+    await ctrl.refresh(kind: ContentKind.post);
+    await c.pump();
+    final synced = await c.read(provider.future);
+    expect(synced.map((e) => e.item.id), contains('javbus:post:103'));
+    expect(
+      synced.firstWhere((e) => e.item.id == 'javbus:post:103').collectedAt,
+      '2026-12-05 10:30:12',
+    );
+    expect(synced.every((e) => e.recentOrder == null), isTrue);
+  });
+
   test('large cached collection uses a single local read without network or a 500 item cutoff', () async {
     final store = CountingSummaryStore();
     for (var i = 1; i <= 600; i++) {
@@ -268,6 +313,15 @@ void main() {
     );
     expect(parse(favoriteRow(101)).items.single.item.authorId, isNull);
     expect(parse(favoriteRow(101)).items.single.item.images, isEmpty);
+    expect(
+      parse(
+        favoriteRow(101).replaceFirst(
+          '<span class="xg1">2026-11-20 22:52</span>',
+          '<span class="xg1">(<span title="2026-12-05 10:30:12">刚刚</span>)</span>',
+        ),
+      ).items.single.item.collectedAt,
+      '2026-12-05 10:30:12',
+    );
   });
   test('unrelated board favorites are not imported into posts', () {
     final html =

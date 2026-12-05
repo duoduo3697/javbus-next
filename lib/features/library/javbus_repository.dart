@@ -48,6 +48,8 @@ class JavbusCatalogRepository implements CatalogRepository {
   }
 
   void _keep(CatalogItem item) {
+    final favoritePageUrl =
+        item.favoritePageUrl ?? _recent[item.id]?.favoritePageUrl;
     _recent.remove(item.id);
     // Keep summaries only: an actress profile must not retain entire work pages.
     _recent[item.id] = item.movieInfo == null && item.actressInfo == null
@@ -61,6 +63,7 @@ class JavbusCatalogRepository implements CatalogRepository {
 
             pageUrl: item.pageUrl,
             coverUrl: item.coverUrl,
+            favoritePageUrl: favoritePageUrl,
           );
     while (_recent.length > 128) {
       _recent.remove(_recent.keys.first);
@@ -113,7 +116,8 @@ class JavbusCatalogRepository implements CatalogRepository {
       allMovies:
           filter != null &&
           (filter.startsWith('javbus:studio:') ||
-              filter.startsWith('javbus:label:')),
+              filter.startsWith('javbus:label:') ||
+              filter.startsWith('javbus:series:')),
     );
     final result = directory
         ? JavbusParser.actresses(response, page)

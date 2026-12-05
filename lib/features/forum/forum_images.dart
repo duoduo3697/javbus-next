@@ -72,7 +72,9 @@ class ForumAvatar extends ConsumerWidget {
     required this.referer,
     this.size = 32,
     this.onTap,
+    this.alignment = Alignment.center,
   });
+  final Alignment alignment;
   final String name, referer;
   final String? url;
   final double size;
@@ -90,13 +92,15 @@ class ForumAvatar extends ConsumerWidget {
             borderRadius: BorderRadius.circular(24),
             child: SizedBox.square(
               dimension: size < 48 ? 48 : size,
-              child: Center(child: avatar),
+              child: Align(alignment: alignment, child: avatar),
             ),
           ),
         );
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final fallback = PersonAvatar(name: name, size: size);
+    final fallback = ClipOval(
+      child: PersonAvatar(name: name, size: size),
+    );
     if (url == null) return _target(fallback);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final data = ref.watch(

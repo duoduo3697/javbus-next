@@ -16,10 +16,7 @@ class LibraryPage extends StatelessWidget {
     length: 3,
     child: Column(
       children: [
-        const ModuleHeader(
-          tabs: ['影片', '类型', '演员'],
-          scope: SearchScope.library,
-        ),
+        const ModuleHeader(tabs: ['影片', '类型', '演员']),
         Expanded(
           child: TabBarView(
             children: const [
@@ -181,7 +178,12 @@ class MovieCollectionPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: Text(
-        title ?? (filter.startsWith('javbus:genre:') ? '类型影片' : '厂商作品'),
+        title ??
+            (filter.startsWith('javbus:genre:')
+                ? '类型影片'
+                : filter.startsWith('javbus:series:')
+                ? '系列作品'
+                : '厂商作品'),
       ),
     ),
     body: ContentFeed(

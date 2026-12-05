@@ -39,15 +39,30 @@ class _MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Divider(color: context.theme.colors.border),
-                    const SizedBox(height: 16),
-                    const Text(
-                      '资源',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    const SizedBox(height: 24),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            '资源',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (snapshot.hasData)
+                          Text(
+                            '${snapshot.data!.length} 项',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: context.theme.colors.mutedForeground,
+                            ),
+                          ),
+                      ],
                     ),
+                    const SizedBox(height: 8),
+                    Divider(height: 1, color: context.theme.colors.border),
                   ],
                 ),
               ),
@@ -103,7 +118,7 @@ Widget _resourceWidth(Widget child) => Center(
   child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 720),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       child: SizedBox(width: double.infinity, child: child),
     ),
   ),
@@ -156,48 +171,58 @@ class _ResourceTileState extends ConsumerState<_ResourceTile> {
   @override
   Widget build(BuildContext context) {
     final resource = widget.resource;
+    final metadata = [
+      ?resource.size,
+      ?resource.date,
+      ...resource.tags,
+    ].join('  ·  ');
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
-        color: context.theme.colors.muted,
-        borderRadius: BorderRadius.circular(12),
+        border: Border(bottom: BorderSide(color: context.theme.colors.border)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Text(
-            resource.name,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              height: 1.5,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  resource.name,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+                if (metadata.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    metadata,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.theme.colors.mutedForeground,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            [?resource.size, ?resource.date, ...resource.tags].join('  ·  '),
-            style: TextStyle(
-              fontSize: 13,
-              color: context.theme.colors.mutedForeground,
-              height: 1.5,
-            ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: '复制磁力',
+            constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+            visualDensity: VisualDensity.standard,
+            onPressed: busy ? null : () => act(copy: true),
+            icon: const Icon(FLucideIcons.copy, size: 20),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              TextButton.icon(
-                onPressed: busy ? null : () => act(copy: true),
-                icon: const Icon(FLucideIcons.copy, size: 18),
-                label: const Text('复制磁力'),
-              ),
-              TextButton.icon(
-                onPressed: busy ? null : () => act(copy: false),
-                icon: const Icon(FLucideIcons.externalLink, size: 18),
-                label: const Text('打开应用'),
-              ),
-            ],
+          IconButton(
+            tooltip: '打开应用',
+            constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+            visualDensity: VisualDensity.standard,
+            onPressed: busy ? null : () => act(copy: false),
+            icon: const Icon(FLucideIcons.externalLink, size: 20),
           ),
         ],
       ),

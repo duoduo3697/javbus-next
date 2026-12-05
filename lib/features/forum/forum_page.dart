@@ -66,7 +66,6 @@ class _ForumPageState extends State<ForumPage>
     children: [
       ModuleHeader(
         tabs: const ['讨论', '互助'],
-        scope: SearchScope.forum,
         controller: tabs,
         leading: IconButton(
           tooltip: '论坛菜单',
@@ -120,7 +119,7 @@ class _SuggestionsPageState extends State<SuggestionsPage> {
       actions: [
         IconButton(
           tooltip: '搜索',
-          onPressed: () => context.push('/search?scope=forum'),
+          onPressed: () => context.push('/search'),
           icon: const Icon(FLucideIcons.search, semanticLabel: '搜索'),
         ),
       ],
