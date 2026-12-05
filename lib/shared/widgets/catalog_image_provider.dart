@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -43,7 +44,15 @@ final catalogImageProvider = FutureProvider.autoDispose
       if (ref.mounted) {
         final link = ref.keepAlive();
         cache.retain(key, bytes.lengthInBytes, link.close);
-        ref.onCancel(() => cache.touch(key));
+        ref.onCancel(() {
+          if (!cache.touch(key)) {
+            scheduleMicrotask(() {
+              if (ref.mounted) {
+                cache.retain(key, bytes.lengthInBytes, ref.keepAlive().close);
+              }
+            });
+          }
+        });
         ref.onResume(() => cache.touch(key));
         ref.onDispose(() => cache.forget(key));
       }

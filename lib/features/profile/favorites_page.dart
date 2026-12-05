@@ -69,29 +69,34 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     final entries = (savedItems.value ?? [])
         .where((entry) => entry.item.kind == kind)
         .toList();
-    if (kind == ContentKind.post) {
-      final dates = {
+    final dates = {
+      if (kind == ContentKind.post)
         for (final entry in entries)
           entry.item.id: ForumTime.parse(
             RegExp(r'^\d{4}-\d{1,2}-\d{1,2}$').hasMatch(entry.collectedAt ?? '')
                 ? '${entry.collectedAt} 00:00'
                 : entry.collectedAt,
           ),
-      };
-      entries.sort((a, b) {
-        final firstOrder = a.recentOrder, secondOrder = b.recentOrder;
-        if (firstOrder != null || secondOrder != null) {
-          if (firstOrder == null) return 1;
-          if (secondOrder == null) return -1;
-          return firstOrder.compareTo(secondOrder);
-        }
-        final first = dates[a.item.id], second = dates[b.item.id];
-        if (first == null && second != null) return 1;
-        if (second == null && first != null) return -1;
-        final time = first == null ? 0 : second!.compareTo(first);
-        return time != 0 ? time : a.item.id.compareTo(b.item.id);
-      });
-    }
+    };
+    final positions = {
+      for (final (index, entry) in entries.indexed) entry.item.id: index,
+    };
+    entries.sort((a, b) {
+      final firstOrder = a.recentOrder, secondOrder = b.recentOrder;
+      if (firstOrder != null || secondOrder != null) {
+        if (firstOrder == null) return 1;
+        if (secondOrder == null) return -1;
+        return firstOrder.compareTo(secondOrder);
+      }
+      if (kind != ContentKind.post) {
+        return positions[a.item.id]!.compareTo(positions[b.item.id]!);
+      }
+      final first = dates[a.item.id], second = dates[b.item.id];
+      if (first == null && second != null) return 1;
+      if (second == null && first != null) return -1;
+      final time = first == null ? 0 : second!.compareTo(first);
+      return time != 0 ? time : a.item.id.compareTo(b.item.id);
+    });
     final items = entries.map((entry) => entry.item).toList();
     Future<void> refresh() async {
       try {

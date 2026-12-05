@@ -8,7 +8,6 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/state/feed_controller.dart';
 import '../../shared/widgets/content_widgets.dart';
-import 'forum_editor.dart';
 import 'forum_preferences.dart';
 import 'post_reader.dart';
 import 'post_magnet_sheet.dart';
@@ -165,53 +164,29 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
     return LayoutBuilder(
       builder: (context, constraints) {
         final split = AppLayout.useSplit(context, constraints.maxWidth);
-        Widget list() => Stack(
-          children: [
-            PostListSurface(
-              child: _ForumPostList(
-                key: ValueKey(
-                  '${widget.board.id}:${preference.filter}:${preference.order}:${identity?.owner}:${identity?.sessionValid}',
-                ),
-                board: widget.board,
-                preference: preference,
-                scroll: widget.scroll,
-                onPreference: _preference,
-                selectedId: selected,
-                onOpen: (item) {
-                  if (split) {
-                    setState(() {
-                      if (selected != item.id) {
-                        readerKey = GlobalKey<PostReaderState>();
-                      }
-                      selected = item.id;
-                    });
-                  } else {
-                    context.push('/post/${item.id}');
+        Widget list() => PostListSurface(
+          child: _ForumPostList(
+            key: ValueKey(
+              '${widget.board.id}:${preference.filter}:${preference.order}:${identity?.owner}:${identity?.sessionValid}',
+            ),
+            board: widget.board,
+            preference: preference,
+            scroll: widget.scroll,
+            onPreference: _preference,
+            selectedId: selected,
+            onOpen: (item) {
+              if (split) {
+                setState(() {
+                  if (selected != item.id) {
+                    readerKey = GlobalKey<PostReaderState>();
                   }
-                },
-              ),
-            ),
-            Positioned(
-              right: 16,
-              bottom: 16,
-              child: SafeArea(
-                top: false,
-                left: false,
-                right: false,
-                child: FloatingActionButton(
-                  heroTag: 'post-${widget.board.id}',
-                  tooltip: '发帖',
-                  elevation: 0,
-                  highlightElevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  onPressed: () => checkPostAccess(context, ref, widget.board),
-                  child: const Icon(FLucideIcons.plus, semanticLabel: '发帖'),
-                ),
-              ),
-            ),
-          ],
+                  selected = item.id;
+                });
+              } else {
+                context.push('/post/${item.id}');
+              }
+            },
+          ),
         );
         Widget detail() => Column(
           children: [

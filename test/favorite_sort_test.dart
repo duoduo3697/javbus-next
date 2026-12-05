@@ -18,7 +18,94 @@ class SortCatalog extends TestCatalogRepository {
       items.where((item) => item.id == id).firstOrNull;
 }
 
+class SortedIdStore extends MemoryStore {
+  @override
+  Future<Set<String>> favorites({String owner = 'javbus:guest'}) async {
+    final ids = (await super.favorites(owner: owner)).toList()..sort();
+    return ids.toSet();
+  }
+}
+
 void main() {
+  for (final kind in [ContentKind.movie, ContentKind.actress]) {
+    testWidgets(
+      '${kind.name} favorites preserve site sequence and prepend confirmed additions',
+      (tester) async {
+        final items = [
+          for (final suffix in ['Z', 'A', 'B'])
+            CatalogItem(
+              id: 'javbus:${kind.name}:$suffix',
+              kind: kind,
+              title: '虚构资料 $suffix',
+              subtitle: '',
+              body: '',
+            ),
+        ];
+        final store = SortedIdStore();
+        for (final item in items.take(2)) {
+          await store.setFavorite(item.id, true, summary: item);
+        }
+        final key = 'favorite-order/javbus:guest/${kind.name}';
+        await store.writeRecord(key, items.take(2).map((e) => e.id).join('\n'));
+        await store.writeRecord(
+          'favorite-order/javbus:user:other/${kind.name}',
+          items.reversed.map((e) => e.id).join('\n'),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            catalogProvider.overrideWithValue(SortCatalog(items)),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.material(AppTheme.light),
+              home: FTheme(
+                data: AppTheme.light,
+                child: const Scaffold(body: FavoritesPage()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (kind == ContentKind.actress) {
+          await tester.tap(find.text('演员'));
+          await tester.pumpAndSettle();
+        }
+        List<String> order() => tester
+            .widget<ItemGrid>(find.byType(ItemGrid))
+            .items
+            .map((e) => e.id)
+            .toList();
+        expect(order(), items.take(2).map((e) => e.id));
+        final controller = container.read(favoritesProvider.notifier);
+        await controller.toggle(items.last.id, item: items.last, value: true);
+        await tester.pumpAndSettle();
+        expect(order(), [items.last.id, ...items.take(2).map((e) => e.id)]);
+        await controller.toggle(items.first.id, item: items.first, value: true);
+        await tester.pumpAndSettle();
+        expect(
+          order().first,
+          items.last.id,
+          reason: 'observing an existing favorite must not change its order',
+        );
+        container.invalidate(favoriteItemsProvider('javbus:guest'));
+        await tester.pumpAndSettle();
+        expect(
+          order().first,
+          items.last.id,
+          reason: 'survives reading persisted IDs again',
+        );
+        await controller.toggle(items.last.id, value: false);
+        await tester.pumpAndSettle();
+        expect(order(), items.take(2).map((e) => e.id));
+      },
+    );
+  }
+
   testWidgets(
     'favorite posts sort by real collection date descending; unknown dates last and ties stable',
     (tester) async {

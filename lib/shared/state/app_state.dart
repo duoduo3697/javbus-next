@@ -57,11 +57,10 @@ final favoriteItemsProvider =
       final times = items.any((item) => item.isRemotePost)
           ? await store.records(prefix)
           : <String, String>{};
-      final orderKey = 'favorite-order/$owner/post';
-      final recent =
-          (await store.records(orderKey))[orderKey]?.split('\n') ?? <String>[];
+      final orders = await store.records('favorite-order/$owner/');
       final recentOrder = {
-        for (var i = 0; i < recent.length; i++) recent[i]: i,
+        for (final value in orders.values)
+          for (final (index, id) in value.split('\n').indexed) id: index,
       };
       return [
         for (final item in items)
@@ -167,9 +166,12 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
           throw const CatalogFailure('账号状态已变化');
         }
         await store.replaceFavorites(kind, items, owner: requestedOwner);
-        if (kind == ContentKind.post) {
-          await store.writeRecord('favorite-order/$requestedOwner/post', null);
-        }
+        await store.writeRecord(
+          'favorite-order/$requestedOwner/${kind.name}',
+          kind == ContentKind.post || items.isEmpty
+              ? null
+              : items.map((item) => item.id).join('\n'),
+        );
       }
       final saved = {...await store.favorites(owner: requestedOwner)};
       if (owner == requestedOwner && auth?.revision == ticket) {
@@ -219,15 +221,17 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
       await ref
           .read(localStoreProvider)
           .setFavorite(id, selected, owner: requestedOwner, summary: summary);
-      if (id.startsWith('javbus:post:') &&
-          (!selected || !current.contains(id))) {
+      final kind = ContentKind.values
+          .where((kind) => id.startsWith('javbus:${kind.name}:'))
+          .firstOrNull;
+      if (kind != null && (!selected || !current.contains(id))) {
         final store = ref.read(localStoreProvider);
-        final key = 'favorite-order/$requestedOwner/post';
+        final key = 'favorite-order/$requestedOwner/${kind.name}';
         final recent =
             (await store.records(key))[key]?.split('\n') ?? <String>[];
         recent.remove(id);
         if (selected) recent.insert(0, id);
-        // Keep confirmed additions first until manual sync supplies site dates.
+        // Keep confirmed additions first until manual sync supplies site order.
         // A local action order is not a website collection timestamp.
         await store.writeRecord(key, recent.isEmpty ? null : recent.join('\n'));
       }

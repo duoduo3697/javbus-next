@@ -44,7 +44,17 @@ final forumImageProvider = FutureProvider.autoDispose
       }
       final link = ref.keepAlive();
       cache.retain(key, data.lengthInBytes, link.close);
-      ref.onCancel(() => cache.touch(key));
+      ref.onCancel(() {
+        // Pressure can evict a still-visible image. Retain it again when it
+        // actually leaves the viewport, within the same bounded LRU budget.
+        if (!cache.touch(key)) {
+          scheduleMicrotask(() {
+            if (ref.mounted) {
+              cache.retain(key, data.lengthInBytes, ref.keepAlive().close);
+            }
+          });
+        }
+      });
       ref.onResume(() => cache.touch(key));
       ref.onDispose(() {
         cache.forget(key);

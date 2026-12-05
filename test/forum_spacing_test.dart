@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jnext/features/forum/forum_comment_layout.dart';
 import 'package:jnext/features/forum/remote_post_reader.dart';
+import 'package:jnext/features/forum/post_entry.dart';
 
 import 'forum_live_flow_test.dart' show mount;
 import 'forum_live_test.dart' show ForumFixtureSite;
@@ -73,20 +74,39 @@ void main() {
     }
   }
 
-  testWidgets('post action follows list viewport rather than centered cards', (
-    tester,
-  ) async {
-    final site = ForumFixtureSite()..threadMarkup = spacingMarkup;
-    addTearDown(site.transport.close);
-    await mount(tester, site, MemoryStore(), const Size(1280, 800));
-    expect(tester.getRect(find.byTooltip('发帖')).right, closeTo(1280 - 16, .1));
-    await tester.tap(find.text('虚构帖子 1'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.getRect(find.byTooltip('发帖')).right,
-      lessThan(tester.getRect(find.byType(RemotePostReader)).left),
-    );
-    expect(tester.getRect(find.byTooltip('写回复')).right, closeTo(1280 - 16, .1));
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'post action stays centered in navigation across root pages and split reader',
+    (tester) async {
+      final site = ForumFixtureSite()..threadMarkup = spacingMarkup;
+      addTearDown(site.transport.close);
+      await mount(tester, site, MemoryStore(), const Size(1280, 800));
+      final action = find.byType(PostEntry);
+      expect(tester.getCenter(action).dx, closeTo(640, .1));
+      final bounds = tester.getRect(action);
+      expect(bounds.width, greaterThanOrEqualTo(48));
+      expect(bounds.height, greaterThanOrEqualTo(48));
+      expect(find.text('发帖'), findsNothing);
+      await tester.tap(find.text('虚构帖子 1'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(action), bounds);
+      expect(
+        tester.getRect(find.byTooltip('写回复')).right,
+        closeTo(1280 - 16, .1),
+      );
+      for (final label in ['片源库', '收藏', '我的', '论坛']) {
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+        expect(action, findsOneWidget);
+        expect(tester.getRect(action), bounds);
+      }
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('发帖到'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, '网站建议'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭板块选择'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RemotePostReader), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

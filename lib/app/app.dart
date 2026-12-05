@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/forum/forum_page.dart';
+import '../features/forum/post_entry.dart';
 import '../features/forum/post_reader.dart';
 import '../features/forum/site_post_repository.dart';
 import '../features/forum/site_post_composer.dart';
@@ -240,8 +241,15 @@ class _Shell extends ConsumerWidget {
           border: Border(top: BorderSide(color: context.theme.colors.border)),
         ),
         child: FBottomNavigationBar(
-          index: shell.currentIndex,
+          index: shell.currentIndex < 2
+              ? shell.currentIndex
+              : shell.currentIndex + 1,
           onChange: (index) async {
+            if (index == 2) {
+              await choosePostBoard(context, ref);
+              return;
+            }
+            if (index > 2) index--;
             shell.goBranch(index);
             try {
               await ref
@@ -257,20 +265,21 @@ class _Shell extends ConsumerWidget {
               }
             }
           },
-          children: const [
-            FBottomNavigationBarItem(
+          children: [
+            const FBottomNavigationBarItem(
               icon: Icon(FLucideIcons.library),
               label: Text('片源库'),
             ),
-            FBottomNavigationBarItem(
+            const FBottomNavigationBarItem(
               icon: Icon(FLucideIcons.messagesSquare),
               label: Text('论坛'),
             ),
-            FBottomNavigationBarItem(
+            const PostEntry(),
+            const FBottomNavigationBarItem(
               icon: Icon(Icons.favorite_border),
               label: Text('收藏'),
             ),
-            FBottomNavigationBarItem(
+            const FBottomNavigationBarItem(
               icon: Icon(FLucideIcons.userRound),
               label: Text('我的'),
             ),
