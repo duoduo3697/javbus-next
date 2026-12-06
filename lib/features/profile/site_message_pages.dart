@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/app_menu.dart';
 import '../forum/forum_images.dart';
 import 'profile_widgets.dart';
 import 'profile_repository.dart';
@@ -26,47 +28,62 @@ class SiteMessagesPage extends ConsumerWidget {
         actions: [
           ListenableBuilder(
             listenable: feed,
-            builder: (context, _) => PopupMenuButton<String>(
-              tooltip: '消息菜单',
-              enabled: !feed.busy,
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'read', child: Text('全部标为已读')),
-              ],
-              onSelected: (_) async {
-                final accepted = await showDialog<bool>(
-                  context: context,
-                  builder: (c) => AlertDialog(
-                    title: const Text('全部标为已读？'),
-                    content: const Text('将网站上的所有提醒标为已读，私信不受影响。'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, false),
-                        child: const Text('取消'),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, true),
-                        child: const Text('标为已读'),
-                      ),
-                    ],
-                  ),
-                );
-                if (accepted != true ||
-                    !context.mounted ||
-                    ref.read(profileProvider).asData?.value.owner != owner) {
-                  return;
-                }
-                try {
-                  await feed.markAll();
-                  if (context.mounted) inform(context, '网站提醒已全部标为已读');
-                } catch (e) {
-                  if (context.mounted) {
-                    inform(
-                      context,
-                      e is CatalogFailure ? e.message : '未能标记已读，请稍后核对',
-                    );
-                  }
-                }
-              },
+            builder: (context, _) => Builder(
+              builder: (anchor) => IconButton(
+                tooltip: '消息菜单',
+                icon: const Icon(FLucideIcons.ellipsis),
+                onPressed: feed.busy
+                    ? null
+                    : () async {
+                        final action = await chooseAppMenu<String>(
+                          context,
+                          label: '消息菜单',
+                          anchor: anchor,
+                          items: const [
+                            AppMenuItem(
+                              value: 'read',
+                              label: '全部标为已读',
+                              icon: FLucideIcons.checkCheck,
+                            ),
+                          ],
+                        );
+                        if (action == null || !context.mounted) return;
+                        final accepted = await showDialog<bool>(
+                          context: context,
+                          builder: (c) => AlertDialog(
+                            title: const Text('全部标为已读？'),
+                            content: const Text('将网站上的所有提醒标为已读，私信不受影响。'),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(c, false),
+                                child: const Text('取消'),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(c, true),
+                                child: const Text('标为已读'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (accepted != true ||
+                            !context.mounted ||
+                            ref.read(profileProvider).asData?.value.owner !=
+                                owner) {
+                          return;
+                        }
+                        try {
+                          await feed.markAll();
+                          if (context.mounted) inform(context, '网站提醒已全部标为已读');
+                        } catch (e) {
+                          if (context.mounted) {
+                            inform(
+                              context,
+                              e is CatalogFailure ? e.message : '未能标记已读，请稍后核对',
+                            );
+                          }
+                        }
+                      },
+              ),
             ),
           ),
         ],

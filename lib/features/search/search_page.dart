@@ -7,6 +7,7 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/content_tag.dart';
+import '../../shared/widgets/app_menu.dart';
 import '../forum/forum_read_repository.dart';
 import '../profile/profile_repository.dart';
 
@@ -87,50 +88,28 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           textInputAction: TextInputAction.search,
           hint: scope == SearchScope.library ? '搜索影片名称或识别码' : '搜索讨论、互助和网站建议',
           onSubmit: submit,
-          prefixBuilder: (context, _, _) => Padding(
-            padding: const EdgeInsets.only(left: 8, right: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PopupMenuButton<SearchScope>(
-                  tooltip: '选择搜索范围',
-                  position: PopupMenuPosition.under,
-                  onSelected: selectScope,
-                  itemBuilder: (_) => [
-                    for (final value in SearchScope.values)
-                      CheckedPopupMenuItem(
-                        value: value,
-                        checked: scope == value,
-                        child: Text(scopeLabel(value)),
-                      ),
-                  ],
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            scopeLabel(scope),
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(FLucideIcons.chevronDown, size: 16),
-                        ],
-                      ),
-                    ),
-                  ),
+          prefixBuilder: (context, _, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppMenuSelect<SearchScope>(
+                label: '选择搜索范围',
+                value: scope,
+                outlined: false,
+                options: [
+                  for (final value in SearchScope.values)
+                    (value, scopeLabel(value)),
+                ],
+                onChanged: selectScope,
+              ),
+              SizedBox(
+                height: 20,
+                child: VerticalDivider(
+                  width: 1,
+                  color: context.theme.colors.border,
                 ),
-                SizedBox(
-                  height: 20,
-                  child: VerticalDivider(
-                    width: 12,
-                    color: context.theme.colors.border,
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 12),
+            ],
           ),
         ),
         actions: [

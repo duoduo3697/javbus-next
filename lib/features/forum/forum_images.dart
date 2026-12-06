@@ -10,6 +10,7 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/image_decode.dart';
 import '../../shared/widgets/image_retention.dart';
 import '../auth/auth_repository.dart';
@@ -374,22 +375,23 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
     }
   }
 
-  Future<void> menu() => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheet) => SafeArea(
-      child: ListTile(
-        leading: const Icon(FLucideIcons.download),
-        title: Text(saving ? '正在保存…' : '保存图片'),
-        onTap: saving
-            ? null
-            : () {
-                Navigator.pop(sheet);
-                save();
-              },
-      ),
-    ),
-  );
+  Future<void> menu(Offset position) async {
+    final selected = await chooseAppMenu<String>(
+      context,
+      label: '图片操作',
+      position: position,
+      items: [
+        AppMenuItem(
+          value: 'save',
+          label: saving ? '正在保存…' : '保存图片',
+          icon: FLucideIcons.download,
+          enabled: !saving,
+        ),
+      ],
+    );
+    if (mounted && selected == 'save') await save();
+  }
+
   @override
   Widget build(BuildContext context) {
     final sameOwner =
@@ -425,7 +427,7 @@ class _ZoomForumImage extends StatefulWidget {
   });
   final ForumImage image;
   final String referer;
-  final VoidCallback onLongPress;
+  final ValueChanged<Offset> onLongPress;
   @override
   State<_ZoomForumImage> createState() => _ZoomForumImageState();
 }
@@ -440,7 +442,7 @@ class _ZoomForumImageState extends State<_ZoomForumImage> {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-    onLongPress: widget.onLongPress,
+    onLongPressStart: (event) => widget.onLongPress(event.globalPosition),
     child: ListenableBuilder(
       listenable: transform,
       builder: (_, _) => InteractiveViewer(

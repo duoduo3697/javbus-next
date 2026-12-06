@@ -301,11 +301,13 @@ class _GuestMeState extends ConsumerState<_GuestMe> {
             '浏览历史',
             () => context.push('/me/history'),
           ),
-          _setting(
-            context,
-            FLucideIcons.palette,
-            '外观',
-            () => _appearance(context, ref),
+          Builder(
+            builder: (anchor) => _setting(
+              anchor,
+              FLucideIcons.palette,
+              '外观',
+              () => _appearance(anchor, ref),
+            ),
           ),
           _setting(
             context,
@@ -351,44 +353,7 @@ Widget _setting(
 );
 
 Future<void> _appearance(BuildContext context, WidgetRef ref) =>
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                '外观',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-              ),
-              for (final choice in [
-                ('跟随系统', ThemeMode.system),
-                ('浅色', ThemeMode.light),
-                ('深色', ThemeMode.dark),
-              ])
-                ListTile(
-                  title: Text(choice.$1),
-                  trailing: ref.read(themeProvider) == choice.$2
-                      ? const Icon(FLucideIcons.check)
-                      : null,
-                  onTap: () async {
-                    try {
-                      await ref.read(themeProvider.notifier).select(choice.$2);
-                      if (context.mounted) Navigator.of(context).pop();
-                    } catch (_) {
-                      if (context.mounted) inform(context, '外观设置未保存');
-                    }
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+    showAppearanceMenu(context);
 
 class _GuestData extends StatelessWidget {
   const _GuestData(this.library);

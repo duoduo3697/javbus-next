@@ -12,6 +12,7 @@ import '../../shared/widgets/content_widgets.dart';
 import '../auth/auth_repository.dart';
 import '../auth/login_page.dart';
 import '../profile/profile_widgets.dart';
+import '../profile/appearance_menu.dart';
 import '../update/update_about_page.dart';
 import 'guest_library.dart';
 

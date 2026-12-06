@@ -103,9 +103,15 @@ void main() {
       }
       await tester.tap(action);
       await tester.pumpAndSettle();
-      expect(find.text('发帖到'), findsOneWidget);
-      expect(find.widgetWithText(ListTile, '网站建议'), findsOneWidget);
-      await tester.tap(find.byTooltip('关闭板块选择'));
+      expect(find.text('发帖到'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('app-menu-surface')),
+          matching: find.text('网站建议'),
+        ),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(RemotePostReader), findsOneWidget);
       expect(tester.takeException(), isNull);

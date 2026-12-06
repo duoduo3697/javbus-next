@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/data/catalog.dart';
 import '../profile/profile_widgets.dart';
 import 'auth_models.dart';
@@ -387,21 +388,13 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                           ),
                         ),
                         if (questionsExpanded && challenge != null) ...[
-                          DropdownButtonFormField<String>(
+                          AppSelectField<String>(
                             key: ValueKey('login-question-$question'),
-                            initialValue: question,
-                            isExpanded: true,
+                            value: question,
                             decoration: decoration('选择安全提问'),
-                            items: [
+                            options: [
                               for (final e in challenge!.questions.entries)
-                                DropdownMenuItem(
-                                  value: e.key,
-                                  child: Text(
-                                    e.key == '0' ? '不使用安全提问' : e.value,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
+                                (e.key, e.key == '0' ? '不使用安全提问' : e.value),
                             ],
                             onChanged: submitting
                                 ? null

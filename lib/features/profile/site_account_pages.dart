@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../forum/forum_images.dart';
@@ -253,15 +254,15 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage> {
                 if (widget.kind == 'profile')
                   Padding(
                     padding: const EdgeInsets.only(bottom: 16),
-                    child: DropdownButtonFormField<String>(
-                      initialValue: group,
+                    child: AppSelectField<String>(
+                      value: group,
                       decoration: const InputDecoration(labelText: '资料分组'),
-                      items: const [
-                        DropdownMenuItem(value: 'base', child: Text('基本资料')),
-                        DropdownMenuItem(value: 'contact', child: Text('联系方式')),
-                        DropdownMenuItem(value: 'edu', child: Text('教育情况')),
-                        DropdownMenuItem(value: 'work', child: Text('工作情况')),
-                        DropdownMenuItem(value: 'info', child: Text('个人信息')),
+                      options: const [
+                        ('base', '基本资料'),
+                        ('contact', '联系方式'),
+                        ('edu', '教育情况'),
+                        ('work', '工作情况'),
+                        ('info', '个人信息'),
                       ],
                       onChanged: saving
                           ? null
@@ -292,33 +293,27 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 18),
                     child: f.type == 'select'
-                        ? DropdownButtonFormField<String>(
+                        ? AppSelectField<String>(
                             key: ValueKey(
                               '${f.name}:${inputs[f.name]!.text}:${f.options.length}',
                             ),
-                            initialValue:
-                                f.options.containsKey(inputs[f.name]!.text)
+                            value: f.options.containsKey(inputs[f.name]!.text)
                                 ? inputs[f.name]!.text
                                 : null,
-                            isExpanded: true,
                             decoration: InputDecoration(labelText: f.label),
-                            items: f.options.entries
-                                .map(
-                                  (e) => DropdownMenuItem(
-                                    value: e.key,
-                                    child: Text(
-                                      e.value,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                )
-                                .toList(),
+                            options: [
+                              for (final e in f.options.entries)
+                                (e.key, e.value),
+                            ],
                             onChanged: saving
                                 ? null
                                 : (v) async {
                                     final previous = inputs[f.name]!.text;
                                     inputs[f.name]!.text = v ?? '';
-                                    if (f.district == null) return;
+                                    if (f.district == null) {
+                                      setState(() {});
+                                      return;
+                                    }
                                     setState(() => saving = true);
                                     try {
                                       final fields = await ref
@@ -480,13 +475,13 @@ class _SiteRecordsPageState extends ConsumerState<SiteRecordsPage> {
           if (!widget.permissions)
             Padding(
               padding: const EdgeInsets.all(16),
-              child: DropdownButtonFormField<String>(
-                initialValue: kind,
+              child: AppSelectField<String>(
+                value: kind,
                 decoration: const InputDecoration(labelText: '查看'),
-                items: const [
-                  DropdownMenuItem(value: 'records', child: Text('积分记录')),
-                  DropdownMenuItem(value: 'rewards', child: Text('系统奖励记录')),
-                  DropdownMenuItem(value: 'rules', child: Text('积分规则')),
+                options: const [
+                  ('records', '积分记录'),
+                  ('rewards', '系统奖励记录'),
+                  ('rules', '积分规则'),
                 ],
                 onChanged: busy
                     ? null

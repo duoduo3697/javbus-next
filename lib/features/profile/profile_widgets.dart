@@ -8,7 +8,12 @@ import 'profile_repository.dart';
 
 void inform(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-Future<bool> confirm(BuildContext context, String title, String text) async =>
+Future<bool> confirm(
+  BuildContext context,
+  String title,
+  String text, {
+  String? action,
+}) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -21,7 +26,9 @@ Future<bool> confirm(BuildContext context, String title, String text) async =>
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('确定'),
+            child: Text(
+              action ?? title.replaceAll('？', '').replaceAll('?', ''),
+            ),
           ),
         ],
       ),

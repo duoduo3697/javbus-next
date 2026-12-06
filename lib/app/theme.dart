@@ -40,25 +40,37 @@ abstract final class AppTheme {
     theme.colors.primary.withValues(alpha: .04),
     theme.colors.card,
   );
-  static ThemeData material(FThemeData theme) =>
-      theme.toApproximateMaterialTheme().copyWith(
-        scaffoldBackgroundColor: theme.colors.background,
-        appBarTheme: AppBarTheme(
-          backgroundColor: theme.colors.background,
-          foregroundColor: theme.colors.foreground,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-        ),
-        dividerColor: theme.colors.border,
-        tabBarTheme: TabBarThemeData(
-          labelColor: theme.colors.primary,
-          unselectedLabelColor: theme.colors.mutedForeground,
-          indicatorColor: theme.colors.primary,
-          dividerColor: Colors.transparent,
-          labelStyle: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
+  static ThemeData material(
+    FThemeData theme,
+  ) => theme.toApproximateMaterialTheme().copyWith(
+    scaffoldBackgroundColor: theme.colors.background,
+    appBarTheme: AppBarTheme(
+      backgroundColor: theme.colors.background,
+      foregroundColor: theme.colors.foreground,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+    ),
+    dividerColor: theme.colors.border,
+    dialogTheme: DialogThemeData(
+      backgroundColor: theme.colors.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      titleTextStyle: TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
+        color: theme.colors.foreground,
+      ),
+      contentTextStyle: TextStyle(
+        fontSize: 14,
+        height: 1.5,
+        color: theme.colors.foreground,
+      ),
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: theme.colors.primary,
+      unselectedLabelColor: theme.colors.mutedForeground,
+      indicatorColor: theme.colors.primary,
+      dividerColor: Colors.transparent,
+      labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+    ),
+  );
 }

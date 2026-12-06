@@ -15,6 +15,7 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/data/magnet_link.dart';
 import '../../shared/state/app_state.dart';
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/copy_feedback.dart';
 import '../profile/profile_repository.dart';
@@ -666,6 +667,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     ForumReply floor, {
     ForumComment? comment,
     Offset? selectionAt,
+    Offset? menuAt,
   }) async {
     final point = selectionAt;
     final author = comment?.author ?? floor.author;
@@ -677,61 +679,43 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         floor.authorId != null &&
         ref.read(profileProvider).asData?.value.owner ==
             'javbus:user:${floor.authorId}';
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 480),
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                title: Text(
-                  author,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  '${comment == null ? '第 ${floor.floor ?? "—"} 楼' : '楼层内回复'}'
-                  '${time == null ? '' : '\n${ForumTime.full(time)}'}',
-                ),
-              ),
-              ListTile(
-                leading: const Icon(FLucideIcons.reply),
-                title: const Text('回复这条评论'),
-                onTap: () => Navigator.pop(context, 'reply'),
-              ),
-              ListTile(
-                leading: const Icon(FLucideIcons.copy),
-                title: const Text('复制全部'),
-                onTap: () => Navigator.pop(context, 'copy'),
-              ),
-              if (point != null)
-                ListTile(
-                  leading: const Icon(FLucideIcons.textSelect),
-                  title: const Text('选中复制'),
-                  onTap: () => Navigator.pop(context, 'select'),
-                ),
-              if (authorId != null)
-                ListTile(
-                  leading: const Icon(FLucideIcons.user),
-                  title: const Text('查看作者空间'),
-                  onTap: () => Navigator.pop(context, 'space'),
-                ),
-              if (ownFloor)
-                ListTile(
-                  leading: const Icon(FLucideIcons.penLine),
-                  title: const Text('追评'),
-                  onTap: () => Navigator.pop(context, 'append'),
-                ),
-            ],
-          ),
+    final action = await chooseAppMenu<String>(
+      context,
+      label: '$author的评论操作',
+      position: menuAt ?? selectionAt,
+      footer: time == null ? null : ForumTime.full(time),
+      items: [
+        const AppMenuItem(
+          value: 'reply',
+          label: '回复这条评论',
+          icon: FLucideIcons.reply,
         ),
-      ),
+        const AppMenuItem(
+          value: 'copy',
+          label: '复制全部',
+          icon: FLucideIcons.copy,
+        ),
+        if (point != null)
+          const AppMenuItem(
+            value: 'select',
+            label: '选中复制',
+            icon: FLucideIcons.textSelect,
+          ),
+        if (authorId != null)
+          const AppMenuItem(
+            value: 'space',
+            label: '查看作者空间',
+            icon: FLucideIcons.user,
+            trailing: FLucideIcons.chevronRight,
+            dividerBefore: true,
+          ),
+        if (ownFloor)
+          const AppMenuItem(
+            value: 'append',
+            label: '追评',
+            icon: FLucideIcons.penLine,
+          ),
+      ],
     );
     if (!mounted) return;
     switch (action) {
@@ -788,14 +772,18 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
               : Semantics(
                   button: true,
                   label: '查看帖子图片',
-                  child: InkWell(
-                    onTap: () => _gallery(image, floor),
-                    onLongPress: signature
-                        ? null
-                        : () => _floorMenu(floor, comment: comment),
-                    child: ForumImageView(
-                      image: image,
-                      referer: floor.pageUri!.toString(),
+                  child: GestureDetector(
+                    onLongPressStart: (event) => _floorMenu(
+                      floor,
+                      comment: comment,
+                      menuAt: event.globalPosition,
+                    ),
+                    child: InkWell(
+                      onTap: () => _gallery(image, floor),
+                      child: ForumImageView(
+                        image: image,
+                        referer: floor.pageUri!.toString(),
+                      ),
                     ),
                   ),
                 )
@@ -830,7 +818,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     excludeFromSemantics: true,
     // Consume reference taps so the enclosing reply target stays inactive here.
     onTap: () {},
-    onLongPress: () => _floorMenu(row.floor, comment: comment),
+    onLongPressStart: (event) =>
+        _floorMenu(row.floor, comment: comment, menuAt: event.globalPosition),
     child: Container(
       key: comment == null
           ? ValueKey('quote-${row.floor.id}-${row.block}')
@@ -897,7 +886,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                 floor: floor,
                 comment: comment,
               ),
-              onLongPress: () => _floorMenu(floor, comment: comment),
+              onLongPress: (point) =>
+                  _floorMenu(floor, comment: comment, menuAt: point),
               children: [
                 if (comment.replyTo != null)
                   Text(
@@ -989,7 +979,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           onReply: floor.floor == 1
               ? null
               : () => _compose(ForumWriteKind.comment, floor: floor),
-          onLongPress: () => _floorMenu(floor),
+          onLongPress: (point) => _floorMenu(floor, menuAt: point),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

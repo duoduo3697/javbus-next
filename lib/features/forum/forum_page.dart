@@ -8,6 +8,7 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/state/feed_controller.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/app_menu.dart';
 import 'forum_preferences.dart';
 import 'post_reader.dart';
 import 'post_magnet_sheet.dart';
@@ -35,41 +36,35 @@ class _ForumPageState extends State<ForumPage>
     super.dispose();
   }
 
-  void _menu() => showModalBottomSheet<void>(
-    context: context,
-    useRootNavigator: true,
-    showDragHandle: true,
-    builder: (sheetContext) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(FLucideIcons.messageCircle),
-              title: const Text('网站建议'),
-              subtitle: const Text('浏览网站建议板块'),
-              trailing: const Icon(FLucideIcons.chevronRight, size: 18),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                context.push('/forum/suggestions');
-              },
-            ),
-          ],
+  Future<void> _menu(BuildContext anchor) async {
+    final target = await chooseAppMenu<String>(
+      context,
+      anchor: anchor,
+      label: '论坛菜单',
+      items: const [
+        AppMenuItem(
+          value: '/forum/suggestions',
+          label: '网站建议',
+          icon: FLucideIcons.messageCircle,
+          trailing: FLucideIcons.chevronRight,
         ),
-      ),
-    ),
-  );
+      ],
+    );
+    if (mounted && target != null) context.push(target);
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
       ModuleHeader(
         tabs: const ['讨论', '互助'],
         controller: tabs,
-        leading: IconButton(
-          tooltip: '论坛菜单',
-          onPressed: _menu,
-          icon: const Icon(FLucideIcons.menu, semanticLabel: '论坛菜单'),
+        leading: Builder(
+          builder: (anchor) => IconButton(
+            tooltip: '论坛菜单',
+            onPressed: () => _menu(anchor),
+            icon: const Icon(FLucideIcons.menu, semanticLabel: '论坛菜单'),
+          ),
         ),
         onTabTap: (index) {
           if (!tabs.indexIsChanging && scrolls[index].hasClients) {
@@ -264,57 +259,6 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
   }
 }
 
-Future<T?> chooseForumOption<T>(
-  BuildContext context, {
-  required String title,
-  required List<(T, String)> options,
-  required T selected,
-}) => showModalBottomSheet<T>(
-  context: context,
-  useRootNavigator: true,
-  isScrollControlled: true,
-  showDragHandle: true,
-  builder: (context) => SafeArea(
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .7,
-      ),
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              for (final (value, label) in options)
-                ListTile(
-                  title: Text(label, style: const TextStyle(fontSize: 15)),
-                  trailing: selected == value
-                      ? Icon(
-                          FLucideIcons.check,
-                          color: context.theme.colors.primary,
-                        )
-                      : null,
-                  onTap: () => Navigator.pop(context, value),
-                ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  ),
-);
-
 class _ForumPostList extends ConsumerStatefulWidget {
   const _ForumPostList({
     super.key,
@@ -401,73 +345,36 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (widget.board.filters.isNotEmpty)
-                    FButton(
+                    AppMenuSelect<String>(
                       key: ValueKey('filter-${widget.board.id}'),
-                      mainAxisSize: MainAxisSize.min,
-                      variant: .outline,
-                      suffix: const Icon(FLucideIcons.chevronDown, size: 14),
-                      child: Text(
-                        widget.preference.filter ??
-                            (widget.board == ForumBoard.help ? '全部状态' : '全部分类'),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                      label: widget.board == ForumBoard.help ? '选择状态' : '选择分类',
+                      value: widget.preference.filter ?? '',
+                      options: [
+                        ('', widget.board == ForumBoard.help ? '全部状态' : '全部分类'),
+                        for (final filter in widget.board.filters)
+                          (filter, filter),
+                      ],
+                      onChanged: (value) => widget.onPreference(
+                        ForumPreference(
+                          filter: value.isEmpty ? null : value,
+                          order: widget.preference.order,
                         ),
                       ),
-                      onPress: () async {
-                        final value = await chooseForumOption<String>(
-                          context,
-                          title: widget.board == ForumBoard.help
-                              ? '选择状态'
-                              : '选择分类',
-                          selected: widget.preference.filter ?? '',
-                          options: [
-                            ('', '全部'),
-                            for (final filter in widget.board.filters)
-                              (filter, filter),
-                          ],
-                        );
-                        if (value != null && mounted) {
-                          await widget.onPreference(
-                            ForumPreference(
-                              filter: value.isEmpty ? null : value,
-                              order: widget.preference.order,
-                            ),
-                          );
-                        }
-                      },
                     ),
-                  FButton(
+                  AppMenuSelect<ForumOrder>(
                     key: ValueKey('sort-${widget.board.id}'),
-                    mainAxisSize: MainAxisSize.min,
-                    variant: .outline,
-                    suffix: const Icon(FLucideIcons.chevronDown, size: 14),
-                    child: Text(
-                      widget.preference.order.label,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                    label: '选择排序',
+                    value: widget.preference.order,
+                    options: [
+                      for (final order in ForumOrder.values)
+                        (order, order.label),
+                    ],
+                    onChanged: (value) => widget.onPreference(
+                      ForumPreference(
+                        filter: widget.preference.filter,
+                        order: value,
                       ),
                     ),
-                    onPress: () async {
-                      final value = await chooseForumOption<ForumOrder>(
-                        context,
-                        title: '选择排序',
-                        selected: widget.preference.order,
-                        options: [
-                          for (final order in ForumOrder.values)
-                            (order, order.label),
-                        ],
-                      );
-                      if (value != null && mounted) {
-                        await widget.onPreference(
-                          ForumPreference(
-                            filter: widget.preference.filter,
-                            order: value,
-                          ),
-                        );
-                      }
-                    },
                   ),
                 ],
               ),

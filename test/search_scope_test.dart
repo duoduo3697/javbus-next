@@ -8,6 +8,7 @@ import 'package:jnext/features/search/search_page.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/content_tag.dart';
+import 'package:jnext/shared/widgets/app_menu.dart';
 
 import 'support.dart';
 
@@ -23,9 +24,31 @@ class SearchCatalog extends TestCatalogRepository {
 Future<void> select(WidgetTester tester, String label) async {
   await tester.tap(find.byTooltip('选择搜索范围'));
   await tester.pumpAndSettle();
-  expect(find.byType(CheckedPopupMenuItem<SearchScope>), findsNWidgets(2));
+  expect(find.byType(AppMenuList<SearchScope>), findsOneWidget);
+  final trigger = tester.getRect(find.byType(AppMenuSelect<SearchScope>));
+  final popup = tester.getRect(find.byKey(const ValueKey('app-menu-surface')));
+  expect(popup.width, closeTo(trigger.width, .01));
+  expect(popup.left, closeTo(trigger.left, .01));
+  expect(
+    trigger.left,
+    closeTo(tester.getRect(find.byType(FTextField)).left, .01),
+  );
+  expect(
+    trigger.right,
+    closeTo(tester.getRect(find.byType(VerticalDivider).first).left, .01),
+  );
+  expect(
+    find.descendant(
+      of: find.byType(AppMenuList<SearchScope>),
+      matching: find.byIcon(FLucideIcons.check),
+    ),
+    findsNothing,
+  );
   await tester.tap(
-    find.widgetWithText(CheckedPopupMenuItem<SearchScope>, label),
+    find.descendant(
+      of: find.byType(AppMenuList<SearchScope>),
+      matching: find.text(label),
+    ),
   );
   await tester.pumpAndSettle();
 }
@@ -102,7 +125,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           await tester.tap(
-            find.widgetWithText(CheckedPopupMenuItem<SearchScope>, '论坛'),
+            find.descendant(
+              of: find.byType(AppMenuList<SearchScope>),
+              matching: find.text('论坛'),
+            ),
           );
           await tester.pumpAndSettle();
         }

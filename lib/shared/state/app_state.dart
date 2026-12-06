@@ -84,7 +84,9 @@ class ThemeController extends Notifier<ThemeMode> {
         _ => ThemeMode.system,
       };
   Future<void> select(ThemeMode mode) async {
-    await ref.read(preferencesProvider).setString('theme', mode.name);
+    if (!await ref.read(preferencesProvider).setString('theme', mode.name)) {
+      throw StateError('Appearance preference was not saved');
+    }
     state = mode;
     unawaited(ref.read(platformActionsProvider).syncTheme(mode.name));
   }

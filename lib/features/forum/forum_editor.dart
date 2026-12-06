@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+
+export 'post_entry.dart' show checkPostAccess;
 
 import '../../shared/data/forum_models.dart';
 import '../../shared/widgets/content_widgets.dart';
@@ -14,59 +15,7 @@ import '../../shared/data/platform_actions.dart';
 import 'forum_write_repository.dart';
 import 'javbus_forum_parser.dart';
 import '../profile/profile_repository.dart';
-import '../auth/auth_repository.dart';
 import '../profile/profile_widgets.dart';
-
-final _postAccessChecks = <String>{};
-
-Future<void> checkPostAccess(
-  BuildContext context,
-  WidgetRef ref,
-  ForumBoard board,
-) async {
-  final repository = ref.read(sitePostProvider),
-      auth = ref.read(authRepositoryProvider);
-  final owner = auth?.user?.owner, key = '${auth?.user?.owner}:${board.id}';
-  if (!_postAccessChecks.add(key)) return;
-  // List rebuilds can dispose its LayoutBuilder context while this GET runs.
-  final route = ModalRoute.of(context),
-      navigator = Navigator.of(context, rootNavigator: true),
-      router = GoRouter.of(context);
-  final location = router.routeInformationProvider.value.uri;
-  final messenger = ScaffoldMessenger.of(context);
-  messenger.showSnackBar(const SnackBar(content: Text('正在读取发帖权限…')));
-  try {
-    final form = await repository!.prepare(board);
-    if (navigator.mounted &&
-        route?.isCurrent == true &&
-        router.routeInformationProvider.value.uri == location &&
-        auth?.user?.owner == owner) {
-      router.push('/forum/compose/${board.id}', extra: form);
-    }
-  } catch (e) {
-    if (navigator.mounted &&
-        route?.isCurrent == true &&
-        router.routeInformationProvider.value.uri == location &&
-        auth?.user?.owner == owner) {
-      messenger.clearSnackBars();
-      await showDialog<void>(
-        context: navigator.context,
-        builder: (dialog) => AlertDialog(
-          title: const Text('无法发帖'),
-          content: Text(e is CatalogFailure ? e.message : '暂时无法读取发帖权限，请重试'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('知道了'),
-            ),
-          ],
-        ),
-      );
-    }
-  } finally {
-    _postAccessChecks.remove(key);
-  }
-}
 
 Future<String?> showReplyEditor(
   BuildContext context, {

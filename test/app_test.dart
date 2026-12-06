@@ -209,8 +209,7 @@ void main() {
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.dark,
       );
-      await tester.tapAt(const Offset(10, 10));
-      await tester.pumpAndSettle();
+      expect(find.text('跟随系统'), findsNothing);
       await tester.tap(find.text('片源库'));
       await tester.pumpAndSettle();
       expect(
@@ -245,6 +244,10 @@ void main() {
     await tester.tap(find.text('外观设置'));
     await tester.pumpAndSettle();
     expect(find.text('跟随系统'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('外观设置'), findsOneWidget);
+    expect(find.text('跟随系统'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
