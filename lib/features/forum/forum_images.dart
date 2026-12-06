@@ -65,6 +65,9 @@ final forumImageProvider = FutureProvider.autoDispose
           ResizeImage.resizeIfNeeded(96, null, MemoryImage(data)).evict(),
         );
         unawaited(
+          ResizeImage.resizeIfNeeded(192, null, MemoryImage(data)).evict(),
+        );
+        unawaited(
           boundedImage(MemoryImage(data), 1920, maxHeight: null).evict(),
         );
         for (final width in imageDecodeWidths) {
@@ -83,6 +86,7 @@ class ForumAvatar extends ConsumerWidget {
     required this.referer,
     this.size = 32,
     this.onTap,
+    this.onTapLabel,
     this.alignment = Alignment.center,
   });
   final Alignment alignment;
@@ -90,17 +94,18 @@ class ForumAvatar extends ConsumerWidget {
   final String? url;
   final double size;
   final VoidCallback? onTap;
+  final String? onTapLabel;
   Widget _target(Widget avatar) => onTap == null
       ? avatar
       : Semantics(
           container: true,
           excludeSemantics: true,
           button: true,
-          label: '查看$name的空间',
+          label: onTapLabel ?? '查看$name的空间',
           onTap: onTap,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular((size < 48 ? 48 : size) / 2),
             child: SizedBox.square(
               dimension: size < 48 ? 48 : size,
               child: Align(alignment: alignment, child: avatar),
@@ -109,9 +114,7 @@ class ForumAvatar extends ConsumerWidget {
         );
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final fallback = ClipOval(
-      child: PersonAvatar(name: name, size: size),
-    );
+    final fallback = PersonAvatar(name: name, size: size);
     if (url == null) return _target(fallback);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final data = ref.watch(
@@ -129,7 +132,7 @@ class ForumAvatar extends ConsumerWidget {
               error: (_, _) => fallback,
               data: (bytes) => Image.memory(
                 bytes,
-                cacheWidth: 96,
+                cacheWidth: size > 32 ? 192 : 96,
                 fit: BoxFit.cover,
                 excludeFromSemantics: true,
                 errorBuilder: (_, _, _) => fallback,

@@ -21,7 +21,16 @@ class UpdateAboutPage extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          const PersonAvatar(name: 'J', size: 64),
+          Center(
+            child: Image.asset(
+              Theme.of(context).brightness == Brightness.dark
+                  ? 'assets/branding/jnext-icon_dark.png'
+                  : 'assets/branding/jnext-icon.png',
+              width: 64,
+              height: 64,
+              semanticLabel: 'JNext',
+            ),
+          ),
           const SizedBox(height: 20),
           const Text(
             'JNext',
