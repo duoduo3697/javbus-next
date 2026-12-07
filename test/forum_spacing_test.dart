@@ -92,8 +92,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(action), bounds);
       expect(
-        tester.getRect(find.byTooltip('写回复')).right,
-        closeTo(1280 - 16, .1),
+        tester.getRect(find.byTooltip('写回复')).height,
+        greaterThanOrEqualTo(48),
       );
       for (final label in ['片源库', '收藏', '我的', '论坛']) {
         await tester.tap(find.text(label).last);

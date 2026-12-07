@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/image_retention.dart';
 import '../../shared/widgets/catalog_image_provider.dart';
 import '../forum/forum_images.dart';
@@ -95,50 +96,53 @@ class HistoryList extends ConsumerWidget {
               Expanded(
                 child: ids.isEmpty
                     ? const Center(child: StatusView(message: '还没有浏览历史'))
-                    : ListView.builder(
-                        key: PageStorageKey('history-$kind'),
-                        itemCount: ids.length,
-                        itemBuilder: (context, i) {
-                          final item = ref
-                              .watch(catalogSummaryProvider(ids[i]))
-                              .asData
-                              ?.value;
-                          final remove = IconButton(
-                            tooltip: '删除这条历史',
-                            icon: const Icon(FLucideIcons.x, size: 18),
-                            onPressed: () async {
-                              try {
-                                await ref
-                                    .read(localStoreProvider)
-                                    .removeHistory(kind, id: ids[i]);
-                                ref.invalidate(browsingProvider(kind));
-                              } catch (_) {
-                                if (context.mounted) {
-                                  inform(context, '删除未完成，请重试');
+                    : ScrollToTop(
+                        child: ListView.builder(
+                          key: PageStorageKey('history-$kind'),
+                          padding: const EdgeInsets.only(bottom: 80),
+                          itemCount: ids.length,
+                          itemBuilder: (context, i) {
+                            final item = ref
+                                .watch(catalogSummaryProvider(ids[i]))
+                                .asData
+                                ?.value;
+                            final remove = IconButton(
+                              tooltip: '删除这条历史',
+                              icon: const Icon(FLucideIcons.x, size: 18),
+                              onPressed: () async {
+                                try {
+                                  await ref
+                                      .read(localStoreProvider)
+                                      .removeHistory(kind, id: ids[i]);
+                                  ref.invalidate(browsingProvider(kind));
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    inform(context, '删除未完成，请重试');
+                                  }
                                 }
-                              }
-                            },
-                          );
-                          if (kind == 'post' && item != null) {
-                            return PostTile(item: item, trailing: remove);
-                          }
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 8,
-                            ),
-                            title: Text(
-                              item?.title ?? '内容不可用',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: const Text('本机浏览记录'),
-                            trailing: remove,
-                            onTap: item == null
-                                ? null
-                                : () => openItem(context, item),
-                          );
-                        },
+                              },
+                            );
+                            if (kind == 'post' && item != null) {
+                              return PostTile(item: item, trailing: remove);
+                            }
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 8,
+                              ),
+                              title: Text(
+                                item?.title ?? '内容不可用',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: const Text('本机浏览记录'),
+                              trailing: remove,
+                              onTap: item == null
+                                  ? null
+                                  : () => openItem(context, item),
+                            );
+                          },
+                        ),
                       ),
               ),
             ],

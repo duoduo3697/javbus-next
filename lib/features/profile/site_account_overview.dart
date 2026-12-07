@@ -20,131 +20,162 @@ class SiteAccountOverview extends ConsumerWidget {
   final String uid;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => PageFrame(
-    title: '账号详情',
-    child: ref
-        .watch(siteProfileProvider(uid))
-        .when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(
-            child: StatusView(
-              message: e is CatalogFailure ? e.message : '资料读取失败',
-              action: '重试',
-              onAction: () => ref.invalidate(siteProfileProvider(uid)),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ownAccount =
+        ref.watch(profileProvider).asData?.value.owner == 'javbus:user:$uid';
+    return PageFrame(
+      title: ownAccount ? '账号详情' : '个人资料',
+      actions: [
+        if (!ownAccount)
+          TextButton.icon(
+            onPressed: () => context.push('/me/chat/javbus:user:$uid'),
+            icon: const ExcludeSemantics(
+              child: Icon(FLucideIcons.mail, size: 20),
+            ),
+            label: const Text('私信'),
+          ),
+      ],
+      child: ref
+          .watch(siteProfileProvider(uid))
+          .when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (e, _) => Center(
+              child: StatusView(
+                message: e is CatalogFailure ? e.message : '资料读取失败',
+                action: '重试',
+                onAction: () => ref.invalidate(siteProfileProvider(uid)),
+              ),
+            ),
+            data: (profile) => LayoutBuilder(
+              builder: (context, bounds) {
+                final scale = math.max(
+                  1.0,
+                  MediaQuery.textScalerOf(context).scale(14) / 14,
+                );
+                final credits = profile.fields.entries
+                    .where((e) => _creditLabel.hasMatch(e.key))
+                    .toList();
+                final permissions = profile.fields.entries
+                    .where((e) => _permissionLabel.hasMatch(e.key))
+                    .toList();
+                final hasSummary =
+                    ownAccount || credits.isNotEmpty || permissions.isNotEmpty;
+                final wide = hasSummary && bounds.maxWidth >= 840 * scale;
+                final group = profile.fields.entries
+                    .where((e) => RegExp(r'^(用户组|用戶組)$').hasMatch(e.key))
+                    .firstOrNull
+                    ?.value;
+                final basic = profile.fields.entries.where(
+                  (e) =>
+                      !_creditLabel.hasMatch(e.key) &&
+                      !_permissionLabel.hasMatch(e.key) &&
+                      !RegExp(
+                        r'^(UID|用户\s*ID|用戶\s*ID)$',
+                        caseSensitive: false,
+                      ).hasMatch(e.key),
+                );
+                final left = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _Identity(profile: profile, group: group),
+                    const SizedBox(height: 24),
+                    _AccountSection(
+                      title: '基本资料',
+                      action: !ownAccount
+                          ? null
+                          : TextButton.icon(
+                              onPressed: () => context.push('/me/edit'),
+                              icon: const ExcludeSemantics(
+                                child: Icon(FLucideIcons.squarePen, size: 16),
+                              ),
+                              label: const Text('编辑资料'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: context.theme.colors.primary,
+                                minimumSize: const Size(48, 48),
+                                textStyle: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                      children: [
+                        for (final entry in basic)
+                          _AccountField(entry.key, entry.value),
+                      ],
+                    ),
+                  ],
+                );
+                final right = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (ownAccount || credits.isNotEmpty)
+                      _AccountSection(
+                        title: ownAccount ? '积分与签到' : '积分',
+                        children: [
+                          if (credits.isNotEmpty)
+                            _Credits(entries: credits, scale: scale),
+                          if (ownAccount) ...[
+                            _AccountField(
+                              '登录奖励',
+                              ref.watch(siteDailyCheckProvider) ?? '等待首次前台核对',
+                            ),
+                            const _AccountLink('积分记录与规则', '/me/credits'),
+                          ],
+                        ],
+                      ),
+                    if ((ownAccount || credits.isNotEmpty) &&
+                        (ownAccount || permissions.isNotEmpty))
+                      const SizedBox(height: 24),
+                    if (ownAccount || permissions.isNotEmpty)
+                      _AccountSection(
+                        title: '等级与权限',
+                        children: [
+                          for (final entry in permissions)
+                            _AccountField(entry.key, entry.value),
+                          if (ownAccount)
+                            const _AccountLink('查看完整权限', '/me/permissions'),
+                        ],
+                      ),
+                  ],
+                );
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    ref.invalidate(siteProfileProvider(uid));
+                    await ref.read(siteProfileProvider(uid).future);
+                  },
+                  child: SingleChildScrollView(
+                    key: PageStorageKey('account-details-$uid'),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                      wide ? 32 : 20,
+                      16,
+                      wide ? 32 : 20,
+                      32,
+                    ),
+                    child: wide
+                        ? Row(
+                            key: const ValueKey('account-columns'),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: left),
+                              const SizedBox(width: 40),
+                              Expanded(child: right),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              left,
+                              if (hasSummary) ...[
+                                const SizedBox(height: 28),
+                                right,
+                              ],
+                            ],
+                          ),
+                  ),
+                );
+              },
             ),
           ),
-          data: (profile) => LayoutBuilder(
-            builder: (context, bounds) {
-              final scale = math.max(
-                1.0,
-                MediaQuery.textScalerOf(context).scale(14) / 14,
-              );
-              final wide = bounds.maxWidth >= 840 * scale;
-              final credits = profile.fields.entries
-                  .where((e) => _creditLabel.hasMatch(e.key))
-                  .toList();
-              final permissions = profile.fields.entries
-                  .where((e) => _permissionLabel.hasMatch(e.key))
-                  .toList();
-              final group = profile.fields.entries
-                  .where((e) => RegExp(r'^(用户组|用戶組)$').hasMatch(e.key))
-                  .firstOrNull
-                  ?.value;
-              final basic = profile.fields.entries.where(
-                (e) =>
-                    !_creditLabel.hasMatch(e.key) &&
-                    !_permissionLabel.hasMatch(e.key) &&
-                    !RegExp(
-                      r'^(UID|用户\s*ID|用戶\s*ID)$',
-                      caseSensitive: false,
-                    ).hasMatch(e.key),
-              );
-              final left = Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _Identity(profile: profile, group: group),
-                  const SizedBox(height: 24),
-                  _AccountSection(
-                    title: '基本资料',
-                    action: TextButton.icon(
-                      onPressed: () => context.push('/me/edit'),
-                      icon: const ExcludeSemantics(
-                        child: Icon(FLucideIcons.squarePen, size: 16),
-                      ),
-                      label: const Text('编辑资料'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: context.theme.colors.primary,
-                        minimumSize: const Size(48, 48),
-                        textStyle: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                    children: [
-                      for (final entry in basic)
-                        _AccountField(entry.key, entry.value),
-                    ],
-                  ),
-                ],
-              );
-              final right = Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _AccountSection(
-                    title: '积分与签到',
-                    children: [
-                      if (credits.isNotEmpty)
-                        _Credits(entries: credits, scale: scale),
-                      _AccountField(
-                        '登录奖励',
-                        ref.watch(siteDailyCheckProvider) ?? '等待首次前台核对',
-                      ),
-                      const _AccountLink('积分记录与规则', '/me/credits'),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  _AccountSection(
-                    title: '等级与权限',
-                    children: [
-                      for (final entry in permissions)
-                        _AccountField(entry.key, entry.value),
-                      const _AccountLink('查看完整权限', '/me/permissions'),
-                    ],
-                  ),
-                ],
-              );
-              return RefreshIndicator(
-                onRefresh: () async {
-                  ref.invalidate(siteProfileProvider(uid));
-                  await ref.read(siteProfileProvider(uid).future);
-                },
-                child: SingleChildScrollView(
-                  key: PageStorageKey('account-details-$uid'),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: EdgeInsets.fromLTRB(
-                    wide ? 32 : 20,
-                    16,
-                    wide ? 32 : 20,
-                    32,
-                  ),
-                  child: wide
-                      ? Row(
-                          key: const ValueKey('account-columns'),
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: left),
-                            const SizedBox(width: 40),
-                            Expanded(child: right),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [left, const SizedBox(height: 28), right],
-                        ),
-                ),
-              );
-            },
-          ),
-        ),
-  );
+    );
+  }
 }
 
 final _creditLabel = RegExp(r'積分|积分|里程|金錢|金钱');
@@ -172,13 +203,13 @@ class _Identity extends ConsumerWidget {
               ? null
               : () {
                   final owner = ref.read(profileProvider).asData?.value.owner;
-                  if (owner != 'javbus:user:${profile.uid}') return;
+                  if (owner == null) return;
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => AccountAvatarPreview(
                         url: url,
                         referer: referer,
-                        owner: owner!,
+                        owner: owner,
                       ),
                     ),
                   );

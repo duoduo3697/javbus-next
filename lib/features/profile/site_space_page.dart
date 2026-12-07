@@ -19,13 +19,14 @@ class SiteSpacePage extends ConsumerWidget {
   final bool details;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (details) return SiteAccountOverview(uid: uid);
     final data = ref.watch(siteProfileProvider(uid));
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'guest';
     return DefaultTabController(
       length: 2,
       child: PageFrame(
-        title: details ? '个人资料' : '个人空间',
-        maxWidth: details ? 960 : double.infinity,
+        title: '个人空间',
+        maxWidth: double.infinity,
         actions: [
           TextButton.icon(
             onPressed: () => context.push('/me/chat/javbus:user:$uid'),
@@ -42,64 +43,51 @@ class SiteSpacePage extends ConsumerWidget {
               onAction: () => ref.invalidate(siteProfileProvider(uid)),
             ),
           ),
-          data: (p) => details
-              ? ListView(
-                  padding: const EdgeInsets.all(24),
-                  children: [
-                    SectionCard(
-                      title: p.name,
-                      children: [
-                        for (final e in p.fields.entries)
-                          InfoRow(e.key, e.value),
-                      ],
+          data: (p) => Column(
+            children: [
+              Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 960),
+                  child: ListTile(
+                    key: const ValueKey('space-profile'),
+                    contentPadding: const EdgeInsets.all(20),
+                    leading: ForumAvatar(
+                      name: p.name,
+                      url: p.avatar,
+                      referer:
+                          'https://www.javbus.com/forum/home.php?mod=space&uid=$uid&do=profile',
+                      size: 56,
                     ),
-                  ],
-                )
-              : Column(
+                    title: Text(p.name),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        context.push('/space/javbus:user:$uid/details'),
+                  ),
+                ),
+              ),
+              centerTabs(['主题', '回复']),
+              Expanded(
+                child: TabBarView(
                   children: [
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 960),
-                        child: ListTile(
-                          key: const ValueKey('space-profile'),
-                          contentPadding: const EdgeInsets.all(20),
-                          leading: ForumAvatar(
-                            name: p.name,
-                            url: p.avatar,
-                            referer:
-                                'https://www.javbus.com/forum/home.php?mod=space&uid=$uid&do=profile',
-                            size: 56,
-                          ),
-                          title: Text(p.name),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () =>
-                              context.push('/space/javbus:user:$uid/details'),
+                    for (final kind in [
+                      MyContentKind.topic,
+                      MyContentKind.reply,
+                    ])
+                      MyContentList(
+                        key: ValueKey('$owner:$uid:${kind.name}'),
+                        kind: kind,
+                        owner: owner,
+                        repository: SiteSpaceContentRepository(
+                          ref.watch(authRepositoryProvider)!,
+                          uid,
                         ),
                       ),
-                    ),
-                    centerTabs(['主题', '回复']),
-                    Expanded(
-                      child: TabBarView(
-                        children: [
-                          for (final kind in [
-                            MyContentKind.topic,
-                            MyContentKind.reply,
-                          ])
-                            MyContentList(
-                              key: ValueKey('$owner:$uid:${kind.name}'),
-                              kind: kind,
-                              owner: owner,
-                              repository: SiteSpaceContentRepository(
-                                ref.watch(authRepositoryProvider)!,
-                                uid,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
                   ],
                 ),
+              ),
+            ],
+          ),
         ),
       ),
     );

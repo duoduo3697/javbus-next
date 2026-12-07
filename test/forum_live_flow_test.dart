@@ -247,7 +247,7 @@ void main() {
       const Size(412, 892),
       media: (_, _) async => throw StateError('unavailable fixture'),
     );
-    await tester.tap(find.byType(PostTile).first);
+    await tester.tap(find.text('虚构帖子 1'));
     await tester.pumpAndSettle();
     final signature = find.byType(ForumSignature).first;
     await tester.scrollUntilVisible(
@@ -470,7 +470,7 @@ void main() {
       expect(restored.offset, greaterThanOrEqualTo(0));
       restored.jumpTo(0);
       await tester.pumpAndSettle();
-      expect(find.text('回到首楼'), findsOneWidget);
+      expect(find.byTooltip('回到首楼'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

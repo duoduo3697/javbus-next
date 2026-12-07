@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import 'genre_controller.dart';
 
 class LibraryPage extends StatelessWidget {
@@ -72,92 +73,95 @@ class _GenresState extends ConsumerState<_Genres>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return ListenableBuilder(
-      listenable: genres,
-      builder: (context, _) => RefreshIndicator(
-        onRefresh: refresh,
-        child: CustomScrollView(
-          key: const PageStorageKey('genres'),
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            if (genres.items.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.all(16),
-                sliver: SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 260,
-                    mainAxisExtent:
-                        128 *
-                        math.max(
-                          1,
-                          MediaQuery.textScalerOf(context).scale(14) / 14,
-                        ),
-                    crossAxisSpacing: 16,
-                    mainAxisSpacing: 16,
-                  ),
-                  itemCount: genres.items.length,
-                  itemBuilder: (context, index) {
-                    final genre = genres.items[index];
-                    return Material(
-                      color: context.theme.colors.muted,
-                      borderRadius: BorderRadius.circular(16),
-                      child: InkWell(
+    return ScrollToTop(
+      child: ListenableBuilder(
+        listenable: genres,
+        builder: (context, _) => RefreshIndicator(
+          onRefresh: refresh,
+          child: CustomScrollView(
+            key: const PageStorageKey('genres'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              if (genres.items.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.all(16),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 260,
+                      mainAxisExtent:
+                          128 *
+                          math.max(
+                            1,
+                            MediaQuery.textScalerOf(context).scale(14) / 14,
+                          ),
+                      crossAxisSpacing: 16,
+                      mainAxisSpacing: 16,
+                    ),
+                    itemCount: genres.items.length,
+                    itemBuilder: (context, index) {
+                      final genre = genres.items[index];
+                      return Material(
+                        color: context.theme.colors.muted,
                         borderRadius: BorderRadius.circular(16),
-                        onTap: () => openGenre(context, genre),
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                FLucideIcons.shapes,
-                                size: 24,
-                                color: context.theme.colors.primary,
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                genre.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => openGenre(context, genre),
+                          child: Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  FLucideIcons.shapes,
+                                  size: 24,
+                                  color: context.theme.colors.primary,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(height: 12),
+                                Text(
+                                  genre.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            if (genres.loading)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                      );
+                    },
                   ),
                 ),
-              )
-            else if (genres.error != null)
-              SliverToBoxAdapter(
-                child: StatusView(
-                  message: genres.error is CatalogFailure
-                      ? (genres.error as CatalogFailure).message
-                      : '类型目录加载失败',
-                  action: '重试',
-                  onAction: refresh,
+              const SliverToBoxAdapter(child: SizedBox(height: 64)),
+              if (genres.loading)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                )
+              else if (genres.error != null)
+                SliverToBoxAdapter(
+                  child: StatusView(
+                    message: genres.error is CatalogFailure
+                        ? (genres.error as CatalogFailure).message
+                        : '类型目录加载失败',
+                    action: '重试',
+                    onAction: refresh,
+                  ),
+                )
+              else if (genres.items.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: StatusView(message: '暂时没有类型')),
                 ),
-              )
-            else if (genres.items.isEmpty)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: StatusView(message: '暂时没有类型')),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

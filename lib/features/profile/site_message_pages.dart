@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../forum/forum_images.dart';
 import 'profile_widgets.dart';
@@ -160,51 +161,53 @@ class _SitePmListState extends ConsumerState<SitePmList>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return RefreshIndicator(
-      onRefresh: () => load(),
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
-        children: [
-          for (final m in data?.items ?? <SitePm>[])
-            ListTile(
-              leading: ForumAvatar(
-                name: m.name.isEmpty ? '用户' : m.name,
-                url: m.avatar,
-                referer:
-                    'https://www.javbus.com/forum/home.php?mod=space&do=pm',
+    return ScrollToTop(
+      child: RefreshIndicator(
+        onRefresh: () => load(),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
+          children: [
+            for (final m in data?.items ?? <SitePm>[])
+              ListTile(
+                leading: ForumAvatar(
+                  name: m.name.isEmpty ? '用户' : m.name,
+                  url: m.avatar,
+                  referer:
+                      'https://www.javbus.com/forum/home.php?mod=space&do=pm',
+                ),
+                title: Text(m.name.isEmpty ? '用户 ${m.uid}' : m.name),
+                subtitle: Text(
+                  '${m.body}\n${m.time}',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: m.unread
+                    ? const Icon(Icons.circle, size: 8)
+                    : const Icon(Icons.chevron_right),
+                onTap: () =>
+                    context.push('/me/chat/javbus:user:${m.uid}').then((_) {
+                      if (mounted) load();
+                    }),
               ),
-              title: Text(m.name.isEmpty ? '用户 ${m.uid}' : m.name),
-              subtitle: Text(
-                '${m.body}\n${m.time}',
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
+            if (busy) const Center(child: CircularProgressIndicator()),
+            if (error != null)
+              StatusView(
+                message: error is CatalogFailure
+                    ? (error as CatalogFailure).message
+                    : '私信读取失败',
+                action: '重试',
+                onAction: () => load(more: data?.next != null),
               ),
-              trailing: m.unread
-                  ? const Icon(Icons.circle, size: 8)
-                  : const Icon(Icons.chevron_right),
-              onTap: () =>
-                  context.push('/me/chat/javbus:user:${m.uid}').then((_) {
-                    if (mounted) load();
-                  }),
-            ),
-          if (busy) const Center(child: CircularProgressIndicator()),
-          if (error != null)
-            StatusView(
-              message: error is CatalogFailure
-                  ? (error as CatalogFailure).message
-                  : '私信读取失败',
-              action: '重试',
-              onAction: () => load(more: data?.next != null),
-            ),
-          if (data?.items.isEmpty == true && !busy)
-            const StatusView(message: '暂无私信会话'),
-          if (data?.next != null && !busy)
-            TextButton(
-              onPressed: () => load(more: true),
-              child: const Text('加载更多'),
-            ),
-        ],
+            if (data?.items.isEmpty == true && !busy)
+              const StatusView(message: '暂无私信会话'),
+            if (data?.next != null && !busy)
+              TextButton(
+                onPressed: () => load(more: true),
+                child: const Text('加载更多'),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_time.dart';
 import 'profile_repository.dart';
 
@@ -113,62 +114,66 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
       }
     }
 
-    final list = RefreshIndicator(
-      onRefresh: refresh,
-      child: CustomScrollView(
-        key: PageStorageKey('favorites-${kind.name}'),
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          if (sync.isLoading)
-            const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.all(12),
-                child: Text('正在同步收藏…', textAlign: TextAlign.center),
-              ),
-            ),
-          if (!syncErrorHandled && sync.asData?.value[kind] != null)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text('同步未完成，已有内容已保留。下拉重试\n${sync.requireValue[kind]}'),
-              ),
-            ),
-          if ((favorites.isLoading || savedItems.isLoading) &&
-              !savedItems.hasValue)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (favorites.hasError || savedItems.hasError)
-            SliverFillRemaining(
-              child: Center(
-                child: StatusView(
-                  message: '无法读取本地收藏',
-                  action: '重试',
-                  onAction: refresh,
+    final list = ScrollToTop(
+      child: RefreshIndicator(
+        onRefresh: refresh,
+        child: CustomScrollView(
+          key: PageStorageKey('favorites-${kind.name}'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            if (sync.isLoading)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('正在同步收藏…', textAlign: TextAlign.center),
                 ),
               ),
-            )
-          else if (items.isEmpty && sync.isLoading)
-            const SliverFillRemaining(
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (items.isEmpty)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: StatusView(message: '暂无收藏')),
-            )
-          else if (kind == ContentKind.post)
-            SliverList.builder(
-              itemCount: items.length,
-              itemBuilder: (context, index) => PostTile(
-                item: items[index],
-                showPostDetails: false,
-                collectedAt: entries[index].collectedAt,
+            if (!syncErrorHandled && sync.asData?.value[kind] != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text('同步未完成，已有内容已保留。下拉重试\n${sync.requireValue[kind]}'),
+                ),
               ),
-            )
-          else
-            ItemGrid(items: items),
-        ],
+            if ((favorites.isLoading || savedItems.isLoading) &&
+                !savedItems.hasValue)
+              const SliverFillRemaining(
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (favorites.hasError || savedItems.hasError)
+              SliverFillRemaining(
+                child: Center(
+                  child: StatusView(
+                    message: '无法读取本地收藏',
+                    action: '重试',
+                    onAction: refresh,
+                  ),
+                ),
+              )
+            else if (items.isEmpty && sync.isLoading)
+              const SliverFillRemaining(
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (items.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: StatusView(message: '暂无收藏')),
+              )
+            else if (kind == ContentKind.post)
+              SliverList.builder(
+                itemCount: items.length,
+                itemBuilder: (context, index) => PostTile(
+                  item: items[index],
+                  showPostDetails: false,
+                  collectedAt: entries[index].collectedAt,
+                ),
+              )
+            else
+              ItemGrid(items: items),
+            if (items.isNotEmpty)
+              const SliverToBoxAdapter(child: SizedBox(height: 80)),
+          ],
+        ),
       ),
     );
     return kind == ContentKind.post ? PostListSurface(child: list) : list;

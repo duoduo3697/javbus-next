@@ -25,7 +25,7 @@ import 'forum_thread_controller.dart';
 import 'forum_images.dart';
 import 'forum_comment_layout.dart';
 import 'forum_signature.dart';
-import 'forum_reply_action.dart';
+import 'forum_reading_bar.dart';
 import 'forum_time.dart';
 import 'forum_magnets.dart';
 import 'post_magnet_sheet.dart';
@@ -159,7 +159,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   );
 
   Future<void> toggleAuthor() async {
-    if (switching || restoring) return;
+    if (switching || restoring || returningToFirst) return;
     timer?.cancel();
     if (!onlyAuthor) _save();
     final anchor = onlyAuthor ? allAnchor : _anchor();
@@ -230,6 +230,88 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   final scroll = ScrollController();
+  final showFirstFloor = ValueNotifier(false);
+  bool returningToFirst = false;
+  bool get _startsAfterFirstPage {
+    final uri = reader.current;
+    return uri != null &&
+        JavbusForumParser.canonicalThreadUri(uri).queryParameters['page'] !=
+            '1';
+  }
+
+  void _updateFirstFloorAction() {
+    if (_startsAfterFirstPage) {
+      showFirstFloor.value = true;
+    } else if (scroll.hasClients) {
+      final height = scroll.position.viewportDimension;
+      if (scroll.offset > height * 2) showFirstFloor.value = true;
+      if (scroll.offset < height * .5) showFirstFloor.value = false;
+    }
+  }
+
+  Future<void> _returnToFirstFloor() async {
+    if (switching || restoring || returningToFirst) return;
+    if (!_startsAfterFirstPage) {
+      if (scroll.hasClients) scroll.jumpTo(0);
+      _updateFirstFloorAction();
+      return;
+    }
+    timer?.cancel();
+    _save();
+    setState(() => returningToFirst = true);
+    ForumThreadController? candidate = ForumThreadController(
+      reader.repository,
+      widget.id,
+      originalFloorNumbers: reader.originalFloorNumbers,
+    );
+    try {
+      // Read separately so a failure leaves the current page and anchor intact.
+      await candidate.refresh(
+        pageUrl: onlyAuthor
+            ? reader.current!.replace(
+                queryParameters: {
+                  ...reader.current!.queryParameters,
+                  'page': '1',
+                },
+              )
+            : null,
+      );
+      if (!mounted) return;
+      if (candidate.error != null) throw candidate.error!;
+      if (candidate.current == null ||
+          JavbusForumParser.canonicalThreadUri(candidate.current!)
+                  .queryParameters['page'] !=
+              '1') {
+        throw const CatalogFailure('网站未返回首楼页，已保留阅读位置，请重试');
+      }
+      reader.removeListener(_changed);
+      reader.dispose();
+      reader = candidate;
+      candidate = null;
+      reader.addListener(_changed);
+      keys.clear();
+      setState(() => restoring = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && scroll.hasClients) scroll.jumpTo(0);
+    } on Object catch (error) {
+      if (mounted) {
+        inform(
+          context,
+          error is CatalogFailure ? error.message : '首楼读取失败，已保留阅读位置，请重试',
+        );
+      }
+    } finally {
+      candidate?.dispose();
+      if (mounted) {
+        setState(() {
+          returningToFirst = false;
+          restoring = false;
+        });
+        _updateFirstFloorAction();
+      }
+    }
+  }
+
   final viewport = GlobalKey();
   final keys = <String, GlobalKey>{};
   Timer? timer;
@@ -389,6 +471,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   void _changed() {
+    _updateFirstFloorAction();
     final item = reader.item;
     if (item != null && !visited) {
       visited = true;
@@ -412,7 +495,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   void _scroll() {
-    if (restoring) return;
+    _updateFirstFloorAction();
+    if (restoring || returningToFirst) return;
     timer?.cancel();
     timer = Timer(const Duration(milliseconds: 500), _save);
     if (scroll.hasClients &&
@@ -506,6 +590,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     reader.dispose();
     allReader?.dispose();
     scroll.dispose();
+    showFirstFloor.dispose();
     selectionFocus.dispose();
     selectionDelegate.dispose();
     super.dispose();
@@ -1046,9 +1131,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
               .firstOrNull;
       final content = ColoredBox(
         color: colors.card,
-        child: Stack(
+        child: Column(
           children: [
-            Positioned.fill(
+            Expanded(
               child: RefreshIndicator(
                 onRefresh: () => reader.refresh(pageUrl: reader.current),
                 child: SizedBox(
@@ -1116,37 +1201,6 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                                       ),
                                   ],
                                 ),
-                                if (reader.current != null &&
-                                    (int.tryParse(
-                                              reader
-                                                      .current!
-                                                      .queryParameters['page'] ??
-                                                  '1',
-                                            ) ??
-                                            1) >
-                                        1)
-                                  TextButton(
-                                    onPressed: () async {
-                                      await reader.refresh(
-                                        pageUrl:
-                                            onlyAuthor &&
-                                                reader.authorOnly != null
-                                            ? reader.authorOnly!.replace(
-                                                queryParameters: {
-                                                  ...reader
-                                                      .authorOnly!
-                                                      .queryParameters,
-                                                  'page': '1',
-                                                },
-                                              )
-                                            : null,
-                                      );
-                                      if (mounted && scroll.hasClients) {
-                                        scroll.jumpTo(0);
-                                      }
-                                    },
-                                    child: const Text('回到首楼'),
-                                  ),
                               ],
                             ),
                           ),
@@ -1216,13 +1270,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                               !reader.loading &&
                                   reader.error == null &&
                                   reader.next == null
-                              ? EdgeInsets.fromLTRB(
-                                  80,
-                                  12,
-                                  80,
-                                  20 + MediaQuery.paddingOf(context).bottom,
-                                )
-                              : const EdgeInsets.fromLTRB(20, 20, 20, 100),
+                              ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
+                              : const EdgeInsets.all(20),
                           child: Center(
                             child: reader.loading
                                 ? const SizedBox(
@@ -1261,17 +1310,15 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                 ),
               ),
             ),
-            Positioned(
-              right: 16,
-              bottom: 16,
-              child: SafeArea(
-                top: false,
-                left: false,
-                right: false,
-                child: ForumReplyAction(
-                  busy: composing,
-                  onPressed: () => _compose(ForumWriteKind.reply),
-                ),
+            ValueListenableBuilder(
+              valueListenable: showFirstFloor,
+              builder: (context, show, _) => ForumReadingBar(
+                composing: composing,
+                returning: returningToFirst,
+                onReply: returningToFirst || switching
+                    ? null
+                    : () => _compose(ForumWriteKind.reply),
+                onFirstFloor: show && !switching ? _returnToFirstFloor : null,
               ),
             ),
           ],

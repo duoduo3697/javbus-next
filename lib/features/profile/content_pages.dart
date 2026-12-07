@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_editor.dart';
 import '../forum/site_post_composer.dart';
 import '../forum/forum_drafts.dart';
@@ -108,24 +109,26 @@ class DraftList extends ConsumerWidget {
           ),
           data: (all) {
             final items = all;
-            return RefreshIndicator(
-              onRefresh: () async {
-                ref.invalidate(localDraftsProvider(owner));
-                await ref.read(localDraftsProvider(owner).future);
-              },
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                key: const PageStorageKey('local-drafts'),
-                padding: const EdgeInsets.all(20),
-                children: [
-                  if (items.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 40),
-                      child: StatusView(message: '暂无草稿'),
-                    ),
-                  for (final entry in items.entries)
-                    _draftTile(context, ref, entry, owner),
-                ],
+            return ScrollToTop(
+              child: RefreshIndicator(
+                onRefresh: () async {
+                  ref.invalidate(localDraftsProvider(owner));
+                  await ref.read(localDraftsProvider(owner).future);
+                },
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  key: const PageStorageKey('local-drafts'),
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
+                  children: [
+                    if (items.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 40),
+                        child: StatusView(message: '暂无草稿'),
+                      ),
+                    for (final entry in items.entries)
+                      _draftTile(context, ref, entry, owner),
+                  ],
+                ),
               ),
             );
           },

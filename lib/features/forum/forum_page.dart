@@ -8,25 +8,40 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/state/feed_controller.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/app_menu.dart';
 import 'forum_preferences.dart';
+import 'forum_panes.dart';
 import 'post_reader.dart';
 import 'post_magnet_sheet.dart';
 import '../profile/profile_repository.dart';
 
-class ForumPage extends StatefulWidget {
+class ForumPage extends ConsumerStatefulWidget {
   const ForumPage({super.key});
   @override
-  State<ForumPage> createState() => _ForumPageState();
+  ConsumerState<ForumPage> createState() => _ForumPageState();
 }
 
-class _ForumPageState extends State<ForumPage>
+class _ForumPageState extends ConsumerState<ForumPage>
     with SingleTickerProviderStateMixin {
-  late final tabs = TabController(length: 2, vsync: this);
+  late final tabs = TabController(
+    length: 2,
+    vsync: this,
+    initialIndex: ref.read(forumTabProvider) == ForumBoard.help ? 1 : 0,
+  );
   final scrolls = [
     ScrollController(keepScrollOffset: false),
     ScrollController(keepScrollOffset: false),
   ];
+  @override
+  void initState() {
+    super.initState();
+    tabs.addListener(_tabChanged);
+  }
+
+  void _tabChanged() => ref
+      .read(forumTabProvider.notifier)
+      .select(tabs.index == 0 ? ForumBoard.discussion : ForumBoard.help);
   @override
   void dispose() {
     tabs.dispose();
@@ -54,50 +69,61 @@ class _ForumPageState extends State<ForumPage>
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      ModuleHeader(
-        tabs: const ['讨论', '互助'],
-        controller: tabs,
-        leading: Builder(
-          builder: (anchor) => IconButton(
-            tooltip: '论坛菜单',
-            onPressed: () => _menu(anchor),
-            icon: const Icon(FLucideIcons.menu, semanticLabel: '论坛菜单'),
+  Widget build(BuildContext context) {
+    final detailOnly =
+        ref.watch(forumSelectionProvider(ref.watch(forumTabProvider))) !=
+            null &&
+        !ForumPaneLayout.splitOf(context);
+    return Column(
+      children: [
+        Visibility(
+          visible: !detailOnly,
+          maintainState: true,
+          child: ModuleHeader(
+            tabs: const ['讨论', '互助'],
+            controller: tabs,
+            leading: Builder(
+              builder: (anchor) => IconButton(
+                tooltip: '论坛菜单',
+                onPressed: () => _menu(anchor),
+                icon: const Icon(FLucideIcons.menu, semanticLabel: '论坛菜单'),
+              ),
+            ),
+            onTabTap: (index) {
+              if (!tabs.indexIsChanging && scrolls[index].hasClients) {
+                scrolls[index].animateTo(
+                  0,
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  curve: Curves.easeOut,
+                );
+              }
+            },
           ),
         ),
-        onTabTap: (index) {
-          if (!tabs.indexIsChanging && scrolls[index].hasClients) {
-            scrolls[index].animateTo(
-              0,
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-            );
-          }
-        },
-      ),
-      Expanded(
-        child: TabBarView(
-          controller: tabs,
-          children: [
-            ForumBoardView(board: ForumBoard.discussion, scroll: scrolls[0]),
-            ForumBoardView(board: ForumBoard.help, scroll: scrolls[1]),
-          ],
+        Expanded(
+          child: TabBarView(
+            controller: tabs,
+            physics: detailOnly ? const NeverScrollableScrollPhysics() : null,
+            children: [
+              ForumBoardView(board: ForumBoard.discussion, scroll: scrolls[0]),
+              ForumBoardView(board: ForumBoard.help, scroll: scrolls[1]),
+            ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
-class SuggestionsPage extends StatefulWidget {
+class SuggestionsPage extends ConsumerStatefulWidget {
   const SuggestionsPage({super.key});
   @override
-  State<SuggestionsPage> createState() => _SuggestionsPageState();
+  ConsumerState<SuggestionsPage> createState() => _SuggestionsPageState();
 }
 
-class _SuggestionsPageState extends State<SuggestionsPage> {
+class _SuggestionsPageState extends ConsumerState<SuggestionsPage> {
   final scroll = ScrollController(keepScrollOffset: false);
   @override
   void dispose() {
@@ -106,19 +132,42 @@ class _SuggestionsPageState extends State<SuggestionsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    resizeToAvoidBottomInset: false,
-    appBar: AppBar(
-      title: const Text('网站建议'),
-      actions: [
-        IconButton(
-          tooltip: '搜索',
-          onPressed: () => context.push('/search'),
-          icon: const Icon(FLucideIcons.search, semanticLabel: '搜索'),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final split = AppLayout.useSplit(
+        context,
+        bounds.maxWidth - MediaQuery.paddingOf(context).horizontal,
+      );
+      final detailOnly =
+          ref.watch(forumSelectionProvider(ForumBoard.suggestions)) != null &&
+          !split;
+      return Scaffold(
+        resizeToAvoidBottomInset: false,
+        appBar: detailOnly
+            ? null
+            : AppBar(
+                title: const Text('网站建议'),
+                actions: [
+                  IconButton(
+                    tooltip: '搜索',
+                    onPressed: () => context.push('/search'),
+                    icon: const Icon(FLucideIcons.search, semanticLabel: '搜索'),
+                  ),
+                ],
+              ),
+        body: ForumPaneLayout(
+          split: split,
+          child: SafeArea(
+            top: detailOnly,
+            bottom: false,
+            child: ForumBoardView(
+              board: ForumBoard.suggestions,
+              scroll: scroll,
+            ),
+          ),
         ),
-      ],
-    ),
-    body: ForumBoardView(board: ForumBoard.suggestions, scroll: scroll),
+      );
+    },
   );
 }
 
@@ -132,7 +181,6 @@ class ForumBoardView extends ConsumerStatefulWidget {
 
 class _ForumBoardViewState extends ConsumerState<ForumBoardView>
     with AutomaticKeepAliveClientMixin {
-  String? selected;
   bool expanding = false;
   GlobalKey<PostReaderState> readerKey = GlobalKey<PostReaderState>();
   @override
@@ -154,11 +202,14 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final selected = ref.watch(forumSelectionProvider(widget.board));
+    void select(String? id) =>
+        ref.read(forumSelectionProvider(widget.board).notifier).select(id);
     final preference = ref.watch(forumPreferencesProvider)[widget.board]!;
     final identity = ref.watch(profileProvider).asData?.value;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final split = AppLayout.useSplit(context, constraints.maxWidth);
+        final split = ForumPaneLayout.splitOf(context);
         Widget list() => PostListSurface(
           child: _ForumPostList(
             key: ValueKey(
@@ -175,7 +226,7 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
                   if (selected != item.id) {
                     readerKey = GlobalKey<PostReaderState>();
                   }
-                  selected = item.id;
+                  select(item.id);
                 });
               } else {
                 context.push('/post/${item.id}');
@@ -203,12 +254,16 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
                     onPressed: expanding
                         ? null
                         : () async {
-                            final id = selected!;
+                            final id = selected;
                             setState(() => expanding = true);
                             try {
                               await readerKey.currentState
                                   ?.saveReadingPosition();
-                              if (context.mounted && selected == id) {
+                              if (context.mounted &&
+                                  ref.read(
+                                        forumSelectionProvider(widget.board),
+                                      ) ==
+                                      id) {
                                 await context.push('/post/$id');
                               }
                             } finally {
@@ -218,20 +273,20 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
                   ),
                 IconButton(
                   tooltip: '关闭详情',
-                  onPressed: () => setState(() => selected = null),
+                  onPressed: () => select(null),
                   icon: const Icon(FLucideIcons.x, semanticLabel: '关闭详情'),
                 ),
               ],
             ),
             Expanded(
-              child: PostReader(key: readerKey, id: selected!),
+              child: PostReader(key: readerKey, id: selected),
             ),
           ],
         );
         return PopScope(
           canPop: selected == null,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) setState(() => selected = null);
+            if (!didPop) select(null);
           },
           child: Row(
             children: [
@@ -327,174 +382,181 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: feed,
-    builder: (context, _) => RefreshIndicator(
-      onRefresh: _refresh,
-      child: CustomScrollView(
-        key: ValueKey('forum-scroll-${widget.board.id}'),
-        controller: widget.scroll,
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (widget.board.filters.isNotEmpty)
-                    AppMenuSelect<String>(
-                      key: ValueKey('filter-${widget.board.id}'),
-                      label: widget.board == ForumBoard.help ? '选择状态' : '选择分类',
-                      value: widget.preference.filter ?? '',
+  Widget build(BuildContext context) => ScrollToTop(
+    child: ListenableBuilder(
+      listenable: feed,
+      builder: (context, _) => RefreshIndicator(
+        onRefresh: _refresh,
+        child: CustomScrollView(
+          key: ValueKey('forum-scroll-${widget.board.id}'),
+          controller: widget.scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (widget.board.filters.isNotEmpty)
+                      AppMenuSelect<String>(
+                        key: ValueKey('filter-${widget.board.id}'),
+                        label: widget.board == ForumBoard.help
+                            ? '选择状态'
+                            : '选择分类',
+                        value: widget.preference.filter ?? '',
+                        options: [
+                          (
+                            '',
+                            widget.board == ForumBoard.help ? '全部状态' : '全部分类',
+                          ),
+                          for (final filter in widget.board.filters)
+                            (filter, filter),
+                        ],
+                        onChanged: (value) => widget.onPreference(
+                          ForumPreference(
+                            filter: value.isEmpty ? null : value,
+                            order: widget.preference.order,
+                          ),
+                        ),
+                      ),
+                    AppMenuSelect<ForumOrder>(
+                      key: ValueKey('sort-${widget.board.id}'),
+                      label: '选择排序',
+                      value: widget.preference.order,
                       options: [
-                        ('', widget.board == ForumBoard.help ? '全部状态' : '全部分类'),
-                        for (final filter in widget.board.filters)
-                          (filter, filter),
+                        for (final order in ForumOrder.values)
+                          (order, order.label),
                       ],
                       onChanged: (value) => widget.onPreference(
                         ForumPreference(
-                          filter: value.isEmpty ? null : value,
-                          order: widget.preference.order,
+                          filter: widget.preference.filter,
+                          order: value,
                         ),
                       ),
                     ),
-                  AppMenuSelect<ForumOrder>(
-                    key: ValueKey('sort-${widget.board.id}'),
-                    label: '选择排序',
-                    value: widget.preference.order,
-                    options: [
-                      for (final order in ForumOrder.values)
-                        (order, order.label),
-                    ],
-                    onChanged: (value) => widget.onPreference(
-                      ForumPreference(
-                        filter: widget.preference.filter,
-                        order: value,
-                      ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: FutureBuilder<ContentPage>(
-              future: pins,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return TextButton(
-                    onPressed: () => setState(() => pins = _pins()),
-                    child: const Text('置顶暂不可用，点击重试'),
-                  );
-                }
-                final items = snapshot.data?.items ?? [];
-                return ExpansionTile(
-                  key: PageStorageKey('pins-${widget.board.id}'),
-                  initiallyExpanded: false,
-                  minTileHeight: 48,
-                  tilePadding: const EdgeInsets.symmetric(horizontal: 18),
-                  childrenPadding: const EdgeInsets.only(bottom: 8),
-                  shape: const Border(),
-                  collapsedShape: const Border(),
-                  leading: Icon(
-                    FLucideIcons.pin,
-                    size: 15,
-                    color: context.theme.colors.mutedForeground,
-                  ),
-                  title: Text(
-                    '公告与置顶${snapshot.hasData ? ' · ${items.length}' : ''}',
-                    style: TextStyle(
-                      fontSize: 12,
+            SliverToBoxAdapter(
+              child: FutureBuilder<ContentPage>(
+                future: pins,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return TextButton(
+                      onPressed: () => setState(() => pins = _pins()),
+                      child: const Text('置顶暂不可用，点击重试'),
+                    );
+                  }
+                  final items = snapshot.data?.items ?? [];
+                  return ExpansionTile(
+                    key: PageStorageKey('pins-${widget.board.id}'),
+                    initiallyExpanded: false,
+                    minTileHeight: 48,
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 18),
+                    childrenPadding: const EdgeInsets.only(bottom: 8),
+                    shape: const Border(),
+                    collapsedShape: const Border(),
+                    leading: Icon(
+                      FLucideIcons.pin,
+                      size: 15,
                       color: context.theme.colors.mutedForeground,
                     ),
-                  ),
-                  children: [
-                    for (final item in items)
-                      ListTile(
-                        title: Consumer(
-                          builder: (context, ref, _) {
-                            final read = ref.watch(
-                              browsingProvider('post').select(
-                                (history) =>
-                                    history.value?.contains(item.id) ?? false,
-                              ),
-                            );
-                            final colors = context.theme.colors;
-                            return Text(
-                              item.title,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: read
-                                    ? colors.mutedForeground
-                                    : colors.foreground,
-                              ),
-                            );
-                          },
-                        ),
-                        trailing: const Icon(
-                          FLucideIcons.chevronRight,
-                          size: 16,
-                        ),
-                        onTap: () => widget.onOpen(item),
+                    title: Text(
+                      '公告与置顶${snapshot.hasData ? ' · ${items.length}' : ''}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.theme.colors.mutedForeground,
                       ),
-                  ],
-                );
-              },
-            ),
-          ),
-          SliverList.builder(
-            itemCount: feed.items.length,
-            itemBuilder: (context, index) => PostTile(
-              item: feed.items[index],
-              showBoard: false,
-              selected: feed.items[index].id == widget.selectedId,
-              onTap: () => widget.onOpen(feed.items[index]),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
-              child: Center(
-                child: feed.loading
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : feed.error != null
-                    ? StatusView(
-                        message: feed.error is CatalogFailure
-                            ? (feed.error as CatalogFailure).message
-                            : '加载失败，已有内容已保留',
-                        action: feed.error.toString().contains('登录')
-                            ? '登录'
-                            : '重试',
-                        onAction: feed.error.toString().contains('登录')
-                            ? () => context.push('/me/login')
-                            : feed.retry,
-                      )
-                    : feed.items.isEmpty
-                    ? StatusView(message: '这个分类暂时没有帖子')
-                    : feed.nextPage == null
-                    ? Text(
-                        '已经到底了',
-                        style: TextStyle(
-                          color: context.theme.colors.mutedForeground,
-                          fontSize: 12,
+                    ),
+                    children: [
+                      for (final item in items)
+                        ListTile(
+                          title: Consumer(
+                            builder: (context, ref, _) {
+                              final read = ref.watch(
+                                browsingProvider('post').select(
+                                  (history) =>
+                                      history.value?.contains(item.id) ?? false,
+                                ),
+                              );
+                              final colors = context.theme.colors;
+                              return Text(
+                                item.title,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: read
+                                      ? colors.mutedForeground
+                                      : colors.foreground,
+                                ),
+                              );
+                            },
+                          ),
+                          trailing: const Icon(
+                            FLucideIcons.chevronRight,
+                            size: 16,
+                          ),
+                          onTap: () => widget.onOpen(item),
                         ),
-                      )
-                    : FButton(
-                        variant: .ghost,
-                        onPress: feed.loadMore,
-                        child: const Text('加载更多'),
-                      ),
+                    ],
+                  );
+                },
               ),
             ),
-          ),
-        ],
+            SliverList.builder(
+              itemCount: feed.items.length,
+              itemBuilder: (context, index) => PostTile(
+                item: feed.items[index],
+                showBoard: false,
+                selected: feed.items[index].id == widget.selectedId,
+                onTap: () => widget.onOpen(feed.items[index]),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
+                child: Center(
+                  child: feed.loading
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : feed.error != null
+                      ? StatusView(
+                          message: feed.error is CatalogFailure
+                              ? (feed.error as CatalogFailure).message
+                              : '加载失败，已有内容已保留',
+                          action: feed.error.toString().contains('登录')
+                              ? '登录'
+                              : '重试',
+                          onAction: feed.error.toString().contains('登录')
+                              ? () => context.push('/me/login')
+                              : feed.retry,
+                        )
+                      : feed.items.isEmpty
+                      ? StatusView(message: '这个分类暂时没有帖子')
+                      : feed.nextPage == null
+                      ? Text(
+                          '已经到底了',
+                          style: TextStyle(
+                            color: context.theme.colors.mutedForeground,
+                            fontSize: 12,
+                          ),
+                        )
+                      : FButton(
+                          variant: .ghost,
+                          onPress: feed.loadMore,
+                          child: const Text('加载更多'),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );

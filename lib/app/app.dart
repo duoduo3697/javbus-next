@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/forum/forum_page.dart';
+import '../features/forum/forum_panes.dart';
 import '../features/forum/post_entry.dart';
 import '../features/forum/post_reader.dart';
 import '../features/forum/site_post_repository.dart';
@@ -25,6 +26,7 @@ import '../features/profile/settings_pages.dart';
 import '../features/profile/space_page.dart';
 import '../features/search/search_page.dart';
 import '../shared/state/app_state.dart';
+import '../shared/widgets/content_widgets.dart';
 import 'theme.dart';
 
 class JNextApp extends ConsumerStatefulWidget {
@@ -231,62 +233,83 @@ class _Shell extends ConsumerWidget {
   const _Shell(this.shell);
   final StatefulNavigationShell shell;
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    resizeToAvoidBottomInset: false,
-    body: SafeArea(bottom: false, child: shell),
-    bottomNavigationBar: SafeArea(
-      top: false,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: context.theme.colors.border)),
+  Widget build(BuildContext context, WidgetRef ref) => LayoutBuilder(
+    builder: (context, bounds) {
+      final split = AppLayout.useSplit(
+        context,
+        bounds.maxWidth - MediaQuery.paddingOf(context).horizontal,
+      );
+      final detailOnly =
+          shell.currentIndex == 1 &&
+          ref.watch(forumSelectionProvider(ref.watch(forumTabProvider))) !=
+              null &&
+          !split;
+      return ForumPaneLayout(
+        split: split,
+        child: Scaffold(
+          resizeToAvoidBottomInset: false,
+          body: SafeArea(bottom: false, child: shell),
+          bottomNavigationBar: detailOnly
+              ? null
+              : SafeArea(
+                  top: false,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(color: context.theme.colors.border),
+                      ),
+                    ),
+                    child: FBottomNavigationBar(
+                      index: shell.currentIndex < 2
+                          ? shell.currentIndex
+                          : shell.currentIndex + 1,
+                      onChange: (index) async {
+                        if (index == 2) {
+                          await choosePostBoard(context, ref);
+                          return;
+                        }
+                        if (index > 2) index--;
+                        shell.goBranch(index);
+                        try {
+                          await ref
+                              .read(preferencesProvider)
+                              .setString(
+                                'mainEntry',
+                                ['/', '/forum', '/favorites', '/me'][index],
+                              );
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('主入口偏好未保存')),
+                            );
+                          }
+                        }
+                      },
+                      children: [
+                        const FBottomNavigationBarItem(
+                          icon: Icon(FLucideIcons.library),
+                          label: Text('片源库'),
+                        ),
+                        const FBottomNavigationBarItem(
+                          icon: Icon(FLucideIcons.messagesSquare),
+                          label: Text('论坛'),
+                        ),
+                        const PostEntry(),
+                        const FBottomNavigationBarItem(
+                          icon: Icon(Icons.favorite_border),
+                          label: Text('收藏'),
+                        ),
+                        const FBottomNavigationBarItem(
+                          icon: Icon(FLucideIcons.userRound),
+                          label: Text('我的'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
         ),
-        child: FBottomNavigationBar(
-          index: shell.currentIndex < 2
-              ? shell.currentIndex
-              : shell.currentIndex + 1,
-          onChange: (index) async {
-            if (index == 2) {
-              await choosePostBoard(context, ref);
-              return;
-            }
-            if (index > 2) index--;
-            shell.goBranch(index);
-            try {
-              await ref
-                  .read(preferencesProvider)
-                  .setString(
-                    'mainEntry',
-                    ['/', '/forum', '/favorites', '/me'][index],
-                  );
-            } catch (_) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(const SnackBar(content: Text('主入口偏好未保存')));
-              }
-            }
-          },
-          children: [
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.library),
-              label: Text('片源库'),
-            ),
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.messagesSquare),
-              label: Text('论坛'),
-            ),
-            const PostEntry(),
-            const FBottomNavigationBarItem(
-              icon: Icon(Icons.favorite_border),
-              label: Text('收藏'),
-            ),
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.userRound),
-              label: Text('我的'),
-            ),
-          ],
-        ),
-      ),
-    ),
+      );
+    },
   );
 }
 

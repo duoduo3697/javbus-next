@@ -6,6 +6,7 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/content_tag.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../forum/forum_read_repository.dart';
@@ -121,55 +122,57 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ],
       ),
       body: keyword == null
-          ? ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        '最近搜索',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
+          ? ScrollToTop(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          '最近搜索',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    if (history.isNotEmpty)
-                      IconButton(
-                        tooltip: '清空当前搜索历史',
-                        icon: const Icon(
-                          FLucideIcons.trash2,
-                          size: 20,
-                          semanticLabel: '清空当前搜索历史',
-                        ),
-                        onPressed: () async {
-                          try {
-                            await ref
-                                .read(historyProvider.notifier)
-                                .clear(scope);
-                          } catch (_) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('历史清空失败，请重试')),
-                              );
+                      if (history.isNotEmpty)
+                        IconButton(
+                          tooltip: '清空当前搜索历史',
+                          icon: const Icon(
+                            FLucideIcons.trash2,
+                            size: 20,
+                            semanticLabel: '清空当前搜索历史',
+                          ),
+                          onPressed: () async {
+                            try {
+                              await ref
+                                  .read(historyProvider.notifier)
+                                  .clear(scope);
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('历史清空失败，请重试')),
+                                );
+                              }
                             }
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (history.isEmpty) const StatusView(message: '还没有搜索记录'),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 0,
-                  children: [
-                    for (final term in history)
-                      ContentTag(label: term, onPressed: () => submit(term)),
-                  ],
-                ),
-              ],
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (history.isEmpty) const StatusView(message: '还没有搜索记录'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 0,
+                    children: [
+                      for (final term in history)
+                        ContentTag(label: term, onPressed: () => submit(term)),
+                    ],
+                  ),
+                ],
+              ),
             )
           : ContentFeed(
               key: ValueKey(

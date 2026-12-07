@@ -55,11 +55,11 @@ class _FilmGrid extends StatelessWidget {
           2,
           6,
         );
-        return GridView.builder(
+        final grid = GridView.builder(
           primary: scroll ? null : false,
           shrinkWrap: !scroll,
           physics: scroll ? null : const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, scroll ? 80 : 16),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
             crossAxisSpacing: 12,
@@ -105,6 +105,7 @@ class _FilmGrid extends StatelessWidget {
             );
           },
         );
+        return scroll ? ScrollToTop(child: grid) : grid;
       },
     );
   }
@@ -204,29 +205,32 @@ class _GuestHomeState extends State<_GuestHome>
               Expanded(child: _FilmGrid(catalog.films)),
             ],
           ),
-          ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  '按类型发现',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+          ScrollToTop(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    '按类型发现',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  for (final genre in catalog.genres)
-                    ActionChip(
-                      label: Text(genre),
-                      onPressed: () =>
-                          context.push('/genre/${Uri.encodeComponent(genre)}'),
-                    ),
-                ],
-              ),
-            ],
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    for (final genre in catalog.genres)
+                      ActionChip(
+                        label: Text(genre),
+                        onPressed: () => context.push(
+                          '/genre/${Uri.encodeComponent(genre)}',
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
           _PeopleList(catalog),
         ],
@@ -244,23 +248,28 @@ class _PeopleList extends StatelessWidget {
       ..sort(
         (a, b) => catalog.people[a]!.name.compareTo(catalog.people[b]!.name),
       );
-    return ListView.builder(
-      itemCount: ids.length,
-      itemBuilder: (context, index) {
-        final p = catalog.people[ids[index]]!;
-        final count = catalog.films.where((f) => f.cast.contains(p.id)).length;
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 6,
-          ),
-          leading: const Icon(FLucideIcons.userRound),
-          title: Text(p.name),
-          subtitle: Text('本片库收录 $count 部作品'),
-          trailing: const Icon(FLucideIcons.chevronRight, size: 18),
-          onTap: () => context.push('/person/${p.id}'),
-        );
-      },
+    return ScrollToTop(
+      child: ListView.builder(
+        padding: const EdgeInsets.only(bottom: 80),
+        itemCount: ids.length,
+        itemBuilder: (context, index) {
+          final p = catalog.people[ids[index]]!;
+          final count = catalog.films
+              .where((f) => f.cast.contains(p.id))
+              .length;
+          return ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 6,
+            ),
+            leading: const Icon(FLucideIcons.userRound),
+            title: Text(p.name),
+            subtitle: Text('本片库收录 $count 部作品'),
+            trailing: const Icon(FLucideIcons.chevronRight, size: 18),
+            onTap: () => context.push('/person/${p.id}'),
+          );
+        },
+      ),
     );
   }
 }
@@ -273,74 +282,76 @@ class _GuestDiscovery extends StatelessWidget {
     title: '发现',
     child: _libraryBody(
       library,
-      (catalog) => ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(bottom: 20),
-            child: Text(
-              '从一份片单开始',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
-            ),
-          ),
-          for (final c in catalog.collections)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 24),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => context.push('/collection/${c.id}'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      height: 160,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Row(
-                          children: [
-                            for (final id in c.films.take(3))
-                              Expanded(
-                                child: Image.asset(
-                                  catalog.film(id)!.poster,
-                                  height: 160,
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 320,
-                                  excludeFromSemantics: true,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      c.title,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      c.description,
-                      style: TextStyle(
-                        color: context.theme.colors.mutedForeground,
-                        height: 1.6,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${c.films.length} 部作品',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.theme.colors.mutedForeground,
-                      ),
-                    ),
-                  ],
-                ),
+      (catalog) => ScrollToTop(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(bottom: 20),
+              child: Text(
+                '从一份片单开始',
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
               ),
             ),
-        ],
+            for (final c in catalog.collections)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 24),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => context.push('/collection/${c.id}'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        height: 160,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Row(
+                            children: [
+                              for (final id in c.films.take(3))
+                                Expanded(
+                                  child: Image.asset(
+                                    catalog.film(id)!.poster,
+                                    height: 160,
+                                    fit: BoxFit.cover,
+                                    cacheWidth: 320,
+                                    excludeFromSemantics: true,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        c.title,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        c.description,
+                        style: TextStyle(
+                          color: context.theme.colors.mutedForeground,
+                          height: 1.6,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${c.films.length} 部作品',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: context.theme.colors.mutedForeground,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     ),
   );
@@ -396,20 +407,23 @@ class _GuestCollectionPage extends StatelessWidget {
       ],
       child: c == null
           ? const Center(child: StatusView(message: '片单不存在'))
-          : ListView(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                  child: Text(
-                    c.description,
-                    style: const TextStyle(height: 1.7),
+          : ScrollToTop(
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 80),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                    child: Text(
+                      c.description,
+                      style: const TextStyle(height: 1.7),
+                    ),
                   ),
-                ),
-                _FilmGrid(
-                  c.films.map((id) => catalog.film(id)!).toList(),
-                  scroll: false,
-                ),
-              ],
+                  _FilmGrid(
+                    c.films.map((id) => catalog.film(id)!).toList(),
+                    scroll: false,
+                  ),
+                ],
+              ),
             ),
     );
   });
@@ -449,42 +463,49 @@ class _GuestPersonPage extends StatelessWidget {
       ],
       child: p == null
           ? const Center(child: StatusView(message: '没有找到人物资料'))
-          : ListView(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Row(
-                    children: [
-                      const Icon(FLucideIcons.userRound, size: 36),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Text(
-                          p.name,
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w600,
+          : ScrollToTop(
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 80),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Row(
+                      children: [
+                        const Icon(FLucideIcons.userRound, size: 36),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Text(
+                            p.name,
+                            style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
+                      ],
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20),
+                    child: Text(
+                      '本片库收录作品',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
                       ),
-                    ],
+                    ),
                   ),
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 20),
-                  child: Text(
-                    '本片库收录作品',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  _FilmGrid(
+                    catalog.films
+                        .where(
+                          (f) =>
+                              f.cast.contains(id) || f.directors.contains(id),
+                        )
+                        .toList(),
+                    scroll: false,
                   ),
-                ),
-                _FilmGrid(
-                  catalog.films
-                      .where(
-                        (f) => f.cast.contains(id) || f.directors.contains(id),
-                      )
-                      .toList(),
-                  scroll: false,
-                ),
-              ],
+                ],
+              ),
             ),
     );
   });
