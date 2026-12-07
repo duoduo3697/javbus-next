@@ -228,7 +228,7 @@ void main() {
       await tester.longPress(link);
       await tester.pumpAndSettle();
       expect(clipboard, first);
-      expect(find.text('复制内容'), findsNothing);
+      expect(find.text('复制全部'), findsNothing);
       await tester.tap(find.text('复制全部（2）'));
       await tester.pumpAndSettle();
       expect(clipboard, '$first\n$second');

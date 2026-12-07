@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:jnext/shared/widgets/app_menu.dart';
 import 'package:jnext/app/theme.dart';
 import 'package:jnext/features/auth/auth_repository.dart';
 import 'package:jnext/features/auth/auth_models.dart';
@@ -107,7 +108,7 @@ void main() {
       await launch(tester, site, repository: auth, settle: false);
       expect(input('captcha'), findsOneWidget);
       expect(find.text('安全提问（可选）'), findsOneWidget);
-      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      expect(find.byType(AppSelectField<String>), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(
         find.descendant(
@@ -146,7 +147,7 @@ void main() {
           );
           expect(find.text('使用 JavBus 网站账号登录'), findsNothing);
           expect(find.text('刷新登录表单'), findsNothing);
-          expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+          expect(find.byType(AppSelectField<String>), findsNothing);
           expect(find.byType(TextFormField), findsNWidgets(3));
           expect(find.bySemanticsLabel('JNext'), findsOneWidget);
           await tester.ensureVisible(input('captcha'));
@@ -168,7 +169,7 @@ void main() {
           await tester.ensureVisible(find.text('安全提问（可选）'));
           await tester.tap(find.text('安全提问（可选）'));
           await tester.pumpAndSettle();
-          expect(find.byType(DropdownButtonFormField<String>), findsOneWidget);
+          expect(find.byType(AppSelectField<String>), findsOneWidget);
           expect(tester.takeException(), isNull);
         },
       );
@@ -236,7 +237,7 @@ void main() {
       );
       await tester.tap(find.text('安全提问（可选）'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.byType(AppSelectField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('母亲的名字').last);
       await tester.pumpAndSettle();

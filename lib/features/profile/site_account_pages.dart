@@ -5,123 +5,17 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/content_widgets.dart';
-import '../forum/forum_images.dart';
 import '../auth/auth_repository.dart';
 import 'site_account.dart';
-import 'site_daily_check.dart';
 import 'site_profile_provider.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
 
 export 'site_profile_provider.dart' show siteProfileProvider;
-
-class SiteAccountOverview extends ConsumerWidget {
-  const SiteAccountOverview({super.key, required this.uid});
-  final String uid;
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => PageFrame(
-    title: '账号详情',
-    child: ref
-        .watch(siteProfileProvider(uid))
-        .when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(
-            child: StatusView(
-              message: e is CatalogFailure ? e.message : '资料读取失败',
-              action: '重试',
-              onAction: () => ref.invalidate(siteProfileProvider(uid)),
-            ),
-          ),
-          data: (p) => RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(siteProfileProvider(uid));
-              await ref.read(siteProfileProvider(uid).future);
-            },
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(24),
-              children: [
-                Row(
-                  children: [
-                    if (p.avatar != null)
-                      ForumAvatar(
-                        url: p.avatar,
-                        referer:
-                            'https://www.javbus.com/forum/home.php?mod=space&uid=$uid&do=profile',
-                        name: p.name,
-                        size: 64,
-                      )
-                    else
-                      PersonAvatar(name: p.name, size: 64),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        p.name,
-                        style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                SectionCard(
-                  title: '基本资料',
-                  children: [
-                    for (final e in p.fields.entries.where(
-                      (e) =>
-                          !RegExp(r'積分|积分|里程|金錢|金钱|等級|等级|用戶組|用户组|權限|权限')
-                              .hasMatch(e.key),
-                    ))
-                      InfoRow(e.key, e.value),
-                    ListTile(
-                      title: const Text('编辑资料'),
-                      trailing: const Icon(FLucideIcons.chevronRight),
-                      onTap: () => context.push('/me/edit'),
-                    ),
-                  ],
-                ),
-                SectionCard(
-                  title: '积分与签到',
-                  children: [
-                    for (final e in p.fields.entries.where(
-                      (e) => RegExp(r'積分|积分|里程|金錢|金钱').hasMatch(e.key),
-                    ))
-                      InfoRow(e.key, e.value),
-                    InfoRow(
-                      '登录奖励',
-                      ref.watch(siteDailyCheckProvider) ?? '等待首次前台核对',
-                    ),
-                    ListTile(
-                      title: const Text('积分记录与规则'),
-                      trailing: const Icon(FLucideIcons.chevronRight),
-                      onTap: () => context.push('/me/credits'),
-                    ),
-                  ],
-                ),
-                SectionCard(
-                  title: '等级与权限',
-                  children: [
-                    for (final e in p.fields.entries.where(
-                      (e) => RegExp(r'等級|等级|用戶組|用户组|權限|权限').hasMatch(e.key),
-                    ))
-                      InfoRow(e.key, e.value),
-                    ListTile(
-                      title: const Text('查看完整权限'),
-                      trailing: const Icon(FLucideIcons.chevronRight),
-                      onTap: () => context.push('/me/permissions'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-  );
-}
+export 'site_account_overview.dart' show SiteAccountOverview;
 
 class SiteFormPage extends ConsumerStatefulWidget {
   const SiteFormPage({super.key, required this.kind});
@@ -253,15 +147,15 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage> {
                 if (widget.kind == 'profile')
                   Padding(
                     padding: const EdgeInsets.only(bottom: 16),
-                    child: DropdownButtonFormField<String>(
-                      initialValue: group,
+                    child: AppSelectField<String>(
+                      value: group,
                       decoration: const InputDecoration(labelText: '资料分组'),
-                      items: const [
-                        DropdownMenuItem(value: 'base', child: Text('基本资料')),
-                        DropdownMenuItem(value: 'contact', child: Text('联系方式')),
-                        DropdownMenuItem(value: 'edu', child: Text('教育情况')),
-                        DropdownMenuItem(value: 'work', child: Text('工作情况')),
-                        DropdownMenuItem(value: 'info', child: Text('个人信息')),
+                      options: const [
+                        ('base', '基本资料'),
+                        ('contact', '联系方式'),
+                        ('edu', '教育情况'),
+                        ('work', '工作情况'),
+                        ('info', '个人信息'),
                       ],
                       onChanged: saving
                           ? null
@@ -292,33 +186,27 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 18),
                     child: f.type == 'select'
-                        ? DropdownButtonFormField<String>(
+                        ? AppSelectField<String>(
                             key: ValueKey(
                               '${f.name}:${inputs[f.name]!.text}:${f.options.length}',
                             ),
-                            initialValue:
-                                f.options.containsKey(inputs[f.name]!.text)
+                            value: f.options.containsKey(inputs[f.name]!.text)
                                 ? inputs[f.name]!.text
                                 : null,
-                            isExpanded: true,
                             decoration: InputDecoration(labelText: f.label),
-                            items: f.options.entries
-                                .map(
-                                  (e) => DropdownMenuItem(
-                                    value: e.key,
-                                    child: Text(
-                                      e.value,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                )
-                                .toList(),
+                            options: [
+                              for (final e in f.options.entries)
+                                (e.key, e.value),
+                            ],
                             onChanged: saving
                                 ? null
                                 : (v) async {
                                     final previous = inputs[f.name]!.text;
                                     inputs[f.name]!.text = v ?? '';
-                                    if (f.district == null) return;
+                                    if (f.district == null) {
+                                      setState(() {});
+                                      return;
+                                    }
                                     setState(() => saving = true);
                                     try {
                                       final fields = await ref
@@ -480,13 +368,13 @@ class _SiteRecordsPageState extends ConsumerState<SiteRecordsPage> {
           if (!widget.permissions)
             Padding(
               padding: const EdgeInsets.all(16),
-              child: DropdownButtonFormField<String>(
-                initialValue: kind,
+              child: AppSelectField<String>(
+                value: kind,
                 decoration: const InputDecoration(labelText: '查看'),
-                items: const [
-                  DropdownMenuItem(value: 'records', child: Text('积分记录')),
-                  DropdownMenuItem(value: 'rewards', child: Text('系统奖励记录')),
-                  DropdownMenuItem(value: 'rules', child: Text('积分规则')),
+                options: const [
+                  ('records', '积分记录'),
+                  ('rewards', '系统奖励记录'),
+                  ('rules', '积分规则'),
                 ],
                 onChanged: busy
                     ? null

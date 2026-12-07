@@ -15,14 +15,18 @@ class ForumCommentLayout extends StatelessWidget {
     this.onReply,
     this.onLongPress,
     this.trailing,
+    this.isOriginalPoster = false,
   });
 
   static const contentInset = 52.0;
+  static const textGap = 4.0;
   final String author, referer;
   final String? avatarUrl;
   final List<Widget> children;
-  final VoidCallback? onAuthor, onReply, onLongPress;
+  final VoidCallback? onAuthor, onReply;
+  final ValueChanged<Offset>? onLongPress;
   final Widget? trailing;
+  final bool isOriginalPoster;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -44,38 +48,75 @@ class ForumCommentLayout extends StatelessWidget {
       ),
       const SizedBox(width: 4),
       Expanded(
-        child: InkWell(
-          onTap: onReply,
-          onLongPress: onLongPress,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        author,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: context.theme.colors.foreground,
+        child: GestureDetector(
+          onLongPressStart: onLongPress == null
+              ? null
+              : (event) => onLongPress!(event.globalPosition),
+          child: InkWell(
+            onTap: onReply,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                author,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  height: 18 / 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.theme.colors.foreground,
+                                ),
+                              ),
+                            ),
+                            if (isOriginalPoster) ...[
+                              const SizedBox(width: 4),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Color.alphaBlend(
+                                    context.theme.colors.primary.withValues(
+                                      alpha: .08,
+                                    ),
+                                    context.theme.colors.card,
+                                  ),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  '楼主',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    height: 18 / 11,
+                                    color: context.theme.colors.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                    ),
-                    if (trailing != null) ...[
-                      const SizedBox(width: 8),
-                      trailing!,
+                      if (trailing != null) ...[
+                        const SizedBox(width: 8),
+                        trailing!,
+                      ],
                     ],
+                  ),
+                  if (children.isNotEmpty) ...[
+                    const SizedBox(height: textGap),
+                    ...children,
                   ],
-                ),
-                if (children.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  ...children,
                 ],
-              ],
+              ),
             ),
           ),
         ),

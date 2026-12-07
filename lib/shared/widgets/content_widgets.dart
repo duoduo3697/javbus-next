@@ -9,7 +9,9 @@ import '../data/catalog.dart';
 import '../state/app_state.dart';
 import '../state/feed_controller.dart';
 import 'catalog_image.dart';
+import 'scroll_to_top.dart';
 import '../../features/forum/forum_images.dart';
+import '../../features/profile/profile_repository.dart';
 
 abstract final class AppLayout {
   static const splitWidth = 840.0;
@@ -306,82 +308,84 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final list = ListenableBuilder(
-      listenable: feed,
-      builder: (context, _) => RefreshIndicator(
-        onRefresh: feed.refresh,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (notification) {
-            if (notification.depth == 0 &&
-                notification.metrics.extentAfter < 240 &&
-                feed.error == null) {
-              feed.loadMore();
-            }
-            return false;
-          },
-          child: CustomScrollView(
-            key: PageStorageKey(widget.key ?? widget.query.kind),
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              ...widget.headerSlivers,
-              if (feed.items.isNotEmpty)
-                if (widget.query.kind == ContentKind.post)
-                  SliverList.builder(
-                    itemCount: feed.items.length,
-                    itemBuilder: (context, index) => PostTile(
-                      item: feed.items[index],
-                      selected: widget.selectedId == feed.items[index].id,
-                      onTap: () {
-                        if (widget.onPost != null) {
-                          widget.onPost!(feed.items[index]);
-                        } else {
-                          openItem(context, feed.items[index]);
-                        }
-                      },
-                    ),
-                  )
-                else
-                  ItemGrid(items: feed.items),
-              SliverToBoxAdapter(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: feed.loading
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : feed.error != null
-                        ? StatusView(
-                            message:
-                                '${feed.error is CatalogFailure ? (feed.error as CatalogFailure).message : '暂时无法加载，已有内容已保留'}${widget.query.keyword.isNotEmpty && feed.items.isNotEmpty ? '\n仍显示上次结果' : ''}',
-                            action: feed.error.toString().contains('登录')
-                                ? '登录'
-                                : '重试',
-                            onAction: feed.error.toString().contains('登录')
-                                ? () => context.push('/me/login')
-                                : feed.retry,
-                          )
-                        : feed.items.isEmpty
-                        ? StatusView(message: widget.emptyMessage)
-                        : feed.nextPage == null
-                        ? Text(
-                            '已经到底了',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: context.theme.colors.mutedForeground,
+    final list = ScrollToTop(
+      child: ListenableBuilder(
+        listenable: feed,
+        builder: (context, _) => RefreshIndicator(
+          onRefresh: feed.refresh,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.depth == 0 &&
+                  notification.metrics.extentAfter < 240 &&
+                  feed.error == null) {
+                feed.loadMore();
+              }
+              return false;
+            },
+            child: CustomScrollView(
+              key: PageStorageKey(widget.key ?? widget.query.kind),
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                ...widget.headerSlivers,
+                if (feed.items.isNotEmpty)
+                  if (widget.query.kind == ContentKind.post)
+                    SliverList.builder(
+                      itemCount: feed.items.length,
+                      itemBuilder: (context, index) => PostTile(
+                        item: feed.items[index],
+                        selected: widget.selectedId == feed.items[index].id,
+                        onTap: () {
+                          if (widget.onPost != null) {
+                            widget.onPost!(feed.items[index]);
+                          } else {
+                            openItem(context, feed.items[index]);
+                          }
+                        },
+                      ),
+                    )
+                  else
+                    ItemGrid(items: feed.items),
+                SliverToBoxAdapter(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 24, 0, 40),
+                      child: feed.loading
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : feed.error != null
+                          ? StatusView(
+                              message:
+                                  '${feed.error is CatalogFailure ? (feed.error as CatalogFailure).message : '暂时无法加载，已有内容已保留'}${widget.query.keyword.isNotEmpty && feed.items.isNotEmpty ? '\n仍显示上次结果' : ''}',
+                              action: feed.error.toString().contains('登录')
+                                  ? '登录'
+                                  : '重试',
+                              onAction: feed.error.toString().contains('登录')
+                                  ? () => context.push('/me/login')
+                                  : feed.retry,
+                            )
+                          : feed.items.isEmpty
+                          ? StatusView(message: widget.emptyMessage)
+                          : feed.nextPage == null
+                          ? Text(
+                              '已经到底了',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: context.theme.colors.mutedForeground,
+                              ),
+                            )
+                          : FButton(
+                              variant: .ghost,
+                              onPress: feed.loadMore,
+                              child: const Text('加载更多'),
                             ),
-                          )
-                        : FButton(
-                            variant: .ghost,
-                            onPress: feed.loadMore,
-                            child: const Text('加载更多'),
-                          ),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -412,7 +416,7 @@ class PostListSurface extends StatelessWidget {
   );
 }
 
-class PostTile extends StatelessWidget {
+class PostTile extends ConsumerWidget {
   const PostTile({
     super.key,
     required this.item,
@@ -434,7 +438,11 @@ class PostTile extends StatelessWidget {
   final String? collectedAt;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final read = ref.watch(
+      browsingProvider('post')
+          .select((history) => history.value?.contains(item.id) ?? false),
+    );
     final colors = context.theme.colors;
     final parts = item.subtitle.split(' · ');
     final byline = item.isRemotePost && parts.firstOrNull == item.board?.label
@@ -482,10 +490,11 @@ class PostTile extends StatelessWidget {
               children: [
                 Text(
                   item.title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w600,
                     height: 1.45,
+                    color: read ? colors.mutedForeground : colors.foreground,
                   ),
                 ),
                 if (totalImages > 0) ...[
@@ -493,31 +502,29 @@ class PostTile extends StatelessWidget {
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final n = totalImages.clamp(1, 3);
-                      final height = math.min(
-                        n == 1 ? 200.0 : 136.0,
-                        (constraints.maxWidth - (n - 1) * 6) /
-                            n /
-                            (n == 1 ? 1.8 : 1.25),
+                      final width = math.min(
+                        170.0,
+                        (constraints.maxWidth - 12) / 3,
                       );
-                      return SizedBox(
-                        height: height,
-                        child: Row(
-                          children: [
-                            for (var i = 0; i < n; i++) ...[
-                              if (i > 0) const SizedBox(width: 6),
-                              Expanded(
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: ForumImageView(
-                                    image: item.images[i],
-                                    referer: item.pageUrl!,
-                                    fit: BoxFit.cover,
-                                  ),
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < n; i++) ...[
+                            if (i > 0) const SizedBox(width: 6),
+                            SizedBox(
+                              width: width,
+                              height: width / 1.25,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: ForumImageView(
+                                  image: item.images[i],
+                                  referer: item.pageUrl!,
+                                  fit: BoxFit.cover,
                                 ),
                               ),
-                            ],
+                            ),
                           ],
-                        ),
+                        ],
                       );
                     },
                   ),

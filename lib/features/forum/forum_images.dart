@@ -10,6 +10,7 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/image_decode.dart';
 import '../../shared/widgets/image_retention.dart';
 import '../auth/auth_repository.dart';
@@ -44,7 +45,17 @@ final forumImageProvider = FutureProvider.autoDispose
       }
       final link = ref.keepAlive();
       cache.retain(key, data.lengthInBytes, link.close);
-      ref.onCancel(() => cache.touch(key));
+      ref.onCancel(() {
+        // Pressure can evict a still-visible image. Retain it again when it
+        // actually leaves the viewport, within the same bounded LRU budget.
+        if (!cache.touch(key)) {
+          scheduleMicrotask(() {
+            if (ref.mounted) {
+              cache.retain(key, data.lengthInBytes, ref.keepAlive().close);
+            }
+          });
+        }
+      });
       ref.onResume(() => cache.touch(key));
       ref.onDispose(() {
         cache.forget(key);
@@ -52,6 +63,9 @@ final forumImageProvider = FutureProvider.autoDispose
         // decoded cache keys. They are never a cross-account or disk cache.
         unawaited(
           ResizeImage.resizeIfNeeded(96, null, MemoryImage(data)).evict(),
+        );
+        unawaited(
+          ResizeImage.resizeIfNeeded(192, null, MemoryImage(data)).evict(),
         );
         unawaited(
           boundedImage(MemoryImage(data), 1920, maxHeight: null).evict(),
@@ -72,6 +86,7 @@ class ForumAvatar extends ConsumerWidget {
     required this.referer,
     this.size = 32,
     this.onTap,
+    this.onTapLabel,
     this.alignment = Alignment.center,
   });
   final Alignment alignment;
@@ -79,17 +94,18 @@ class ForumAvatar extends ConsumerWidget {
   final String? url;
   final double size;
   final VoidCallback? onTap;
+  final String? onTapLabel;
   Widget _target(Widget avatar) => onTap == null
       ? avatar
       : Semantics(
           container: true,
           excludeSemantics: true,
           button: true,
-          label: '查看$name的空间',
+          label: onTapLabel ?? '查看$name的空间',
           onTap: onTap,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular((size < 48 ? 48 : size) / 2),
             child: SizedBox.square(
               dimension: size < 48 ? 48 : size,
               child: Align(alignment: alignment, child: avatar),
@@ -98,9 +114,7 @@ class ForumAvatar extends ConsumerWidget {
         );
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final fallback = ClipOval(
-      child: PersonAvatar(name: name, size: size),
-    );
+    final fallback = PersonAvatar(name: name, size: size);
     if (url == null) return _target(fallback);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final data = ref.watch(
@@ -118,7 +132,7 @@ class ForumAvatar extends ConsumerWidget {
               error: (_, _) => fallback,
               data: (bytes) => Image.memory(
                 bytes,
-                cacheWidth: 96,
+                cacheWidth: size > 32 ? 192 : 96,
                 fit: BoxFit.cover,
                 excludeFromSemantics: true,
                 errorBuilder: (_, _, _) => fallback,
@@ -364,22 +378,23 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
     }
   }
 
-  Future<void> menu() => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheet) => SafeArea(
-      child: ListTile(
-        leading: const Icon(FLucideIcons.download),
-        title: Text(saving ? '正在保存…' : '保存图片'),
-        onTap: saving
-            ? null
-            : () {
-                Navigator.pop(sheet);
-                save();
-              },
-      ),
-    ),
-  );
+  Future<void> menu(Offset position) async {
+    final selected = await chooseAppMenu<String>(
+      context,
+      label: '图片操作',
+      position: position,
+      items: [
+        AppMenuItem(
+          value: 'save',
+          label: saving ? '正在保存…' : '保存图片',
+          icon: FLucideIcons.download,
+          enabled: !saving,
+        ),
+      ],
+    );
+    if (mounted && selected == 'save') await save();
+  }
+
   @override
   Widget build(BuildContext context) {
     final sameOwner =
@@ -415,7 +430,7 @@ class _ZoomForumImage extends StatefulWidget {
   });
   final ForumImage image;
   final String referer;
-  final VoidCallback onLongPress;
+  final ValueChanged<Offset> onLongPress;
   @override
   State<_ZoomForumImage> createState() => _ZoomForumImageState();
 }
@@ -430,7 +445,7 @@ class _ZoomForumImageState extends State<_ZoomForumImage> {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-    onLongPress: widget.onLongPress,
+    onLongPressStart: (event) => widget.onLongPress(event.globalPosition),
     child: ListenableBuilder(
       listenable: transform,
       builder: (_, _) => InteractiveViewer(

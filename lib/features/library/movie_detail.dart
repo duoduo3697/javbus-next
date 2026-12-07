@@ -111,6 +111,7 @@ class _MovieDetailState extends State<MovieDetail> {
                 ),
                 child: CatalogImage(
                   url: images[index].fullSize,
+                  fallbackUrl: images[index].thumbnail,
                   referer: item.pageUrl!,
                   aspectRatio: 16 / 9,
                   maxDecodeWidth: 720,
@@ -145,6 +146,61 @@ class _Heading extends StatelessWidget {
   );
 }
 
+class _MovieCover extends ConsumerWidget {
+  const _MovieCover({required this.item});
+  final CatalogItem item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final url = item.movieInfo?.fullCoverUrl ?? item.coverUrl;
+    if (url == null || item.pageUrl == null) {
+      return const SizedBox(
+        height: 100,
+        child: Center(child: Icon(FLucideIcons.imageOff)),
+      );
+    }
+    final size = ref
+        .watch(catalogImageSizeProvider((url: url, referer: item.pageUrl!)))
+        .asData
+        ?.value;
+    final ratio = size == null ? 1.8 : size.width / size.height;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = math.min(
+          constraints.maxWidth,
+          MediaQuery.sizeOf(context).height * .45 * ratio,
+        );
+        return Center(
+          child: SizedBox(
+            width: width,
+            height: width / ratio,
+            child: Semantics(
+              button: true,
+              label: '查看封面大图',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => MovieGallery.cover(item: item),
+                  ),
+                ),
+                child: CatalogImage(
+                  url: url,
+                  referer: item.pageUrl!,
+                  aspectRatio: null,
+                  fit: BoxFit.contain,
+                  maxDecodeWidth: 1440,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _MovieSummary extends StatelessWidget {
   const _MovieSummary({
     super.key,
@@ -175,25 +231,7 @@ class _MovieSummary extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            LayoutBuilder(
-              builder: (context, constraints) => SizedBox(
-                width: double.infinity,
-                height: math.min(
-                  constraints.maxWidth / 1.8,
-                  MediaQuery.sizeOf(context).height * .45,
-                ),
-                child: item.coverUrl != null && item.pageUrl != null
-                    ? CatalogImage(
-                        url: item.coverUrl!,
-                        referer: item.pageUrl!,
-                        aspectRatio: null,
-                        fit: BoxFit.contain,
-                        maxDecodeWidth: 1440,
-                        borderRadius: BorderRadius.circular(8),
-                      )
-                    : const Center(child: Icon(FLucideIcons.imageOff)),
-              ),
-            ),
+            _MovieCover(item: item),
             const SizedBox(height: 12),
             if (identifier.isNotEmpty) ...[
               Text(

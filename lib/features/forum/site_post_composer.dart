@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/platform_actions.dart';
@@ -260,19 +261,15 @@ class _SitePostComposerState extends ConsumerState<SitePostComposer> {
                         decoration: const InputDecoration(labelText: '标题'),
                       ),
                       if (form!.categories.isNotEmpty)
-                        DropdownButtonFormField<String>(
-                          initialValue: form!.categories.containsKey(category)
+                        AppSelectField<String>(
+                          value: form!.categories.containsKey(category)
                               ? category
                               : null,
                           decoration: const InputDecoration(labelText: '分类'),
-                          items: form!.categories.entries
-                              .map(
-                                (e) => DropdownMenuItem(
-                                  value: e.key,
-                                  child: Text(e.value),
-                                ),
-                              )
-                              .toList(),
+                          options: [
+                            for (final e in form!.categories.entries)
+                              (e.key, e.value),
+                          ],
                           onChanged: busy
                               ? null
                               : (v) {

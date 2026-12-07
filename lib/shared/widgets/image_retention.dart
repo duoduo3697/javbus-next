@@ -16,7 +16,8 @@ final imageRetentionProvider = Provider((ref) {
 
 /// Retain recent compressed images, independently of the decoded bitmap cache.
 class ImageRetention {
-  ImageRetention({this.maxBytes = 16 * 1024 * 1024, this.maxEntries = 64});
+  // A real multi-GIF first floor can exceed 40 MB of compressed bytes.
+  ImageRetention({this.maxBytes = 64 * 1024 * 1024, this.maxEntries = 64});
   final int maxBytes, maxEntries;
   final _items = <Object, ({int bytes, VoidCallback release})>{};
   int bytes = 0;
@@ -32,9 +33,11 @@ class ImageRetention {
     }
   }
 
-  void touch(Object key) {
+  bool touch(Object key) {
     final value = _items.remove(key);
-    if (value != null) _items[key] = value;
+    if (value == null) return false;
+    _items[key] = value;
+    return true;
   }
 
   void forget(Object key) {

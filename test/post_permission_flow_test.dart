@@ -173,10 +173,10 @@ void main() {
       await tester.pump();
       repository.response.completeError(const CatalogFailure('站点拒绝发帖'));
       await tester.pumpAndSettle();
-      expect(find.text('无法发帖'), findsOneWidget);
+      expect(find.text('发帖到'), findsNothing);
       expect(find.text('站点拒绝发帖'), findsOneWidget);
       expect(find.text('发布到网站'), findsNothing);
-      await tester.tap(find.text('知道了'));
+      await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
       expect(tester.takeException(), null);
     },

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -15,7 +15,9 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/data/magnet_link.dart';
 import '../../shared/state/app_state.dart';
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/copy_feedback.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart';
 import 'forum_read_repository.dart';
@@ -23,7 +25,7 @@ import 'forum_thread_controller.dart';
 import 'forum_images.dart';
 import 'forum_comment_layout.dart';
 import 'forum_signature.dart';
-import 'forum_reply_action.dart';
+import 'forum_reading_bar.dart';
 import 'forum_time.dart';
 import 'forum_magnets.dart';
 import 'post_magnet_sheet.dart';
@@ -48,6 +50,45 @@ class _Entry {
   String get key => '${floor.id}:$block';
 }
 
+class _PressSelectionDelegate extends StaticSelectionContainerDelegate {
+  Offset? origin;
+  @override
+  SelectedContent? getSelectedContent() {
+    final parts = <String>[
+      for (final selectable in selectables)
+        if (selectable.getSelectedContent() case final content?)
+          if (content.plainText.isNotEmpty) content.plainText,
+    ];
+    if (parts.isEmpty) return null;
+    final text = parts.join('\n');
+    return SelectedContent(
+      plainText: text.endsWith('\n')
+          ? text.substring(0, text.length - 1)
+          : text,
+    );
+  }
+
+  @override
+  SelectionResult dispatchSelectionEvent(SelectionEvent event) {
+    final point = origin;
+    return super.dispatchSelectionEvent(
+      event is SelectAllSelectionEvent && point != null
+          ? SelectWordSelectionEvent(globalPosition: point)
+          : event,
+    );
+  }
+}
+
+class _ParagraphSelectionDelegate extends StaticSelectionContainerDelegate {
+  @override
+  SelectedContent? getSelectedContent() {
+    final content = super.getSelectedContent();
+    return content == null || content.plainText.isEmpty
+        ? content
+        : SelectedContent(plainText: '${content.plainText}\n');
+  }
+}
+
 class RemotePostReaderState extends ConsumerState<RemotePostReader>
     with WidgetsBindingObserver {
   CatalogItem? initialSummary;
@@ -60,7 +101,51 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   (String, double)? allAnchor;
   double allOffset = 0;
   bool switching = false, openingMagnet = false;
+  final selectionKey = GlobalKey<SelectionAreaState>();
+  final selectionFocus = FocusNode();
+  final selectionDelegate = _PressSelectionDelegate();
   bool get onlyAuthor => allReader != null;
+
+  Future<void> saveReadingPosition() async {
+    timer?.cancel();
+    _save();
+    await writes.catchError((Object _) {});
+  }
+
+  void _selectAtPress(Offset position) {
+    final region = selectionKey.currentState?.selectableRegion;
+    if (region == null) return;
+    selectionFocus.requestFocus();
+    selectionDelegate.origin = position;
+    region.selectAll(SelectionChangedCause.toolbar);
+    selectionDelegate.origin = null;
+    if (selectionDelegate.getSelectedContent()?.plainText.isEmpty ?? true) {
+      region.clearSelection();
+      return;
+    }
+  }
+
+  Widget _selectionMenu(BuildContext context, SelectableRegionState region) =>
+      AdaptiveTextSelectionToolbar.buttonItems(
+        anchors: region.contextMenuAnchors,
+        buttonItems: [
+          for (final item in region.contextMenuButtonItems)
+            if (item.type == ContextMenuButtonType.copy)
+              ContextMenuButtonItem(
+                type: ContextMenuButtonType.copy,
+                onPressed: () async {
+                  final text = selectionDelegate
+                      .getSelectedContent()
+                      ?.plainText;
+                  if (text == null || text.isEmpty) return;
+                  await copyText(context, text);
+                  if (region.mounted) region.clearSelection();
+                },
+              )
+            else
+              item,
+        ],
+      );
 
   void showMagnets() => showPostMagnets(
     context,
@@ -74,7 +159,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   );
 
   Future<void> toggleAuthor() async {
-    if (switching || restoring) return;
+    if (switching || restoring || returningToFirst) return;
     timer?.cancel();
     if (!onlyAuthor) _save();
     final anchor = onlyAuthor ? allAnchor : _anchor();
@@ -145,6 +230,88 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   final scroll = ScrollController();
+  final showFirstFloor = ValueNotifier(false);
+  bool returningToFirst = false;
+  bool get _startsAfterFirstPage {
+    final uri = reader.current;
+    return uri != null &&
+        JavbusForumParser.canonicalThreadUri(uri).queryParameters['page'] !=
+            '1';
+  }
+
+  void _updateFirstFloorAction() {
+    if (_startsAfterFirstPage) {
+      showFirstFloor.value = true;
+    } else if (scroll.hasClients) {
+      final height = scroll.position.viewportDimension;
+      if (scroll.offset > height * 2) showFirstFloor.value = true;
+      if (scroll.offset < height * .5) showFirstFloor.value = false;
+    }
+  }
+
+  Future<void> _returnToFirstFloor() async {
+    if (switching || restoring || returningToFirst) return;
+    if (!_startsAfterFirstPage) {
+      if (scroll.hasClients) scroll.jumpTo(0);
+      _updateFirstFloorAction();
+      return;
+    }
+    timer?.cancel();
+    _save();
+    setState(() => returningToFirst = true);
+    ForumThreadController? candidate = ForumThreadController(
+      reader.repository,
+      widget.id,
+      originalFloorNumbers: reader.originalFloorNumbers,
+    );
+    try {
+      // Read separately so a failure leaves the current page and anchor intact.
+      await candidate.refresh(
+        pageUrl: onlyAuthor
+            ? reader.current!.replace(
+                queryParameters: {
+                  ...reader.current!.queryParameters,
+                  'page': '1',
+                },
+              )
+            : null,
+      );
+      if (!mounted) return;
+      if (candidate.error != null) throw candidate.error!;
+      if (candidate.current == null ||
+          JavbusForumParser.canonicalThreadUri(candidate.current!)
+                  .queryParameters['page'] !=
+              '1') {
+        throw const CatalogFailure('网站未返回首楼页，已保留阅读位置，请重试');
+      }
+      reader.removeListener(_changed);
+      reader.dispose();
+      reader = candidate;
+      candidate = null;
+      reader.addListener(_changed);
+      keys.clear();
+      setState(() => restoring = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && scroll.hasClients) scroll.jumpTo(0);
+    } on Object catch (error) {
+      if (mounted) {
+        inform(
+          context,
+          error is CatalogFailure ? error.message : '首楼读取失败，已保留阅读位置，请重试',
+        );
+      }
+    } finally {
+      candidate?.dispose();
+      if (mounted) {
+        setState(() {
+          returningToFirst = false;
+          restoring = false;
+        });
+        _updateFirstFloorAction();
+      }
+    }
+  }
+
   final viewport = GlobalKey();
   final keys = <String, GlobalKey>{};
   Timer? timer;
@@ -206,6 +373,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 11,
+            height: 14 / 11,
             color: context.theme.colors.mutedForeground,
           ),
         ),
@@ -255,6 +423,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     if (mounted) setState(() => restoring = false);
   }
 
+  bool _timeInHeader(ForumReply floor) =>
+      floor.floor != 1 && floor.time != null && floor.content.length <= 1;
+
   List<_Entry> _entries() => [
     for (final floor in reader.floors) ...[
       // Put the first content block beside the avatar without building a whole
@@ -269,7 +440,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           quote: _contentEntries(floor, floor.content).first.quote,
         ),
       ..._contentEntries(floor, floor.content).skip(floor.floor == 1 ? 0 : 1),
-      if (floor.floor != 1 && floor.time != null) _Entry(floor, -4, null),
+      if (floor.floor != 1 && floor.time != null && !_timeInHeader(floor))
+        _Entry(floor, -4, null),
       if (floor.signature.isNotEmpty) _Entry(floor, -3, null),
       _Entry(floor, -2, null),
     ],
@@ -299,9 +471,11 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   void _changed() {
+    _updateFirstFloorAction();
     final item = reader.item;
     if (item != null && !visited) {
       visited = true;
+      final scope = ProviderScope.containerOf(context, listen: false);
       unawaited(
         ref
             .read(favoritesProvider.notifier)
@@ -312,10 +486,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         store
             .visit(widget.id, 'post', summary: item)
             .then((_) {
-              if (mounted) {
-                ref.invalidate(browsingProvider('post'));
-                ref.invalidate(catalogSummaryProvider(widget.id));
-              }
+              scope.invalidate(browsingProvider('post'));
+              scope.invalidate(catalogSummaryProvider(widget.id));
             })
             .catchError((Object _) {}),
       );
@@ -323,7 +495,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   void _scroll() {
-    if (restoring) return;
+    _updateFirstFloorAction();
+    if (restoring || returningToFirst) return;
     timer?.cancel();
     timer = Timer(const Duration(milliseconds: 500), _save);
     if (scroll.hasClients &&
@@ -381,8 +554,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       if (!mounted || !scroll.hasClients) return;
       final ctx = keys[target]?.currentContext;
       if (ctx != null && ctx.mounted) {
-        await Scrollable.ensureVisible(
-          ctx,
+        // Keep anchor restoration inside this reader, not the outer forum tabs.
+        await scroll.position.ensureVisible(
+          ctx.findRenderObject()!,
           alignment: 0,
           duration: Duration.zero,
         );
@@ -416,6 +590,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     reader.dispose();
     allReader?.dispose();
     scroll.dispose();
+    showFirstFloor.dispose();
+    selectionFocus.dispose();
+    selectionDelegate.dispose();
     super.dispose();
   }
 
@@ -460,6 +637,10 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     ForumReply? floor,
     ForumComment? comment,
   }) async {
+    if (selectionDelegate.value.status != SelectionStatus.none) {
+      selectionKey.currentState?.selectableRegion.clearSelection();
+      return;
+    }
     if (composing) return;
     if (ref.read(forumWriteRepositoryProvider) == null) {
       inform(
@@ -567,7 +748,13 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     );
   }
 
-  Future<void> _floorMenu(ForumReply floor, {ForumComment? comment}) async {
+  Future<void> _floorMenu(
+    ForumReply floor, {
+    ForumComment? comment,
+    Offset? selectionAt,
+    Offset? menuAt,
+  }) async {
+    final point = selectionAt;
     final author = comment?.author ?? floor.author;
     final authorId = comment == null ? floor.authorId : comment.authorId;
     final time = comment == null ? floor.time : comment.time;
@@ -577,65 +764,52 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         floor.authorId != null &&
         ref.read(profileProvider).asData?.value.owner ==
             'javbus:user:${floor.authorId}';
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 480),
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                title: Text(
-                  author,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  '${comment == null ? '第 ${floor.floor ?? "—"} 楼' : '楼层内回复'}'
-                  '${time == null ? '' : '\n${ForumTime.full(time)}'}',
-                ),
-              ),
-              ListTile(
-                leading: const Icon(FLucideIcons.reply),
-                title: const Text('回复这条评论'),
-                onTap: () => Navigator.pop(context, 'reply'),
-              ),
-              ListTile(
-                leading: const Icon(FLucideIcons.copy),
-                title: const Text('复制内容'),
-                onTap: () => Navigator.pop(context, 'copy'),
-              ),
-              if (authorId != null)
-                ListTile(
-                  leading: const Icon(FLucideIcons.user),
-                  title: const Text('查看作者空间'),
-                  onTap: () => Navigator.pop(context, 'space'),
-                ),
-              if (ownFloor)
-                ListTile(
-                  leading: const Icon(FLucideIcons.penLine),
-                  title: const Text('追评'),
-                  onTap: () => Navigator.pop(context, 'append'),
-                ),
-            ],
-          ),
+    final action = await chooseAppMenu<String>(
+      context,
+      label: '$author的评论操作',
+      position: menuAt ?? selectionAt,
+      footer: time == null ? null : ForumTime.full(time),
+      items: [
+        const AppMenuItem(
+          value: 'reply',
+          label: '回复这条评论',
+          icon: FLucideIcons.reply,
         ),
-      ),
+        const AppMenuItem(
+          value: 'copy',
+          label: '复制全部',
+          icon: FLucideIcons.copy,
+        ),
+        if (point != null)
+          const AppMenuItem(
+            value: 'select',
+            label: '选中复制',
+            icon: FLucideIcons.textSelect,
+          ),
+        if (authorId != null)
+          const AppMenuItem(
+            value: 'space',
+            label: '查看作者空间',
+            icon: FLucideIcons.user,
+            trailing: FLucideIcons.chevronRight,
+            dividerBefore: true,
+          ),
+        if (ownFloor)
+          const AppMenuItem(
+            value: 'append',
+            label: '追评',
+            icon: FLucideIcons.penLine,
+          ),
+      ],
     );
     if (!mounted) return;
     switch (action) {
       case 'reply':
         await _compose(ForumWriteKind.comment, floor: floor, comment: comment);
       case 'copy':
-        await Clipboard.setData(
-          ClipboardData(text: comment?.body ?? floor.body),
-        );
-        if (mounted) inform(context, '内容已复制');
+        await copyText(context, comment?.body ?? floor.body);
+      case 'select':
+        if (point != null) _selectAtPress(point);
       case 'space':
         if (authorId != null) context.push('/space/javbus:user:$authorId');
       case 'append':
@@ -683,14 +857,18 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
               : Semantics(
                   button: true,
                   label: '查看帖子图片',
-                  child: InkWell(
-                    onTap: () => _gallery(image, floor),
-                    onLongPress: signature
-                        ? null
-                        : () => _floorMenu(floor, comment: comment),
-                    child: ForumImageView(
-                      image: image,
-                      referer: floor.pageUri!.toString(),
+                  child: GestureDetector(
+                    onLongPressStart: (event) => _floorMenu(
+                      floor,
+                      comment: comment,
+                      menuAt: event.globalPosition,
+                    ),
+                    child: InkWell(
+                      onTap: () => _gallery(image, floor),
+                      child: ForumImageView(
+                        image: image,
+                        referer: floor.pageUri!.toString(),
+                      ),
                     ),
                   ),
                 )
@@ -710,9 +888,13 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                     floor: floor,
                     comment: comment,
                   ),
-            onLongPress: !interactive || signature
+            onLongPress: signature
                 ? null
-                : () => _floorMenu(floor, comment: comment),
+                : (position) => _floorMenu(
+                    floor,
+                    comment: comment,
+                    selectionAt: position,
+                  ),
           );
     return body;
   }
@@ -721,7 +903,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     excludeFromSemantics: true,
     // Consume reference taps so the enclosing reply target stays inactive here.
     onTap: () {},
-    onLongPress: () => _floorMenu(row.floor, comment: comment),
+    onLongPressStart: (event) =>
+        _floorMenu(row.floor, comment: comment, menuAt: event.globalPosition),
     child: Container(
       key: comment == null
           ? ValueKey('quote-${row.floor.id}-${row.block}')
@@ -759,6 +942,12 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     ),
   );
 
+  bool _isOriginalPoster(String? userId) {
+    final authorId =
+        reader.authorId ?? allReader?.authorId ?? initialSummary?.authorId;
+    return userId != null && authorId != null && userId == authorId;
+  }
+
   Widget _comments(ForumReply floor) {
     final state = reader.comments[floor.id]!;
     return Column(
@@ -770,6 +959,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
             padding: const EdgeInsets.only(bottom: 8),
             child: ForumCommentLayout(
               author: comment.author,
+              isOriginalPoster: _isOriginalPoster(comment.authorId),
               avatarUrl: comment.avatarUrl,
               referer: floor.pageUri!.toString(),
               onAuthor: comment.authorId == null
@@ -781,7 +971,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                 floor: floor,
                 comment: comment,
               ),
-              onLongPress: () => _floorMenu(floor, comment: comment),
+              onLongPress: (point) =>
+                  _floorMenu(floor, comment: comment, menuAt: point),
               children: [
                 if (comment.replyTo != null)
                   Text(
@@ -793,7 +984,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   ),
                 for (final entry in _contentEntries(floor, comment.content))
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.only(
+                      bottom: ForumCommentLayout.textGap,
+                    ),
                     child: entry.quote.isNotEmpty
                         ? _quote(entry, comment: comment)
                         : _block(
@@ -809,7 +1002,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                     style: const TextStyle(fontSize: 15, height: 1.5),
                   ),
                 if (comment.time != null) ...[
-                  const SizedBox(height: 3),
+                  if (comment.content.isEmpty)
+                    const SizedBox(height: ForumCommentLayout.textGap),
                   _timeLabel(comment.time!),
                 ],
               ],
@@ -848,6 +1042,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         ? null
         : _Entry(floor, 0, row.content, quote: row.quote);
     final colors = context.theme.colors;
+    final inlineTime = _timeInHeader(floor);
     return Column(
       children: [
         if (floor.floor != 1)
@@ -859,6 +1054,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           ),
         ForumCommentLayout(
           author: floor.author,
+          isOriginalPoster:
+              floor.floor == 1 || _isOriginalPoster(floor.authorId),
           avatarUrl: floor.avatarUrl,
           referer: floor.pageUri!.toString(),
           onAuthor: floor.authorId == null
@@ -867,17 +1064,11 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           onReply: floor.floor == 1
               ? null
               : () => _compose(ForumWriteKind.comment, floor: floor),
-          onLongPress: () => _floorMenu(floor),
+          onLongPress: (point) => _floorMenu(floor, menuAt: point),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (floor.floor == 1)
-                Text(
-                  '楼主',
-                  style: TextStyle(fontSize: 11, color: colors.primary),
-                ),
               if (floor.floor != null) ...[
-                const SizedBox(width: 8),
                 Text(
                   '#${floor.floor}',
                   style: TextStyle(fontSize: 11, color: colors.mutedForeground),
@@ -895,6 +1086,14 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                     ? _quote(first)
                     : _block(first.content!, floor, interactive: false),
               ),
+            if (inlineTime) ...[
+              const SizedBox(height: ForumCommentLayout.textGap),
+              KeyedSubtree(
+                // Keep saved timestamp anchors valid after joining this row.
+                key: keys.putIfAbsent('${floor.id}:-4', GlobalKey.new),
+                child: _timeLabel(floor.time!),
+              ),
+            ],
           ],
         ),
       ],
@@ -930,11 +1129,11 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   : initialSummary?.tags ?? <String>[])
               .where((tag) => tag.startsWith('浏览 '))
               .firstOrNull;
-      return ColoredBox(
+      final content = ColoredBox(
         color: colors.card,
-        child: Stack(
+        child: Column(
           children: [
-            Positioned.fill(
+            Expanded(
               child: RefreshIndicator(
                 onRefresh: () => reader.refresh(pageUrl: reader.current),
                 child: SizedBox(
@@ -1002,45 +1201,6 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                                       ),
                                   ],
                                 ),
-                                if (restoring && !switching)
-                                  const Padding(
-                                    padding: EdgeInsets.only(top: 8),
-                                    child: Text(
-                                      '正在恢复阅读位置…',
-                                      style: TextStyle(fontSize: 12),
-                                    ),
-                                  ),
-                                if (reader.current != null &&
-                                    (int.tryParse(
-                                              reader
-                                                      .current!
-                                                      .queryParameters['page'] ??
-                                                  '1',
-                                            ) ??
-                                            1) >
-                                        1)
-                                  TextButton(
-                                    onPressed: () async {
-                                      await reader.refresh(
-                                        pageUrl:
-                                            onlyAuthor &&
-                                                reader.authorOnly != null
-                                            ? reader.authorOnly!.replace(
-                                                queryParameters: {
-                                                  ...reader
-                                                      .authorOnly!
-                                                      .queryParameters,
-                                                  'page': '1',
-                                                },
-                                              )
-                                            : null,
-                                      );
-                                      if (mounted && scroll.hasClients) {
-                                        scroll.jumpTo(0);
-                                      }
-                                    },
-                                    child: const Text('回到首楼'),
-                                  ),
                               ],
                             ),
                           ),
@@ -1050,6 +1210,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                         itemCount: rows.length,
                         itemBuilder: (context, i) {
                           final row = rows[i], floor = row.floor;
+                          final beforeReplies =
+                              i + 1 < rows.length && rows[i + 1].block == -2;
                           return _width(
                             Padding(
                               key: keys.putIfAbsent(row.key, GlobalKey.new),
@@ -1062,11 +1224,15 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                                         : 0),
                                 0,
                                 20,
-                                row.block == -2 || row.block == -4
+                                row.block == -2 ||
+                                        row.block == -4 ||
+                                        (row.block == -1 &&
+                                            _timeInHeader(floor)) ||
+                                        beforeReplies
                                     ? 8
                                     : floor.floor == 1
                                     ? 10
-                                    : 4,
+                                    : ForumCommentLayout.textGap,
                               ),
                               child: row.block == -1
                                   ? _floorHeader(row)
@@ -1100,7 +1266,12 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                       ),
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
+                          padding:
+                              !reader.loading &&
+                                  reader.error == null &&
+                                  reader.next == null
+                              ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
+                              : const EdgeInsets.all(20),
                           child: Center(
                             child: reader.loading
                                 ? const SizedBox(
@@ -1139,20 +1310,46 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                 ),
               ),
             ),
-            Positioned(
-              right: 16,
-              bottom: 16,
-              child: SafeArea(
-                top: false,
-                left: false,
-                right: false,
-                child: ForumReplyAction(
-                  busy: composing,
-                  onPressed: () => _compose(ForumWriteKind.reply),
-                ),
+            ValueListenableBuilder(
+              valueListenable: showFirstFloor,
+              builder: (context, show, _) => ForumReadingBar(
+                composing: composing,
+                returning: returningToFirst,
+                onReply: returningToFirst || switching
+                    ? null
+                    : () => _compose(ForumWriteKind.reply),
+                onFirstFloor: show && !switching ? _returnToFirstFloor : null,
               ),
             ),
           ],
+        ),
+      );
+      return ColoredBox(
+        color: colors.card,
+        child: SelectionArea(
+          key: selectionKey,
+          focusNode: selectionFocus,
+          contextMenuBuilder: _selectionMenu,
+          child: SelectionContainer(
+            delegate: selectionDelegate,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Offstage(offstage: restoring, child: content),
+                ),
+                if (restoring)
+                  const Center(
+                    child: SizedBox.square(
+                      dimension: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: '正在恢复阅读位置',
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       );
     },
@@ -1175,7 +1372,8 @@ class _ForumText extends StatefulWidget {
     this.onTap,
     this.onLongPress,
   });
-  final VoidCallback? onTap, onLongPress;
+  final VoidCallback? onTap;
+  final ValueChanged<Offset>? onLongPress;
   final bool compact;
   final bool quoted, article;
   final List<ForumInline> spans;
@@ -1186,6 +1384,7 @@ class _ForumText extends StatefulWidget {
 
 class _ForumTextState extends State<_ForumText> {
   final recognizers = <TapGestureRecognizer>[];
+  final selectionDelegate = _ParagraphSelectionDelegate();
   void clear() {
     for (final r in recognizers) {
       r.dispose();
@@ -1196,6 +1395,7 @@ class _ForumTextState extends State<_ForumText> {
   @override
   void dispose() {
     clear();
+    selectionDelegate.dispose();
     super.dispose();
   }
 
@@ -1247,15 +1447,22 @@ class _ForumTextState extends State<_ForumText> {
             : context.theme.colors.foreground,
       ),
     );
+    final selectable = SelectionContainer(
+      delegate: selectionDelegate,
+      child: text,
+    );
     return widget.onTap == null && widget.onLongPress == null
-        ? text
+        ? selectable
         : Semantics(
             button: widget.onTap != null,
             label: widget.onTap == null ? null : '回复这条评论',
-            child: InkWell(
-              onTap: widget.onTap,
-              onLongPress: widget.onLongPress,
-              child: text,
+            child: GestureDetector(
+              onLongPressStart: widget.onLongPress == null
+                  ? null
+                  : (details) => widget.onLongPress!(details.globalPosition),
+              child: widget.onTap == null
+                  ? selectable
+                  : InkWell(onTap: widget.onTap, child: selectable),
             ),
           );
   }

@@ -57,6 +57,40 @@ Future<void> mountWriter(
 }
 
 void main() {
+  testWidgets(
+    'reply starts at one line, grows with text and shrinks on deletion',
+    (tester) async {
+      final f = WriteFixture();
+      addTearDown(f.close);
+      await mountWriter(tester, f, const Size(412, 892));
+      await tester.tap(find.byTooltip('写回复'));
+      await tester.pumpAndSettle();
+      final input = find.byKey(const ValueKey('reply-input'));
+      final editable = find.descendant(
+        of: input,
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(editable).minLines, 1);
+      expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
+      final initial = tester.getSize(input);
+      await tester.enterText(editable, '第一行\n第二行\n第三行');
+      await tester.pumpAndSettle();
+      expect(tester.getSize(input).height, greaterThan(initial.height));
+      expect(tester.getSize(input).width, initial.width);
+      await tester.enterText(editable, List.filled(12, '多行内容').join('\n'));
+      await tester.pumpAndSettle();
+      final capped = tester.getSize(input).height;
+      await tester.enterText(editable, List.filled(20, '更多内容').join('\n'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(input).height, capped);
+      await tester.enterText(editable, '一行');
+      await tester.pumpAndSettle();
+      expect(tester.getSize(input), initial);
+      expect(f.posts, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('reply keeps drafts silently and keeps publish near the input', (
     tester,
   ) async {
@@ -140,7 +174,7 @@ void main() {
     await mountWriter(tester, f, const Size(914, 411));
     await tester.longPress(find.text('横屏楼层正文'));
     await tester.pumpAndSettle();
-    expect(find.text('复制内容').hitTestable(), findsOneWidget);
+    expect(find.text('复制全部').hitTestable(), findsOneWidget);
     expect(find.text('查看作者空间').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -154,7 +188,7 @@ void main() {
       await mountWriter(tester, f, const Size(412, 892));
       await tester.longPress(find.text('未知账号的评论'));
       await tester.pumpAndSettle();
-      expect(find.text('复制内容'), findsOneWidget);
+      expect(find.text('复制全部'), findsOneWidget);
       expect(find.text('查看作者空间'), findsNothing);
       expect(f.posts, 0);
     },
@@ -193,7 +227,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.longPress(find.text('第二楼内容'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('复制内容'));
+      await tester.tap(find.text('复制全部'));
       await tester.pumpAndSettle();
       expect(copied, '第二楼内容');
       await tester.tap(find.text('楼中评论内容'));
@@ -352,7 +386,11 @@ void main() {
     (tester) async {
       final f = WriteFixture();
       addTearDown(f.close);
-      await mountWriter(tester, f, const Size(892, 412));
+      await mountWriter(tester, f, const Size(892, 412), scale: 1.3);
+      tester.view.padding = const FakeViewPadding(top: 24);
+      tester.view.viewPadding = const FakeViewPadding(top: 24);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
       await tester.tap(find.byTooltip('写回复'));
       await tester.pumpAndSettle();
       tester.view.viewInsets = const FakeViewPadding(bottom: 263);
@@ -363,7 +401,7 @@ void main() {
         matching: find.byType(EditableText),
       );
       expect(input.hitTestable(), findsOneWidget);
-      await tester.enterText(input, 'Landscape input');
+      await tester.enterText(input, 'First line\nSecond line\nThird line');
       await tester.pumpAndSettle();
       expect(
         tester
@@ -374,6 +412,9 @@ void main() {
       );
       expect(find.text('发布回复').hitTestable(), findsOneWidget);
       expect(find.byTooltip('关闭编辑').hitTestable(), findsOneWidget);
+      final field = tester.getRect(find.byKey(const ValueKey('reply-input')));
+      expect(field.top, greaterThanOrEqualTo(24));
+      expect(field.bottom, lessThanOrEqualTo(149));
       expect(tester.takeException(), isNull);
     },
   );

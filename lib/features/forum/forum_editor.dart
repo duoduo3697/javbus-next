@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+
+export 'post_entry.dart' show checkPostAccess;
 
 import '../../shared/data/forum_models.dart';
 import '../../shared/widgets/content_widgets.dart';
@@ -14,59 +16,7 @@ import '../../shared/data/platform_actions.dart';
 import 'forum_write_repository.dart';
 import 'javbus_forum_parser.dart';
 import '../profile/profile_repository.dart';
-import '../auth/auth_repository.dart';
 import '../profile/profile_widgets.dart';
-
-final _postAccessChecks = <String>{};
-
-Future<void> checkPostAccess(
-  BuildContext context,
-  WidgetRef ref,
-  ForumBoard board,
-) async {
-  final repository = ref.read(sitePostProvider),
-      auth = ref.read(authRepositoryProvider);
-  final owner = auth?.user?.owner, key = '${auth?.user?.owner}:${board.id}';
-  if (!_postAccessChecks.add(key)) return;
-  // List rebuilds can dispose its LayoutBuilder context while this GET runs.
-  final route = ModalRoute.of(context),
-      navigator = Navigator.of(context, rootNavigator: true),
-      router = GoRouter.of(context);
-  final location = router.routeInformationProvider.value.uri;
-  final messenger = ScaffoldMessenger.of(context);
-  messenger.showSnackBar(const SnackBar(content: Text('正在读取发帖权限…')));
-  try {
-    final form = await repository!.prepare(board);
-    if (navigator.mounted &&
-        route?.isCurrent == true &&
-        router.routeInformationProvider.value.uri == location &&
-        auth?.user?.owner == owner) {
-      router.push('/forum/compose/${board.id}', extra: form);
-    }
-  } catch (e) {
-    if (navigator.mounted &&
-        route?.isCurrent == true &&
-        router.routeInformationProvider.value.uri == location &&
-        auth?.user?.owner == owner) {
-      messenger.clearSnackBars();
-      await showDialog<void>(
-        context: navigator.context,
-        builder: (dialog) => AlertDialog(
-          title: const Text('无法发帖'),
-          content: Text(e is CatalogFailure ? e.message : '暂时无法读取发帖权限，请重试'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('知道了'),
-            ),
-          ],
-        ),
-      );
-    }
-  } finally {
-    _postAccessChecks.remove(key);
-  }
-}
 
 Future<String?> showReplyEditor(
   BuildContext context, {
@@ -115,6 +65,7 @@ Future<ForumSubmitResult?> showRemoteReplyEditor(
 }) => showModalBottomSheet<ForumSubmitResult>(
   context: context,
   useRootNavigator: true,
+  useSafeArea: true,
   isScrollControlled: true,
   constraints: const BoxConstraints(maxWidth: 680),
   isDismissible: false,
@@ -571,69 +522,99 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
                                     : const CircularProgressIndicator(),
                               ),
                             )
-                          : SingleChildScrollView(
-                              padding: compact
-                                  ? const EdgeInsets.fromLTRB(12, 4, 12, 4)
-                                  : EdgeInsets.fromLTRB(20, 8, 20, 0),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (!compact)
-                                    Text(
-                                      '${widget.target.replyTo != null ? '回复 ${widget.target.replyTo}' : (widget.target.label ?? '当前主题')} · 发布到网站',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: context
-                                            .theme
-                                            .colors
-                                            .mutedForeground,
-                                      ),
+                          : LayoutBuilder(
+                              builder: (context, inputConstraints) =>
+                                  SingleChildScrollView(
+                                    padding: compact
+                                        ? const EdgeInsets.fromLTRB(
+                                            12,
+                                            4,
+                                            12,
+                                            4,
+                                          )
+                                        : EdgeInsets.fromLTRB(20, 8, 20, 0),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (!compact)
+                                          Text(
+                                            '${widget.target.replyTo != null ? '回复 ${widget.target.replyTo}' : (widget.target.label ?? '当前主题')} · 发布到网站',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: context
+                                                  .theme
+                                                  .colors
+                                                  .mutedForeground,
+                                            ),
+                                          ),
+                                        if (!compact)
+                                          const SizedBox(height: 12),
+                                        FTextField(
+                                          style: .delta(
+                                            constraints: BoxConstraints(
+                                              maxHeight: compact
+                                                  ? math.max(
+                                                      48,
+                                                      inputConstraints
+                                                              .maxHeight -
+                                                          12,
+                                                    )
+                                                  : double.infinity,
+                                            ),
+                                          ),
+                                          key: const ValueKey('reply-input'),
+                                          control: .managed(controller: body),
+                                          hint: '写下你的想法…',
+                                          autofocus: pendingSubmission == null,
+                                          minLines: 1,
+                                          maxLines: compact ? 3 : 6,
+                                          enabled:
+                                              !busy &&
+                                              pendingSubmission == null,
+                                          textInputAction:
+                                              TextInputAction.newline,
+                                        ),
+                                        if (compact) ..._statusWidgets(),
+                                        SizedBox(height: compact ? 4 : 8),
+                                        if (remoteForm?.captcha != null) ...[
+                                          const SizedBox(height: 16),
+                                          Image.memory(
+                                            remoteForm!.captcha!,
+                                            height: 60,
+                                            excludeFromSemantics: true,
+                                          ),
+                                          FTextField(
+                                            label: const Text('验证码'),
+                                            control: .managed(
+                                              controller: captcha,
+                                            ),
+                                            enabled: !busy,
+                                          ),
+                                          TextButton(
+                                            onPressed: busy
+                                                ? null
+                                                : () {
+                                                    captcha.clear();
+                                                    _load();
+                                                  },
+                                            child: const Text('换一张验证码'),
+                                          ),
+                                        ],
+                                        if (remoteForm?.question != null) ...[
+                                          const SizedBox(height: 16),
+                                          Text(remoteForm!.question!),
+                                          FTextField(
+                                            label: const Text('验证问答'),
+                                            control: .managed(
+                                              controller: answer,
+                                            ),
+                                            enabled: !busy,
+                                          ),
+                                        ],
+                                      ],
                                     ),
-                                  if (!compact) const SizedBox(height: 12),
-                                  FTextField(
-                                    key: const ValueKey('reply-input'),
-                                    control: .managed(controller: body),
-                                    hint: '写下你的想法…',
-                                    minLines: compact ? 1 : 3,
-                                    maxLines: compact ? 3 : 6,
-                                    enabled: !busy && pendingSubmission == null,
-                                    textInputAction: TextInputAction.newline,
                                   ),
-                                  if (compact) ..._statusWidgets(),
-                                  SizedBox(height: compact ? 4 : 8),
-                                  if (remoteForm?.captcha != null) ...[
-                                    const SizedBox(height: 16),
-                                    Image.memory(
-                                      remoteForm!.captcha!,
-                                      height: 60,
-                                      excludeFromSemantics: true,
-                                    ),
-                                    FTextField(
-                                      label: const Text('验证码'),
-                                      control: .managed(controller: captcha),
-                                      enabled: !busy,
-                                    ),
-                                    TextButton(
-                                      onPressed: busy
-                                          ? null
-                                          : () {
-                                              captcha.clear();
-                                              _load();
-                                            },
-                                      child: const Text('换一张验证码'),
-                                    ),
-                                  ],
-                                  if (remoteForm?.question != null) ...[
-                                    const SizedBox(height: 16),
-                                    Text(remoteForm!.question!),
-                                    FTextField(
-                                      label: const Text('验证问答'),
-                                      control: .managed(controller: answer),
-                                      enabled: !busy,
-                                    ),
-                                  ],
-                                ],
-                              ),
                             ),
                     ),
                     _footer(compact: compact),

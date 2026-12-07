@@ -849,9 +849,10 @@ abstract final class JavbusForumParser {
       );
     }
     if (floors.isEmpty) throw const CatalogFailure('未能读取帖子楼层，请重试');
-    final publisher = text(
-      page.document.querySelector('.nthread_other .authi a.au'),
+    final publisherNode = page.document.querySelector(
+      '.nthread_other .authi a.au',
     );
+    final publisher = text(publisherNode);
     final published = text(
       page.document.querySelector('.nthread_other .authi > span.mr10'),
     );
@@ -874,6 +875,7 @@ abstract final class JavbusForumParser {
       body: '',
 
       board: currentBoard,
+      authorId: userId(publisherNode, page.uri) ?? firstFloor?.authorId,
       pageUrl: threadUri(id).toString(),
     );
     return ForumThreadPage(

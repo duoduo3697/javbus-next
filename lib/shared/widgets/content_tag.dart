@@ -19,6 +19,7 @@ class ContentTag extends StatelessWidget {
       ),
       child: Text(
         label,
+        textAlign: TextAlign.center,
         style: TextStyle(
           fontSize: 13,
           height: 20 / 13,

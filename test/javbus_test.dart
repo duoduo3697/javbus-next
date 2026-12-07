@@ -50,6 +50,65 @@ JavbusClient client(FixtureAdapter adapter) =>
     JavbusClient(dio: Dio()..httpClientAdapter = adapter);
 
 void main() {
+  test('detail and persisted favorites retain the listing poster independently of the original cover', () async {
+    final store = MemoryStore();
+    final adapter = FixtureAdapter(
+      (options) =>
+          body(fixture(options.uri.path == '/DEMO-001' ? 'detail' : 'list')),
+    );
+    final transport = client(adapter);
+    addTearDown(transport.close);
+    final repository = JavbusCatalogRepository(store, client: transport);
+    final listing = await repository.fetch(
+      const FeedQuery(ContentKind.movie),
+      0,
+    );
+    final poster = listing.items.first.coverUrl;
+    await store.replaceFavorites(ContentKind.movie, [
+      listing.items.first,
+    ], owner: 'javbus:guest');
+    final detail = (await repository.load(listing.items.first.id))!;
+    expect(detail.coverUrl, poster);
+    expect(detail.movieInfo!.fullCoverUrl, isNot(poster));
+    expect(detail.movieInfo!.fullCoverUrl, endsWith('/pics/cover/demo.jpg'));
+    await store.visit(detail.id, 'movie', summary: detail);
+    expect((await repository.summary(detail.id))!.coverUrl, poster);
+    final reopened = JavbusCatalogRepository(store, client: transport);
+    expect((await reopened.summary(detail.id))!.coverUrl, poster);
+    final refreshed = await repository.fetch(
+      const FeedQuery(ContentKind.movie),
+      0,
+    );
+    await store.replaceFavorites(
+      ContentKind.movie,
+      refreshed.items,
+      owner: 'javbus:guest',
+    );
+    expect((await reopened.summary(detail.id))!.coverUrl, poster);
+  });
+  test('unavailable DMM originals stop at the placeholder redirect', () async {
+    final adapter = FixtureAdapter(
+      (_) => body(
+        '',
+        status: 302,
+        headers: {
+          'location': [
+            'https://pics.dmm.com/mono/movie/n/now_printing/now_printing.jpg',
+          ],
+        },
+      ),
+    );
+    final transport = client(adapter);
+    addTearDown(transport.close);
+    await expectLater(
+      transport.media(
+        Uri.parse('https://pics.dmm.co.jp/digital/video/fictional/sample.jpg'),
+        referer: Uri.parse('$javbusOrigin/DEMO-001'),
+      ),
+      throwsA(isA<CatalogFailure>()),
+    );
+    expect(adapter.calls, hasLength(1));
+  });
   test('invalid and retired demo IDs never resolve to fictional content or make network requests', () async {
     final adapter = FixtureAdapter(
       (_) => throw StateError('unexpected request'),

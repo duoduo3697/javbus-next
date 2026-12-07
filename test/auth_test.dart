@@ -736,6 +736,20 @@ void main() {
       ]),
     );
     expect(site.calls.where((r) => r.uri.path.contains('sort=4')), isEmpty);
+    const orderKey = 'favorite-order/javbus:user:42/movie';
+    expect(
+      (await store.records(orderKey))[orderKey],
+      'javbus:movie:DEMO-001\njavbus:movie:DEMO-002',
+    );
+    final saved = await c.read(favoriteItemsProvider('javbus:user:42').future);
+    expect(
+      saved.firstWhere((e) => e.item.id == 'javbus:movie:DEMO-001').recentOrder,
+      0,
+    );
+    expect(
+      saved.firstWhere((e) => e.item.id == 'javbus:movie:DEMO-002').recentOrder,
+      1,
+    );
   });
   test('guest and account caches remain isolated through logout and a different account login', () async {
     final site = FakeSite(), vault = MemorySession();

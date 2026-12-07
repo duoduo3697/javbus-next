@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +8,25 @@ import '../../features/library/javbus_client.dart';
 import 'image_retention.dart';
 
 typedef CatalogMediaLoader = Future<Uint8List> Function(Uri uri, Uri referer);
+
+final catalogImageSizeProvider = FutureProvider.autoDispose
+    .family<ui.Size, ({String url, String referer})>((ref, key) async {
+      final bytes = await ref.watch(catalogImageProvider(key).future);
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      try {
+        final descriptor = await ui.ImageDescriptor.encoded(buffer);
+        try {
+          return ui.Size(
+            descriptor.width.toDouble(),
+            descriptor.height.toDouble(),
+          );
+        } finally {
+          descriptor.dispose();
+        }
+      } finally {
+        buffer.dispose();
+      }
+    }, retry: (_, _) => null);
 final catalogMediaLoaderProvider = Provider<CatalogMediaLoader>((ref) {
   // Public catalog images never use the signed-in account's transport.
   final client = JavbusClient();
@@ -23,7 +44,15 @@ final catalogImageProvider = FutureProvider.autoDispose
       if (ref.mounted) {
         final link = ref.keepAlive();
         cache.retain(key, bytes.lengthInBytes, link.close);
-        ref.onCancel(() => cache.touch(key));
+        ref.onCancel(() {
+          if (!cache.touch(key)) {
+            scheduleMicrotask(() {
+              if (ref.mounted) {
+                cache.retain(key, bytes.lengthInBytes, ref.keepAlive().close);
+              }
+            });
+          }
+        });
         ref.onResume(() => cache.touch(key));
         ref.onDispose(() => cache.forget(key));
       }

@@ -299,6 +299,12 @@ class JavbusClient {
         }
         if (epoch != _epoch) throw const CatalogFailure('账号状态已变化');
         final site = isSiteUri(target);
+        // DMM returns a successful placeholder image for unavailable originals.
+        if ((target.host == 'pics.dmm.com' ||
+                target.host == 'pics.dmm.co.jp') &&
+            target.path.contains('/now_printing/')) {
+          throw const CatalogFailure('原图暂不可用');
+        }
         final cookies = site ? await jar.loadForRequest(target) : <Cookie>[];
         final response = await _dio
             .getUri<List<int>>(

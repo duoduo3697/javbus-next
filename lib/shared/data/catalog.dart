@@ -74,6 +74,7 @@ class MovieImage {
 
 class MovieInfo {
   const MovieInfo({
+    this.fullCoverUrl,
     this.fields = const {},
     this.performers = const [],
     this.images = const [],
@@ -85,6 +86,7 @@ class MovieInfo {
     this.favoriteOwner,
     this.favoriteRevision = 0,
   });
+  final String? fullCoverUrl;
   final Map<String, String> fields;
   final List<String> performers;
   final List<MovieImage> images;

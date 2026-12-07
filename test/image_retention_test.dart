@@ -56,6 +56,101 @@ void main() {
     expect(released.last, 'large');
   });
 
+  test('a multi-GIF floor fits the bounded cache and reuses every download after leaving the viewport', () async {
+    var loads = 0;
+    final sizes = [10541937, 7383936, 6774747, 8751326, 7497588];
+    final container = ProviderContainer(
+      overrides: [
+        forumMediaLoaderProvider.overrideWithValue((uri, _) async {
+          loads++;
+          return Uint8List(sizes[int.parse(uri.pathSegments.last)]);
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(profileProvider.future);
+    final images = [
+      for (var i = 0; i < sizes.length; i++)
+        forumImageProvider((
+          url: 'https://images.example.test/$i',
+          referer: 'https://www.javbus.com/forum/',
+          owner: 'javbus:guest',
+        )),
+    ];
+    final visible = [
+      for (final image in images) container.listen(image, (_, _) {}),
+    ];
+    for (final image in images) {
+      await container.read(image.future);
+    }
+    for (final sub in visible) {
+      sub.close();
+    }
+    await container.pump();
+    for (final image in images.reversed) {
+      final returned = container.listen(image, (_, _) {});
+      await container.read(image.future);
+      returned.close();
+    }
+    expect(loads, sizes.length);
+    final cache = container.read(imageRetentionProvider);
+    expect(cache.bytes, sizes.reduce((a, b) => a + b));
+    expect(cache.bytes, lessThanOrEqualTo(cache.maxBytes));
+  });
+
+  for (final public in [false, true]) {
+    test(
+      '$public: a visible image evicted by pressure becomes recent again when scrolling offscreen',
+      () async {
+        var loads = 0;
+        final cache = ImageRetention(maxBytes: 10, maxEntries: 2);
+        final container = ProviderContainer(
+          overrides: [
+            imageRetentionProvider.overrideWithValue(cache),
+            catalogMediaLoaderProvider.overrideWithValue((_, _) async {
+              loads++;
+              return Uint8List(6);
+            }),
+            forumMediaLoaderProvider.overrideWithValue((_, _) async {
+              loads++;
+              return Uint8List(6);
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(profileProvider.future);
+        final image = public
+            ? catalogImageProvider((
+                url: 'https://images.example.test/animated',
+                referer: 'https://www.javbus.com/forum/',
+              ))
+            : forumImageProvider((
+                url: 'https://images.example.test/animated',
+                referer: 'https://www.javbus.com/forum/',
+                owner: 'javbus:guest',
+              ));
+        final visible = container.listen(image, (_, _) {});
+        await container.read(image.future);
+        cache.retain('another-visible-image', 6, () {});
+        expect(cache.bytes, 6);
+        visible.close();
+        await container.pump();
+        final returned = container.listen(image, (_, _) {});
+        await container.read(image.future);
+        expect(loads, 1);
+        expect(cache.bytes, lessThanOrEqualTo(10));
+        returned.close();
+        await container.pump();
+        cache.clear();
+        await container.pump();
+        final afterClear = container.listen(image, (_, _) {});
+        await container.read(image.future);
+        expect(loads, 2);
+        afterClear.close();
+      },
+    );
+  }
+
   test(
     'offscreen public/forum consumers reuse bytes until LRU pressure or clear',
     () async {

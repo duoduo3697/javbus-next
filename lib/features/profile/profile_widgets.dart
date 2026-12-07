@@ -8,7 +8,12 @@ import 'profile_repository.dart';
 
 void inform(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-Future<bool> confirm(BuildContext context, String title, String text) async =>
+Future<bool> confirm(
+  BuildContext context,
+  String title,
+  String text, {
+  String? action,
+}) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -21,7 +26,9 @@ Future<bool> confirm(BuildContext context, String title, String text) async =>
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('确定'),
+            child: Text(
+              action ?? title.replaceAll('？', '').replaceAll('?', ''),
+            ),
           ),
         ],
       ),
@@ -153,10 +160,10 @@ class PersonAvatar extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: context.theme.colors.primary,
-        borderRadius: BorderRadius.circular(size * .29),
+        shape: BoxShape.circle,
       ),
       child: Text(
-        name.isEmpty ? 'J' : name.substring(0, 1),
+        name.isEmpty ? 'J' : String.fromCharCode(name.runes.first),
         style: TextStyle(
           fontSize: size * .43,
           fontWeight: FontWeight.w600,

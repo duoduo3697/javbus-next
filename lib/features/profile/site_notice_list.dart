@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_images.dart';
 import 'site_notices.dart';
 import 'profile_widgets.dart';
@@ -127,127 +128,134 @@ class _SiteNoticeListState extends ConsumerState<SiteNoticeList>
               ),
             ),
             Expanded(
-              child: RefreshIndicator(
-                onRefresh: () => feed.load(refresh: true),
-                child: ListView.builder(
-                  key: const PageStorageKey('site-notices'),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  itemCount: rows.length + 1,
-                  itemBuilder: (context, index) {
-                    if (index == rows.length) {
-                      return Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          children: [
-                            if (feed.busy)
-                              const Padding(
-                                padding: EdgeInsets.all(24),
-                                child: CircularProgressIndicator(),
-                              ),
-                            if (feed.error != null)
-                              StatusView(
-                                message: feed.error!,
-                                action: '重试',
-                                onAction: feed.busy ? null : () => feed.load(),
-                              ),
-                            if (!feed.busy &&
-                                rows.isEmpty &&
-                                feed.loaded &&
-                                feed.error == null)
-                              StatusView(
-                                message: unreadOnly
-                                    ? (feed.hasMore ? '暂无未读提醒' : '本次读取时没有未读提醒')
-                                    : '暂无提醒',
-                              ),
-                            if (!feed.busy && feed.hasMore)
-                              TextButton(
-                                onPressed: () => feed.load(),
-                                child: const Text('加载更多'),
-                              ),
-                            if (!feed.busy &&
-                                !feed.hasMore &&
-                                feed.loaded &&
-                                feed.error == null &&
-                                rows.isNotEmpty)
-                              const Text(
-                                '已显示全部提醒',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                          ],
-                        ),
-                      );
-                    }
-                    final n = rows[index];
-                    return ListTile(
-                      key: ValueKey('notice:${n.id}'),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 10,
-                      ),
-                      leading: n.uid == null
-                          ? const SizedBox(
-                              width: 48,
-                              height: 48,
-                              child: Icon(Icons.notifications_none),
-                            )
-                          : ForumAvatar(
-                              name: n.name,
-                              url: n.avatar,
-                              referer: n.scope.uri.toString(),
-                              onTap: () =>
-                                  context.push('/space/javbus:user:${n.uid}'),
-                            ),
-                      title: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              n.uid == null
-                                  ? (n.scope.label.endsWith('提醒')
-                                        ? n.scope.label
-                                        : '${n.scope.label}提醒')
-                                  : '${n.scope.label} · ${n.name}',
-                              style: TextStyle(
-                                fontWeight: n.wasUnread
-                                    ? FontWeight.w600
-                                    : FontWeight.normal,
-                              ),
-                            ),
+              child: ScrollToTop(
+                child: RefreshIndicator(
+                  onRefresh: () => feed.load(refresh: true),
+                  child: ListView.builder(
+                    key: const PageStorageKey('site-notices'),
+                    padding: const EdgeInsets.only(bottom: 80),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    itemCount: rows.length + 1,
+                    itemBuilder: (context, index) {
+                      if (index == rows.length) {
+                        return Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            children: [
+                              if (feed.busy)
+                                const Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: CircularProgressIndicator(),
+                                ),
+                              if (feed.error != null)
+                                StatusView(
+                                  message: feed.error!,
+                                  action: '重试',
+                                  onAction: feed.busy
+                                      ? null
+                                      : () => feed.load(),
+                                ),
+                              if (!feed.busy &&
+                                  rows.isEmpty &&
+                                  feed.loaded &&
+                                  feed.error == null)
+                                StatusView(
+                                  message: unreadOnly
+                                      ? (feed.hasMore
+                                            ? '暂无未读提醒'
+                                            : '本次读取时没有未读提醒')
+                                      : '暂无提醒',
+                                ),
+                              if (!feed.busy && feed.hasMore)
+                                TextButton(
+                                  onPressed: () => feed.load(),
+                                  child: const Text('加载更多'),
+                                ),
+                              if (!feed.busy &&
+                                  !feed.hasMore &&
+                                  feed.loaded &&
+                                  feed.error == null &&
+                                  rows.isNotEmpty)
+                                const Text(
+                                  '已显示全部提醒',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                            ],
                           ),
-                          if (n.wasUnread)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 8),
+                        );
+                      }
+                      final n = rows[index];
+                      return ListTile(
+                        key: ValueKey('notice:${n.id}'),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 10,
+                        ),
+                        leading: n.uid == null
+                            ? const SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: Icon(Icons.notifications_none),
+                              )
+                            : ForumAvatar(
+                                name: n.name,
+                                url: n.avatar,
+                                referer: n.scope.uri.toString(),
+                                onTap: () =>
+                                    context.push('/space/javbus:user:${n.uid}'),
+                              ),
+                        title: Row(
+                          children: [
+                            Expanded(
                               child: Text(
-                                '本次新提醒',
-                                style: TextStyle(fontSize: 11),
+                                n.uid == null
+                                    ? (n.scope.label.endsWith('提醒')
+                                          ? n.scope.label
+                                          : '${n.scope.label}提醒')
+                                    : '${n.scope.label} · ${n.name}',
+                                style: TextStyle(
+                                  fontWeight: n.wasUnread
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                ),
                               ),
                             ),
-                        ],
-                      ),
-                      subtitle: Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              n.body,
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(height: 1.6),
-                            ),
-                            if (n.time.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 6),
+                            if (n.wasUnread)
+                              const Padding(
+                                padding: EdgeInsets.only(left: 8),
                                 child: Text(
-                                  n.time,
-                                  style: const TextStyle(fontSize: 11),
+                                  '本次新提醒',
+                                  style: TextStyle(fontSize: 11),
                                 ),
                               ),
                           ],
                         ),
-                      ),
-                      onTap: () => detail(n),
-                    );
-                  },
+                        subtitle: Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                n.body,
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(height: 1.6),
+                              ),
+                              if (n.time.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    n.time,
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        onTap: () => detail(n),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

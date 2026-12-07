@@ -149,10 +149,11 @@ class JavbusCatalogRepository implements CatalogRepository {
             id) {
       throw const CatalogFailure('内容标识无效');
     }
+    final posterUrl = actress ? null : (await summary(id))?.coverUrl;
     final page = await client.get(uri);
     final item = actress
         ? JavbusParser.actressDetail(page, id)
-        : JavbusParser.detail(page, id);
+        : JavbusParser.detail(page, id, posterUrl: posterUrl);
     _keep(item);
     for (final actor in item.movieInfo?.actresses ?? <CatalogItem>[]) {
       _keep(actor);

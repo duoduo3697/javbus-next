@@ -63,29 +63,32 @@ class _GuestSaved extends StatelessWidget {
               );
             }
             if (kind == 'favorites') return _FilmGrid(films);
-            return ListView.builder(
-              itemCount: films.length,
-              itemBuilder: (context, index) {
-                final f = films[index], e = library.entry(films[index].id);
-                return ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 10,
-                  ),
-                  leading: SizedBox(width: 40, child: _Poster(f)),
-                  title: Text(f.title),
-                  subtitle: Text(
-                    kind == 'ratings'
-                        ? '${e.rating} 星 · 我的评分'
-                        : kind == 'notes'
-                        ? e.note
-                        : '${f.year} · ${f.genres.firstOrNull ?? '电影'}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () => context.push('/movie/${f.id}'),
-                );
-              },
+            return ScrollToTop(
+              child: ListView.builder(
+                padding: const EdgeInsets.only(bottom: 80),
+                itemCount: films.length,
+                itemBuilder: (context, index) {
+                  final f = films[index], e = library.entry(films[index].id);
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 10,
+                    ),
+                    leading: SizedBox(width: 40, child: _Poster(f)),
+                    title: Text(f.title),
+                    subtitle: Text(
+                      kind == 'ratings'
+                          ? '${e.rating} 星 · 我的评分'
+                          : kind == 'notes'
+                          ? e.note
+                          : '${f.year} · ${f.genres.firstOrNull ?? '电影'}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => context.push('/movie/${f.id}'),
+                  );
+                },
+              ),
             );
           }),
         );
@@ -115,35 +118,41 @@ class _GuestFavorites extends StatelessWidget {
             if (library.savedPeople.isEmpty)
               const Center(child: StatusView(message: '还没有收藏人物'))
             else
-              ListView(
-                children: [
-                  for (final p in catalog.people.values.where(
-                    (p) => library.savedPeople.contains(p.id),
-                  ))
-                    ListTile(
-                      leading: const Icon(FLucideIcons.userRound),
-                      title: Text(p.name),
-                      trailing: const Icon(FLucideIcons.chevronRight),
-                      onTap: () => context.push('/person/${p.id}'),
-                    ),
-                ],
+              ScrollToTop(
+                child: ListView(
+                  padding: const EdgeInsets.only(bottom: 80),
+                  children: [
+                    for (final p in catalog.people.values.where(
+                      (p) => library.savedPeople.contains(p.id),
+                    ))
+                      ListTile(
+                        leading: const Icon(FLucideIcons.userRound),
+                        title: Text(p.name),
+                        trailing: const Icon(FLucideIcons.chevronRight),
+                        onTap: () => context.push('/person/${p.id}'),
+                      ),
+                  ],
+                ),
               ),
             if (library.savedCollections.isEmpty)
               const Center(child: StatusView(message: '还没有收藏片单'))
             else
-              ListView(
-                children: [
-                  for (final c in catalog.collections.where(
-                    (c) => library.savedCollections.contains(c.id),
-                  ))
-                    ListTile(
-                      leading: const Icon(FLucideIcons.layers),
-                      title: Text(c.title),
-                      subtitle: Text('${c.films.length} 部作品'),
-                      trailing: const Icon(FLucideIcons.chevronRight),
-                      onTap: () => context.push('/collection/${c.id}'),
-                    ),
-                ],
+              ScrollToTop(
+                child: ListView(
+                  padding: const EdgeInsets.only(bottom: 80),
+                  children: [
+                    for (final c in catalog.collections.where(
+                      (c) => library.savedCollections.contains(c.id),
+                    ))
+                      ListTile(
+                        leading: const Icon(FLucideIcons.layers),
+                        title: Text(c.title),
+                        subtitle: Text('${c.films.length} 部作品'),
+                        trailing: const Icon(FLucideIcons.chevronRight),
+                        onTap: () => context.push('/collection/${c.id}'),
+                      ),
+                  ],
+                ),
               ),
           ],
         ),
@@ -301,11 +310,13 @@ class _GuestMeState extends ConsumerState<_GuestMe> {
             '浏览历史',
             () => context.push('/me/history'),
           ),
-          _setting(
-            context,
-            FLucideIcons.palette,
-            '外观',
-            () => _appearance(context, ref),
+          Builder(
+            builder: (anchor) => _setting(
+              anchor,
+              FLucideIcons.palette,
+              '外观',
+              () => _appearance(anchor, ref),
+            ),
           ),
           _setting(
             context,
@@ -351,44 +362,7 @@ Widget _setting(
 );
 
 Future<void> _appearance(BuildContext context, WidgetRef ref) =>
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                '外观',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-              ),
-              for (final choice in [
-                ('跟随系统', ThemeMode.system),
-                ('浅色', ThemeMode.light),
-                ('深色', ThemeMode.dark),
-              ])
-                ListTile(
-                  title: Text(choice.$1),
-                  trailing: ref.read(themeProvider) == choice.$2
-                      ? const Icon(FLucideIcons.check)
-                      : null,
-                  onTap: () async {
-                    try {
-                      await ref.read(themeProvider.notifier).select(choice.$2);
-                      if (context.mounted) Navigator.of(context).pop();
-                    } catch (_) {
-                      if (context.mounted) inform(context, '外观设置未保存');
-                    }
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+    showAppearanceMenu(context);
 
 class _GuestData extends StatelessWidget {
   const _GuestData(this.library);

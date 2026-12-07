@@ -7,6 +7,7 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/copy_feedback.dart';
 
 /// Starts its one request when the existing detail reaches the resource area.
 class MovieResourcesSliver extends ConsumerStatefulWidget {
@@ -139,8 +140,7 @@ class _ResourceTileState extends ConsumerState<_ResourceTile> {
     String? message;
     try {
       if (copy) {
-        await Clipboard.setData(ClipboardData(text: widget.resource.magnet));
-        message = '磁力链接已复制';
+        await copyText(context, widget.resource.magnet);
       } else {
         await ref
             .read(platformActionsProvider)

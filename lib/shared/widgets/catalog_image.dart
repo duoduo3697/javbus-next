@@ -11,6 +11,7 @@ class CatalogImage extends ConsumerWidget {
     super.key,
     required this.url,
     required this.referer,
+    this.fallbackUrl,
     this.aspectRatio = .8,
     this.fit = BoxFit.cover,
     this.maxDecodeWidth = 1280,
@@ -19,6 +20,7 @@ class CatalogImage extends ConsumerWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(16)),
   });
   final String url, referer;
+  final String? fallbackUrl;
   final double? aspectRatio;
   final BoxFit fit;
   final int maxDecodeWidth;
@@ -40,6 +42,55 @@ class CatalogImage extends ConsumerWidget {
         },
       ),
     );
+    Widget unavailable([ImageProvider? decoded]) {
+      if (fallbackUrl == null || fallbackUrl!.isEmpty || fallbackUrl == url) {
+        return retry(decoded);
+      }
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          CatalogImage(
+            url: fallbackUrl!,
+            referer: referer,
+            aspectRatio: null,
+            fit: fit,
+            maxDecodeWidth: maxDecodeWidth,
+            maxDecodeHeight: maxDecodeHeight,
+            backgroundColor: backgroundColor,
+            borderRadius: borderRadius,
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: ColoredBox(
+              color: const Color(0xcc111113),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Text(
+                  '原图不可用 · 仅缩略图',
+                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                ),
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.topRight,
+            child: IconButton(
+              tooltip: '重新加载原图',
+              icon: const Icon(
+                FLucideIcons.refreshCw,
+                color: Colors.white,
+                shadows: [Shadow(blurRadius: 3)],
+              ),
+              onPressed: () async {
+                await decoded?.evict();
+                if (context.mounted) ref.invalidate(source);
+              },
+            ),
+          ),
+        ],
+      );
+    }
+
     final image = LayoutBuilder(
       builder: (context, constraints) => bytes.when(
         loading: () => const Center(
@@ -48,7 +99,7 @@ class CatalogImage extends ConsumerWidget {
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
         ),
-        error: (_, _) => retry(),
+        error: (_, _) => unavailable(),
         data: (data) {
           final decoded = boundedImage(
             MemoryImage(data),
@@ -63,7 +114,7 @@ class CatalogImage extends ConsumerWidget {
             image: decoded,
             fit: fit,
             excludeFromSemantics: true,
-            errorBuilder: (_, _, _) => retry(decoded),
+            errorBuilder: (_, _, _) => unavailable(decoded),
           );
         },
       ),

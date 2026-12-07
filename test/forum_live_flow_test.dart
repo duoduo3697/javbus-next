@@ -144,7 +144,7 @@ void main() {
       await tester.longPress(name);
       await tester.pumpAndSettle();
       expect(find.textContaining('2026年12月2日 19:51:13'), findsOneWidget);
-      expect(find.text('复制内容').hitTestable(), findsOneWidget);
+      expect(find.text('复制全部').hitTestable(), findsOneWidget);
       expect(site.adapter.calls.where((r) => r.method == 'POST'), isEmpty);
       expect(tester.takeException(), isNull);
     },
@@ -247,7 +247,7 @@ void main() {
       const Size(412, 892),
       media: (_, _) async => throw StateError('unavailable fixture'),
     );
-    await tester.tap(find.byType(PostTile).first);
+    await tester.tap(find.text('虚构帖子 1'));
     await tester.pumpAndSettle();
     final signature = find.byType(ForumSignature).first;
     await tester.scrollUntilVisible(
@@ -470,7 +470,7 @@ void main() {
       expect(restored.offset, greaterThanOrEqualTo(0));
       restored.jumpTo(0);
       await tester.pumpAndSettle();
-      expect(find.text('回到首楼'), findsOneWidget);
+      expect(find.byTooltip('回到首楼'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
