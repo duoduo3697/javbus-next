@@ -25,7 +25,6 @@ class _PostPageState extends State<PostPage> {
         PostMagnetButton(
           onPressed: () => readerKey.currentState?.showMagnets(),
         ),
-        FavoriteButton(id: widget.id),
         const SizedBox(width: 8),
       ],
     ),

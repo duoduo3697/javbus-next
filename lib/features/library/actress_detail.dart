@@ -40,9 +40,11 @@ class _ActressDetailState extends State<ActressDetail> {
           final wide = constraints.maxWidth >= 840 * math.max(1, scale);
           final works = ContentFeed(
             key: worksKey,
+            groupMoviesByDate: true,
             query: FeedQuery(ContentKind.movie, filter: item.id),
             initialPage: item.actressInfo?.firstWorks,
             initialError: item.actressInfo?.worksError,
+            initialMovieRange: item.actressInfo?.worksRange ?? MovieRange.all,
             emptyMessage: '暂时没有可见作品',
             headerSlivers: [
               if (!wide) SliverToBoxAdapter(child: _ActorProfile(item: item)),

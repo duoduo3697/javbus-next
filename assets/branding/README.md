@@ -19,3 +19,5 @@ iOS Contents.json 使用 1024 单尺寸 Any／Dark 条目，由 Xcode 派生所�
 上述 Android / iOS 矢量和 PNG 均来源于本 SVG，由同一脚本生成；生成器内的断言检查轮廓尺寸和安全区。真实设备结果和未验证项见 [接入状态](../../docs/remaining-integration-status.md)。
 
 登录页使用 `jnext-icon.png` 与 `jnext-icon_dark.png`，为同一生成器输出的 192×192 PNG，与 Android xxxhdpi 圆角方形资源逐字节一致。两张共用原有 SVG 轮廓与浅深色方案，作为 Flutter 素材跨平台复用，不用系统字体近似字形，不引入 SVG 运行依赖。
+
+Flutter 启动等待画面使用 `tool/generate_startup_assets.py` 从同一 SVG 生成的 `launch_mark_points.dart` 多边形，与原生动画终态使用相同变换、尺寸及主题色，不使用字体替代或新增 SVG 运行依赖。执行 `python3 tool/generate_startup_assets.py --check` 可同时校验原生资源和 Flutter 轮廓。

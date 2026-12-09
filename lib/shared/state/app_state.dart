@@ -20,6 +20,43 @@ final localStoreProvider = Provider<LocalStore>(
 final catalogProvider = Provider<CatalogRepository>(
   (ref) => throw StateError('catalogProvider must be initialized'),
 );
+final movieRangeProvider = NotifierProvider<MovieRangeController, MovieRange>(
+  MovieRangeController.new,
+);
+
+class MovieRangeController extends Notifier<MovieRange> {
+  @override
+  MovieRange build() =>
+      ref.read(preferencesProvider).getString('library.movieRange') == 'magnet'
+      ? MovieRange.magnet
+      : MovieRange.all;
+
+  Future<void> _pending = Future.value();
+  Future<void> select(
+    MovieRange value, {
+    Future<void> Function()? beforePublish,
+  }) {
+    final operation = _pending.then((_) async {
+      if (!await ref
+          .read(preferencesProvider)
+          .setString('library.movieRange', value.name)) {
+        throw StateError('Movie range was not saved');
+      }
+      try {
+        await beforePublish?.call();
+      } catch (_) {
+        await ref
+            .read(preferencesProvider)
+            .setString('library.movieRange', state.name);
+        rethrow;
+      }
+      state = value;
+    });
+    _pending = operation.catchError((Object _) {});
+    return operation;
+  }
+}
+
 final catalogDetailProvider = FutureProvider.autoDispose
     .family<CatalogItem?, String>((ref, id) {
       if (ref.watch(authRepositoryProvider) != null) {
@@ -264,7 +301,11 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
       if (info?.favoriteOwner == requestedOwner &&
           info?.favoriteRevision == auth.client.favoriteRevision &&
           auth.client.favoriteWrites == 0) {
-        states.addAll(info!.siteFavorites);
+        states.addAll(
+          Map.fromEntries(
+            info!.siteFavorites.entries.where((e) => isRemoteContentId(e.key)),
+          ),
+        );
       }
       if (item.isRemoteActress || item.isRemotePost) {
         states[item.id] = await ref.read(siteFavoritesProvider)!.status(item);

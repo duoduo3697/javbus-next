@@ -77,12 +77,12 @@ class JavbusClient {
     Uri uri, {
     Uri? referer,
     bool allowLogin = false,
-    bool allMovies = false,
+    MovieRange? movieRange,
   }) => _request(
     uri,
     referer: referer,
     allowLogin: allowLogin,
-    allMovies: allMovies,
+    movieRange: movieRange,
   );
   Future<JavbusPage> post(
     Uri uri,
@@ -99,7 +99,7 @@ class JavbusClient {
     Uri? referer,
     Object? data,
     bool allowLogin = false,
-    bool allMovies = false,
+    MovieRange? movieRange,
   }) async {
     if (referer != null && !isSiteUri(referer)) {
       throw const CatalogFailure('资源来源页面无效');
@@ -119,11 +119,13 @@ class JavbusClient {
         if (epoch != _epoch) throw const CatalogFailure('账号状态已变化，请重试');
         final cookies = await jar.loadForRequest(target);
         // Override this read only; do not change the account's catalog preference.
+        final range = movieRange;
         final requestCookies = [
           for (final cookie in cookies)
-            if (!allMovies || cookie.name != 'existmag')
+            if (range == null || cookie.name != 'existmag')
               '${cookie.name}=${cookie.value}',
-          if (allMovies) 'existmag=all',
+          if (range != null)
+            'existmag=${range == MovieRange.all ? 'all' : 'mag'}',
         ];
         final cancellation = CancelToken();
         _pending.add(cancellation);

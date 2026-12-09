@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/app.dart';
+import 'app/launch_ready.dart';
+import 'shared/widgets/launch_mark.dart';
 import 'app/session_gate.dart';
+import 'app/startup_profile_gate.dart';
 import 'app/theme.dart';
 import 'features/guest/guest_app.dart';
 import 'features/activation/zip_activation_app.dart';
@@ -42,10 +45,12 @@ Future<void> startJNext({String? initialLocation}) async {
   });
   if (preferences.getBool(zipActivationKey) != true) {
     runApp(
-      ZipActivationApp(
-        preferences: preferences,
-        onActivated: () =>
-            _startActivated(preferences, initialLocation: initialLocation),
+      LaunchReady(
+        child: ZipActivationApp(
+          preferences: preferences,
+          onActivated: () =>
+              _startActivated(preferences, initialLocation: initialLocation),
+        ),
       ),
     );
     return;
@@ -64,6 +69,7 @@ Future<void> _startActivated(
     auth.status = '安全存储暂不可用，无法恢复会话';
   }
   final localStore = SqliteLocalStore();
+  final restoringSession = auth.user != null;
   runApp(
     SessionGate(
       auth: auth,
@@ -74,7 +80,7 @@ Future<void> _startActivated(
           localStoreProvider.overrideWithValue(localStore),
           authRepositoryProvider.overrideWithValue(auth),
         ],
-        child: const GuestApp(),
+        child: const LaunchReady(child: GuestApp()),
       ),
       waiting: () => ProviderScope(
         key: const ValueKey('session-check'),
@@ -102,10 +108,18 @@ Future<void> _startActivated(
               ref.read(localStoreProvider),
               client: auth.client,
               forum: ref.read(forumReadRepositoryProvider),
+              selectedRange: () => ref.read(movieRangeProvider),
             ),
           ),
         ],
-        child: JNextApp(initialLocation: initialLocation),
+        child: restoringSession && auth.loginRevision == null
+            ? StartupProfileGate(
+                waiting: const _SessionWaiting(),
+                child: LaunchReady(
+                  child: JNextApp(initialLocation: initialLocation),
+                ),
+              )
+            : LaunchReady(child: JNextApp(initialLocation: initialLocation)),
       ),
     ),
   );
@@ -120,18 +134,7 @@ class _SessionWaiting extends ConsumerWidget {
     darkTheme: AppTheme.material(AppTheme.dark),
     themeMode: ref.watch(themeProvider),
     home: const Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 20),
-              Text('正在确认登录状态…'),
-            ],
-          ),
-        ),
-      ),
+      body: SafeArea(child: Center(child: LaunchMark())),
     ),
   );
 }

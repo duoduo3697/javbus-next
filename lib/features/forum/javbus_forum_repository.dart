@@ -72,10 +72,25 @@ class JavbusForumRepository implements ForumReadRepository {
                 queryParameters: {
                   'mod': 'forumdisplay',
                   'fid': '${board.id}',
-                  'orderby': query.order == ForumOrder.published
+                  'orderby': query.order.siteValue,
+                  'typeid': ?type,
+                  if (query.activity.seconds != null)
+                    'dateline': '${query.activity.seconds}',
+                  if (query.digestOnly) 'digest': '1',
+                  if (query.pollsOnly) 'specialtype': 'poll',
+                  'filter': type != null
+                      ? 'typeid'
+                      : query.digestOnly
+                      ? 'digest'
+                      : query.pollsOnly
+                      ? 'specialtype'
+                      : query.activity != ForumActivity.all
                       ? 'dateline'
-                      : 'lastpost',
-                  if (type != null) ...{'filter': 'typeid', 'typeid': type},
+                      : query.order == ForumOrder.published
+                      ? 'author'
+                      : query.order == ForumOrder.updated
+                      ? 'lastpost'
+                      : 'reply',
                 },
               )
             : throw const CatalogFailure('缺少论坛下一页信息，请刷新'));

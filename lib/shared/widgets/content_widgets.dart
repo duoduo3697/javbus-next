@@ -10,8 +10,11 @@ import '../state/app_state.dart';
 import '../state/feed_controller.dart';
 import 'catalog_image.dart';
 import 'scroll_to_top.dart';
+import 'content_tag.dart';
+import 'app_menu.dart';
 import '../../features/forum/forum_images.dart';
 import '../../features/profile/profile_repository.dart';
+import '../../features/library/movie_date_groups.dart';
 
 abstract final class AppLayout {
   static const splitWidth = 840.0;
@@ -27,11 +30,13 @@ class ModuleHeader extends StatelessWidget {
     this.controller,
     this.leading,
     this.onTabTap,
+    this.onSearch,
   });
   final List<String> tabs;
   final TabController? controller;
   final Widget? leading;
   final ValueChanged<int>? onTabTap;
+  final VoidCallback? onSearch;
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 60,
@@ -54,7 +59,7 @@ class ModuleHeader extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: IconButton(
               tooltip: '搜索',
-              onPressed: () => context.push('/search'),
+              onPressed: onSearch ?? () => context.push('/search'),
               icon: const Icon(
                 FLucideIcons.search,
                 size: 24,
@@ -127,9 +132,15 @@ void openVendor(
 );
 
 class ItemCard extends StatelessWidget {
-  const ItemCard({super.key, required this.item, this.onTap});
+  const ItemCard({
+    super.key,
+    required this.item,
+    this.onTap,
+    this.showReleaseDate = true,
+  });
   final CatalogItem item;
   final VoidCallback? onTap;
+  final bool showReleaseDate;
   @override
   Widget build(BuildContext context) {
     final actor = item.kind == ContentKind.actress;
@@ -188,7 +199,9 @@ class ItemCard extends StatelessWidget {
             if (!actor) ...[
               const SizedBox(height: 4),
               Text(
-                item.subtitle,
+                showReleaseDate
+                    ? item.subtitle
+                    : item.movieCode ?? item.subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -196,6 +209,17 @@ class ItemCard extends StatelessWidget {
                   color: context.theme.colors.mutedForeground,
                 ),
               ),
+              if (item.resourceTags.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final tag in item.resourceTags)
+                      ContentTag(label: tag, compact: true),
+                  ],
+                ),
+              ],
             ],
           ],
         ),
@@ -205,8 +229,9 @@ class ItemCard extends StatelessWidget {
 }
 
 class ItemGrid extends StatelessWidget {
-  const ItemGrid({super.key, required this.items});
+  const ItemGrid({super.key, required this.items, this.showReleaseDate = true});
   final List<CatalogItem> items;
+  final bool showReleaseDate;
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, constraints) {
@@ -223,7 +248,8 @@ class ItemGrid extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         sliver: SliverGrid(
           delegate: SliverChildBuilderDelegate(
-            (context, index) => ItemCard(item: items[index]),
+            (context, index) =>
+                ItemCard(item: items[index], showReleaseDate: showReleaseDate),
             childCount: items.length,
           ),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -232,7 +258,12 @@ class ItemGrid extends StatelessWidget {
             mainAxisSpacing: 16,
             mainAxisExtent: actors
                 ? 90 + 44 * scale
-                : cellWidth * 1.25 + 64 * scale,
+                : cellWidth * 1.25 +
+                      (64 +
+                              (items.any((item) => item.resourceTags.isNotEmpty)
+                                  ? 34
+                                  : 0)) *
+                          scale,
           ),
         ),
       );
@@ -247,15 +278,25 @@ class ContentFeed extends ConsumerStatefulWidget {
     this.onPost,
     this.selectedId,
     this.headerSlivers = const [],
+    this.movieControls,
+    this.onFirstPage,
+    this.onRefresh,
     this.initialPage,
     this.initialError,
     this.emptyMessage = '这里还没有内容\n试试其他关键词吧',
     this.submission = 0,
+    this.groupMoviesByDate = false,
+    this.initialMovieRange = MovieRange.all,
   });
   final FeedQuery query;
+  final bool groupMoviesByDate;
+  final MovieRange initialMovieRange;
   final ValueChanged<CatalogItem>? onPost;
   final String? selectedId;
   final List<Widget> headerSlivers;
+  final Widget? movieControls;
+  final ValueChanged<List<CatalogItem>>? onFirstPage;
+  final Future<void> Function()? onRefresh;
   final ContentPage? initialPage;
   final Object? initialError;
   final String emptyMessage;
@@ -267,6 +308,20 @@ class ContentFeed extends ConsumerStatefulWidget {
 class _ContentFeedState extends ConsumerState<ContentFeed>
     with AutomaticKeepAliveClientMixin {
   late FeedController feed;
+  late MovieRange movieRange;
+  int rangeRevision = 0;
+
+  FeedQuery get currentQuery => widget.query.kind != ContentKind.movie
+      ? widget.query
+      : FeedQuery(
+          widget.query.kind,
+          keyword: widget.query.keyword,
+          filter: widget.query.filter,
+          board: widget.query.board,
+          order: widget.query.order,
+          pinnedOnly: widget.query.pinnedOnly,
+          movieRange: movieRange,
+        );
   @override
   void didUpdateWidget(ContentFeed oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -286,13 +341,21 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   @override
   void initState() {
     super.initState();
+    movieRange = widget.query.kind == ContentKind.movie
+        ? ref.read(movieRangeProvider)
+        : MovieRange.all;
+    final useInitial =
+        widget.query.kind != ContentKind.movie ||
+        movieRange == widget.initialMovieRange;
     feed = FeedController(
       ref.read(catalogProvider),
-      widget.query,
-      initialPage: widget.initialPage,
-      initialError: widget.initialError,
+      currentQuery,
+      onFirstPage: widget.onFirstPage,
+      initialPage: useInitial ? widget.initialPage : null,
+      initialError: useInitial ? widget.initialError : null,
     );
-    if (widget.initialPage == null && widget.initialError == null) {
+    if (!useInitial ||
+        (widget.initialPage == null && widget.initialError == null)) {
       feed.refresh();
     }
   }
@@ -308,14 +371,35 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (widget.query.kind == ContentKind.movie) {
+      final selected = ref.watch(movieRangeProvider);
+      // Cached search tabs defer new requests until the tab becomes visible.
+      if (TickerMode.valuesOf(context).enabled && movieRange != selected) {
+        movieRange = selected;
+        rangeRevision++;
+        feed.dispose();
+        feed = FeedController(
+          ref.read(catalogProvider),
+          currentQuery,
+          onFirstPage: widget.onFirstPage,
+        )..refresh();
+      }
+    }
     final list = ScrollToTop(
+      key: ValueKey(movieRange),
       child: ListenableBuilder(
         listenable: feed,
         builder: (context, _) => RefreshIndicator(
-          onRefresh: feed.refresh,
+          onRefresh: () async {
+            await Future.wait([
+              feed.refresh(),
+              if (widget.onRefresh != null) widget.onRefresh!(),
+            ]);
+          },
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
-              if (notification.depth == 0 &&
+              if (TickerMode.valuesOf(context).enabled &&
+                  notification.depth == 0 &&
                   notification.metrics.extentAfter < 240 &&
                   feed.error == null) {
                 feed.loadMore();
@@ -323,10 +407,17 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
               return false;
             },
             child: CustomScrollView(
-              key: PageStorageKey(widget.key ?? widget.query.kind),
+              key: PageStorageKey((
+                widget.key ?? widget.query.kind,
+                rangeRevision,
+              )),
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
                 ...widget.headerSlivers,
+                if (widget.query.kind == ContentKind.movie)
+                  SliverToBoxAdapter(
+                    child: widget.movieControls ?? const MovieRangeSelect(),
+                  ),
                 if (feed.items.isNotEmpty)
                   if (widget.query.kind == ContentKind.post)
                     SliverList.builder(
@@ -343,6 +434,8 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
                         },
                       ),
                     )
+                  else if (widget.groupMoviesByDate)
+                    MovieDateGroups(items: feed.items)
                   else
                     ItemGrid(items: feed.items),
                 SliverToBoxAdapter(
@@ -396,21 +489,56 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   }
 }
 
+class MovieRangeSelect extends ConsumerWidget {
+  const MovieRangeSelect({super.key, this.compact = false});
+  final bool compact;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => compact
+      ? select(context, ref)
+      : Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: select(context, ref),
+          ),
+        );
+
+  Widget select(BuildContext context, WidgetRef ref) =>
+      AppMenuSelect<MovieRange>(
+        label: '影片资源范围',
+        value: ref.watch(movieRangeProvider),
+        outlined: false,
+        options: const [(MovieRange.all, '全部影片'), (MovieRange.magnet, '已有磁力')],
+        onChanged: (value) async {
+          try {
+            await ref.read(movieRangeProvider.notifier).select(value);
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('影片范围未保存，请重试')));
+            }
+          }
+        },
+      );
+}
+
 class PostListSurface extends StatelessWidget {
   const PostListSurface({super.key, required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Color.lerp(
-      context.theme.colors.background,
-      context.theme.colors.muted,
-      .5,
-    )!,
-    child: Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: child,
+  Widget build(BuildContext context) => ScrollToTop(
+    child: ColoredBox(
+      color: Color.lerp(
+        context.theme.colors.background,
+        context.theme.colors.muted,
+        .5,
+      )!,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: child,
+        ),
       ),
     ),
   );

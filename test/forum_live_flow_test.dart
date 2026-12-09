@@ -261,11 +261,16 @@ void main() {
           .first,
     );
     await tester.pumpAndSettle();
-    expect(find.text('签名图片暂不可用'), findsOneWidget);
+    expect(
+      find.descendant(of: signature, matching: find.text('加载失败 · 点击重试')),
+      findsOneWidget,
+    );
     expect(find.byTooltip('重试签名图片'), findsOneWidget);
     expect(find.text('展开签名'), findsNothing);
     expect(tester.getSize(signature).height, lessThan(128));
-    await tester.tap(find.text('签名图片暂不可用'));
+    await tester.tap(
+      find.descendant(of: signature, matching: find.text('加载失败 · 点击重试')),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(ForumImageGallery), findsNothing);
     expect(tester.takeException(), isNull);
@@ -385,7 +390,7 @@ void main() {
       );
       await tester.longPress(find.byType(InteractiveViewer));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('保存图片'));
+      await tester.tap(find.text('保存到相册'));
       await tester.pumpAndSettle();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),

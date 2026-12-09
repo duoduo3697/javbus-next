@@ -11,6 +11,17 @@ final platformActionsProvider = Provider<PlatformActions>(
 class PlatformActions {
   const PlatformActions();
   static const _channel = MethodChannel('io.github.jnext/actions');
+  Future<void> finishLaunch() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod<void>('launchReady');
+    } on MissingPluginException {
+      // Flutter keeps the same final mark while running on an older host.
+    } on PlatformException catch (error) {
+      debugPrint('Launch handoff failed: ${error.code}');
+    }
+  }
+
   Future<void> syncTheme(String mode) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
@@ -74,6 +85,9 @@ class PlatformActions {
     if (info == null) throw StateError('System information unavailable');
     return info;
   }
+
+  Future<String> imageDirectory() async =>
+      (await _channel.invokeMethod<String>('imageDirectory'))!;
 
   Future<void> saveImage(Uint8List bytes) async {
     await _channel.invokeMethod<void>('saveImage', bytes);

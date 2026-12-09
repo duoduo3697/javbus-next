@@ -90,6 +90,9 @@ class MemoryStore implements LocalStore {
     values['catalog-summary/${item.id}'] = jsonEncode({
       'title': item.title,
       'subtitle': item.subtitle,
+      'releaseDate': item.releaseDate,
+      'movieCode': item.movieCode,
+      'resourceTags': item.resourceTags,
       'page': item.pageUrl,
       'cover': item.coverUrl,
     });

@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPicker: MethodChannel.Result? = null
     private var activityVisible = false
     private var launchTransition: LaunchTransitionView? = null
+    private var launchContentReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +84,7 @@ class MainActivity : FlutterActivity() {
             launchTransition = null
             (transition.parent as? ViewGroup)?.removeView(transition)
         }
+        if (launchContentReady) transition.contentReady()
     }
 
     override fun onStart() {
@@ -162,6 +164,11 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (zipDocuments.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
+                    "launchReady" -> {
+                        launchContentReady = true
+                        launchTransition?.contentReady()
+                        result.success(null)
+                    }
                     "syncTheme" -> {
                         val mode = when (call.arguments) {
                             "light" -> UiModeManager.MODE_NIGHT_NO
@@ -183,6 +190,7 @@ class MainActivity : FlutterActivity() {
                             result.error("theme_failed", "Cannot synchronize launch theme", null)
                         }
                     }
+                    "imageDirectory" -> result.success(File(filesDir, "saved-images").apply { mkdirs() }.absolutePath)
                     "updateDirectory" -> result.success(File(cacheDir, "jnext-updates").apply { mkdirs() }.absolutePath)
                     "verifyApk" -> {
                         val args = call.arguments as? Map<*, *>
@@ -398,11 +406,19 @@ class MainActivity : FlutterActivity() {
         writer.execute {
             var inserted: Uri? = null
             try {
-                val name = "JNext-${System.currentTimeMillis()}.png"
+                val format = when {
+                    bytes.size >= 8 && bytes.take(8).map { it.toInt() and 255 } == listOf(137,80,78,71,13,10,26,10) -> "png" to "image/png"
+                    bytes.size >= 3 && bytes.take(3).map { it.toInt() and 255 } == listOf(255,216,255) -> "jpg" to "image/jpeg"
+                    bytes.size >= 6 && String(bytes,0,6,Charsets.US_ASCII) in listOf("GIF87a","GIF89a") -> "gif" to "image/gif"
+                    bytes.size >= 12 && String(bytes,0,4,Charsets.US_ASCII) == "RIFF" && String(bytes,8,4,Charsets.US_ASCII) == "WEBP" -> "webp" to "image/webp"
+                    bytes.size >= 2 && bytes[0] == 66.toByte() && bytes[1] == 77.toByte() -> "bmp" to "image/bmp"
+                    else -> error("Unsupported image format")
+                }
+                val name = "JNext-${System.currentTimeMillis()}.${format.first}"
                 if (Build.VERSION.SDK_INT >= 29) {
                     val values = ContentValues().apply {
                         put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(MediaStore.Images.Media.MIME_TYPE, format.second)
                         put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/JNext")
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
@@ -418,7 +434,7 @@ class MainActivity : FlutterActivity() {
                     if (!folder.exists() && !folder.mkdirs()) error("Cannot create directory")
                     val file = File(folder, name)
                     try { file.writeBytes(bytes) } catch (error: Exception) { file.delete(); throw error }
-                    MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf("image/png"), null)
+                    MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf(format.second), null)
                 }
                 runOnUiThread { result.success(null) }
             } catch (_: Exception) {

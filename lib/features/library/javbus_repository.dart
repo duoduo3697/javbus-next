@@ -10,11 +10,16 @@ import '../forum/javbus_forum_parser.dart';
 
 /// Site catalog and saved summaries; failures never fall back to fictional data.
 class JavbusCatalogRepository implements CatalogRepository {
-  JavbusCatalogRepository(this.store, {JavbusClient? client, this.forum})
-    : client = client ?? JavbusClient();
+  JavbusCatalogRepository(
+    this.store, {
+    JavbusClient? client,
+    this.forum,
+    this.selectedRange,
+  }) : client = client ?? JavbusClient();
   final LocalStore store;
   final JavbusClient client;
   final ForumReadRepository? forum;
+  final MovieRange Function()? selectedRange;
   final Map<String, CatalogItem> _recent = {};
 
   @override
@@ -48,6 +53,9 @@ class JavbusCatalogRepository implements CatalogRepository {
   }
 
   void _keep(CatalogItem item) {
+    final resourceTags = item.resourceTags.isNotEmpty
+        ? item.resourceTags
+        : _recent[item.id]?.resourceTags ?? const <String>[];
     final favoritePageUrl =
         item.favoritePageUrl ?? _recent[item.id]?.favoritePageUrl;
     _recent.remove(item.id);
@@ -59,6 +67,9 @@ class JavbusCatalogRepository implements CatalogRepository {
             kind: item.kind,
             title: item.title,
             subtitle: item.subtitle,
+            releaseDate: item.releaseDate,
+            movieCode: item.movieCode,
+            resourceTags: resourceTags,
             body: '',
 
             pageUrl: item.pageUrl,
@@ -86,7 +97,7 @@ class JavbusCatalogRepository implements CatalogRepository {
     final filter = query.filter;
     final filtered = filter == null ? null : JavbusParser.taxonomyUri(filter);
     if ((filter != null && filtered == null) ||
-        (directory && (filter != null || keyword.isNotEmpty)) ||
+        (directory && filter != null) ||
         (filter != null && keyword.isNotEmpty)) {
       throw const CatalogFailure('当前筛选条件不可用');
     }
@@ -94,7 +105,11 @@ class JavbusCatalogRepository implements CatalogRepository {
         pageUrl ??
         (page == 0
             ? directory
-                  ? Uri.parse('$javbusOrigin/actresses')
+                  ? Uri.parse(
+                      keyword.isEmpty
+                          ? '$javbusOrigin/actresses'
+                          : '$javbusOrigin/searchstar/${Uri.encodeComponent(keyword)}',
+                    )
                   : filtered ??
                         (keyword.isEmpty
                             ? Uri.parse('$javbusOrigin/')
@@ -103,7 +118,7 @@ class JavbusCatalogRepository implements CatalogRepository {
                               ))
             : throw const CatalogFailure('缺少下一页信息，请刷新后重试'));
     if (directory
-        ? !RegExp(r'^/actresses(?:/\d+)?/?$').hasMatch(uri.path)
+        ? !JavbusParser.matchesActressList(uri, keyword: keyword)
         : !JavbusParser.matchesMoviePath(
             uri,
             search: keyword.isNotEmpty,
@@ -113,14 +128,10 @@ class JavbusCatalogRepository implements CatalogRepository {
     }
     final response = await client.get(
       uri,
-      allMovies:
-          filter != null &&
-          (filter.startsWith('javbus:studio:') ||
-              filter.startsWith('javbus:label:') ||
-              filter.startsWith('javbus:series:')),
+      movieRange: directory ? null : query.movieRange,
     );
     final result = directory
-        ? JavbusParser.actresses(response, page)
+        ? JavbusParser.actresses(response, page, keyword: keyword)
         : JavbusParser.listing(
             response,
             page,
@@ -149,11 +160,17 @@ class JavbusCatalogRepository implements CatalogRepository {
             id) {
       throw const CatalogFailure('内容标识无效');
     }
-    final posterUrl = actress ? null : (await summary(id))?.coverUrl;
-    final page = await client.get(uri);
+    final saved = actress ? null : await summary(id);
+    final range = selectedRange?.call() ?? MovieRange.all;
+    final page = await client.get(uri, movieRange: actress ? range : null);
     final item = actress
-        ? JavbusParser.actressDetail(page, id)
-        : JavbusParser.detail(page, id, posterUrl: posterUrl);
+        ? JavbusParser.actressDetail(page, id, worksRange: range)
+        : JavbusParser.detail(
+            page,
+            id,
+            posterUrl: saved?.coverUrl,
+            resourceTags: saved?.resourceTags ?? const [],
+          );
     _keep(item);
     for (final actor in item.movieInfo?.actresses ?? <CatalogItem>[]) {
       _keep(actor);
@@ -209,6 +226,14 @@ class JavbusCatalogRepository implements CatalogRepository {
                 kind: kind,
                 title: json['title'] as String,
                 subtitle: json['subtitle'] as String,
+                releaseDate: json['releaseDate'] as String?,
+                movieCode: json['movieCode'] as String?,
+                resourceTags:
+                    (json['resourceTags'] as List?)
+                        ?.whereType<String>()
+                        .where((tag) => tag == '高清' || tag == '字幕')
+                        .toList() ??
+                    const [],
                 body: '',
 
                 pageUrl: uri.toString(),

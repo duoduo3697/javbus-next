@@ -2,6 +2,8 @@ import 'forum_models.dart';
 
 enum ContentKind { movie, actress, post }
 
+enum MovieRange { all, magnet }
+
 bool isRemoteCatalogId(String id) =>
     id.startsWith('javbus:movie:') || id.startsWith('javbus:actress:');
 
@@ -39,6 +41,9 @@ class CatalogItem {
     this.images = const [],
     this.authorAvatarUrl,
     this.collectedAt,
+    this.releaseDate,
+    this.movieCode,
+    this.resourceTags = const [],
   });
   final String id;
   final ContentKind kind;
@@ -58,6 +63,8 @@ class CatalogItem {
   final List<ForumImage> images;
   final String? authorAvatarUrl;
   final String? collectedAt;
+  final String? releaseDate, movieCode;
+  final List<String> resourceTags;
   String get displayTitle => kind == ContentKind.actress
       ? title.replaceFirst(RegExp(r'\s*[（(]?[有無无][碼码][）)]?\s*$'), '').trim()
       : title;
@@ -113,10 +120,16 @@ class MovieResource {
 }
 
 class ActressInfo {
-  const ActressInfo({this.fields = const {}, this.firstWorks, this.worksError});
+  const ActressInfo({
+    this.fields = const {},
+    this.firstWorks,
+    this.worksError,
+    this.worksRange = MovieRange.all,
+  });
   final Map<String, String> fields;
   final ContentPage? firstWorks;
   final CatalogFailure? worksError;
+  final MovieRange worksRange;
 }
 
 class CatalogFailure implements Exception {
@@ -134,6 +147,10 @@ class FeedQuery {
     this.board,
     this.order = ForumOrder.published,
     this.pinnedOnly = false,
+    this.movieRange = MovieRange.all,
+    this.activity = ForumActivity.all,
+    this.digestOnly = false,
+    this.pollsOnly = false,
   });
   final ContentKind kind;
   final String keyword;
@@ -141,6 +158,9 @@ class FeedQuery {
   final ForumBoard? board;
   final ForumOrder order;
   final bool pinnedOnly;
+  final MovieRange movieRange;
+  final ForumActivity activity;
+  final bool digestOnly, pollsOnly;
 }
 
 class ContentPage {

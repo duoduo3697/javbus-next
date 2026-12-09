@@ -4,6 +4,7 @@ import 'package:html/parser.dart' as html;
 import '../../shared/data/catalog.dart';
 import '../../shared/data/magnet_link.dart';
 import 'javbus_client.dart';
+import 'movie_date.dart';
 
 /// Ephemeral write parameters from a particular authenticated page, never cached.
 class JavbusFavoriteControl {
@@ -81,6 +82,25 @@ abstract final class JavbusParser {
       actorNodes.add(node);
       final value = control(node);
       if (id != null && value != null) result[id] = value;
+    }
+    for (final row in info.querySelectorAll('p')) {
+      final links = row
+          .querySelectorAll('a[href]')
+          .where(
+            (a) => {'studio', 'label', 'series'}.contains(
+              vendorId(page.uri.resolve(a.attributes['href']!))
+                  ?.split(':')
+                  .elementAtOrNull(1),
+            ),
+          )
+          .toList();
+      final nodes = row.querySelectorAll('.mypointer[value]');
+      if (links.length != 1 || nodes.length != 1) continue;
+      final value = control(nodes.single);
+      if (value != null) {
+        result[vendorId(page.uri.resolve(links.single.attributes['href']!))!] =
+            value;
+      }
     }
     final movieNodes = <Element>[];
     for (final node in info.querySelectorAll('.mypointer[value]')) {
@@ -365,22 +385,52 @@ abstract final class JavbusParser {
     );
   }
 
-  static ContentPage actresses(JavbusPage page, int index) {
-    if (page.status != 200 ||
-        !RegExp(r'^/actresses(?:/\d+)?/?$').hasMatch(page.uri.path)) {
+  static bool matchesActressList(Uri uri, {String keyword = ''}) {
+    if (!JavbusClient.isSiteUri(uri)) return false;
+    if (keyword.isEmpty) {
+      return RegExp(r'^/actresses(?:/\d+)?/?$').hasMatch(uri.path);
+    }
+    final parts = uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    return (parts.length == 2 ||
+            (parts.length == 3 && RegExp(r'^\d+$').hasMatch(parts.last))) &&
+        parts.first == 'searchstar' &&
+        parts[1] == keyword;
+  }
+
+  static ContentPage actresses(
+    JavbusPage page,
+    int index, {
+    String keyword = '',
+  }) {
+    if (page.status != 200 || !matchesActressList(page.uri, keyword: keyword)) {
+      if (matchesActressList(page.uri, keyword: keyword) &&
+          keyword.isNotEmpty &&
+          page.status == 404 &&
+          _emptyResult(page)) {
+        return const ContentPage([], null);
+      }
       throw const CatalogFailure('演员目录暂时不可用，请重试');
     }
     final result = <String, CatalogItem>{};
-    for (final node in page.document.querySelectorAll('a.avatar-box')) {
+    final nodes = page.document.querySelectorAll('a.avatar-box');
+    for (final node in nodes) {
       final item = _actress(node, page.uri);
-      if (item != null) result[item.id] = item;
+      if (item != null) result.putIfAbsent(item.id, () => item);
     }
-    if (result.isEmpty && !_emptyResult(page)) {
+    final outsideScope =
+        keyword.isNotEmpty &&
+        nodes.isNotEmpty &&
+        nodes.every((node) {
+          final uri = page.uri.resolve(node.attributes['href'] ?? '');
+          return JavbusClient.isSiteUri(uri) &&
+              RegExp(r'^/uncensored/star/[A-Za-z0-9_-]+$').hasMatch(uri.path);
+        });
+    if (result.isEmpty && !_emptyResult(page) && !outsideScope) {
       throw const CatalogFailure('未能识别演员目录，网站结构可能已变化');
     }
     final next = _next(
       page,
-      (uri) => RegExp(r'^/actresses(?:/\d+)?/?$').hasMatch(uri.path),
+      (uri) => matchesActressList(uri, keyword: keyword),
     );
     return ContentPage(
       result.values.toList(),
@@ -406,7 +456,11 @@ abstract final class JavbusParser {
     return next;
   }
 
-  static CatalogItem actressDetail(JavbusPage page, String id) {
+  static CatalogItem actressDetail(
+    JavbusPage page,
+    String id, {
+    MovieRange worksRange = MovieRange.all,
+  }) {
     final box = page.document.querySelector('div.avatar-box');
     final item = box == null
         ? null
@@ -463,6 +517,7 @@ abstract final class JavbusParser {
         fields: fields,
         firstWorks: works,
         worksError: error,
+        worksRange: worksRange,
       ),
     );
   }
@@ -503,11 +558,28 @@ abstract final class JavbusParser {
                 '')
             .trim();
     if (title.isEmpty) return null;
-    final dates = card.querySelectorAll('date').map((e) => e.text.trim());
+    final dates = card
+        .querySelectorAll('date')
+        .map((e) => e.text.trim())
+        .toList();
+    final releaseDate = dates
+        .where((date) => MovieDate.parse(date) != null)
+        .firstOrNull;
+    final movieCode = dates
+        .where((date) => date.isNotEmpty && MovieDate.parse(date) == null)
+        .firstOrNull;
     return CatalogItem(
       id: id,
       kind: ContentKind.movie,
       title: title,
+      releaseDate: releaseDate,
+      movieCode: movieCode ?? id.substring('javbus:movie:'.length),
+      resourceTags: card
+          .querySelectorAll('.item-tag button')
+          .map((e) => e.text.trim())
+          .where((tag) => tag == '高清' || tag == '字幕')
+          .toSet()
+          .toList(),
       subtitle: dates.isEmpty
           ? id.substring('javbus:movie:'.length)
           : dates.join('  ·  '),
@@ -555,7 +627,7 @@ abstract final class JavbusParser {
     final items = <String, CatalogItem>{};
     for (final node in nodes) {
       final item = _card(node, page.uri);
-      if (item != null) items[item.id] = item;
+      if (item != null) items.putIfAbsent(item.id, () => item);
     }
     if (items.isEmpty) throw const CatalogFailure('未能识别影片列表，网站结构可能已变化');
     final next = _next(
@@ -573,6 +645,7 @@ abstract final class JavbusParser {
     JavbusPage page,
     String expectedId, {
     String? posterUrl,
+    List<String> resourceTags = const [],
   }) {
     if (page.status == 404) throw const CatalogFailure('影片已不存在或暂时不可用');
     final document = page.document;
@@ -685,6 +758,11 @@ abstract final class JavbusParser {
     return CatalogItem(
       id: expectedId,
       kind: ContentKind.movie,
+      movieCode: fields['识别码'],
+      resourceTags: resourceTags,
+      releaseDate: MovieDate.parse(fields['发行日期']) == null
+          ? null
+          : fields['发行日期'],
       title: title,
       subtitle: [
         fields['识别码'] ?? expectedId.substring('javbus:movie:'.length),

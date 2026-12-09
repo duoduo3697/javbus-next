@@ -111,11 +111,13 @@ class _MyContentListState extends ConsumerState<MyContentList>
     );
     return widget.kind == MyContentKind.topic
         ? PostListSurface(child: list)
-        : Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 960),
-              child: list,
+        : ScrollToTop(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: list,
+              ),
             ),
           );
   }

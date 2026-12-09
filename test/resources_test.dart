@@ -304,4 +304,47 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'resource filters intersect explicit tags locally and reset without fetching',
+    (tester) async {
+      final repo = ResourceRepository()
+        ..respond = () async => [
+          for (final (name, tags) in [
+            ('两者兼具', ['高清', '字幕']),
+            ('仅高清', ['高清']),
+            ('仅字幕', ['字幕']),
+            ('文件名含高清字幕但无标签', <String>[]),
+          ])
+            MovieResource(name: name, magnet: '$magnet&name=$name', tags: tags),
+        ];
+      await mount(tester, repo, scale: 1.6);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1900));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('全部'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, '高清'));
+      await tester.pumpAndSettle();
+      expect(find.text('两者兼具'), findsOneWidget);
+      expect(find.text('仅高清'), findsOneWidget);
+      expect(find.text('仅字幕'), findsNothing);
+      expect(find.text('文件名含高清字幕但无标签'), findsNothing);
+      await tester.tap(find.widgetWithText(TextButton, '字幕'));
+      await tester.pumpAndSettle();
+      expect(find.text('两者兼具'), findsOneWidget);
+      expect(find.text('仅高清'), findsNothing);
+      expect(find.text('1 / 4 项'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, '高清'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 4 项'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('仅字幕'), 100);
+      expect(find.text('仅字幕'), findsOneWidget);
+      await tester.ensureVisible(find.text('全部'));
+      await tester.tap(find.text('全部'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('文件名含高清字幕但无标签'), 100);
+      expect(find.text('文件名含高清字幕但无标签'), findsOneWidget);
+      expect(repo.calls, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

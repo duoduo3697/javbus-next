@@ -1,17 +1,19 @@
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/content_widgets.dart';
+
 class ForumReadingBar extends StatelessWidget {
   const ForumReadingBar({
     super.key,
+    required this.postId,
     required this.onReply,
-    this.onFirstFloor,
     this.composing = false,
-    this.returning = false,
   });
 
-  final VoidCallback? onReply, onFirstFloor;
-  final bool composing, returning;
+  final String postId;
+  final VoidCallback? onReply;
+  final bool composing;
 
   @override
   Widget build(BuildContext context) {
@@ -78,24 +80,9 @@ class ForumReadingBar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Visibility(
-                  visible: onFirstFloor != null || returning,
-                  maintainSize: true,
-                  maintainState: true,
-                  maintainAnimation: true,
-                  child: SizedBox.square(
-                    dimension: 48,
-                    child: IconButton(
-                      tooltip: returning ? '正在读取首楼' : '回到首楼',
-                      onPressed: returning ? null : onFirstFloor,
-                      icon: returning
-                          ? const SizedBox.square(
-                              dimension: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(FLucideIcons.arrowUpToLine, size: 20),
-                    ),
-                  ),
+                SizedBox.square(
+                  dimension: 48,
+                  child: FavoriteButton(id: postId),
                 ),
               ],
             ),

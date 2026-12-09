@@ -3,38 +3,53 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import 'genre_controller.dart';
+import 'maker_follow_widgets.dart';
+import 'library_filter_sheet.dart';
 
 class LibraryPage extends StatelessWidget {
   const LibraryPage({super.key});
   @override
   Widget build(BuildContext context) => DefaultTabController(
     length: 3,
-    child: Column(
-      children: [
-        const ModuleHeader(tabs: ['影片', '类型', '演员']),
-        Expanded(
-          child: TabBarView(
-            children: const [
-              ContentFeed(
-                key: PageStorageKey('movies'),
-                query: FeedQuery(ContentKind.movie),
+    child: Builder(
+      builder: (context) => Column(
+        children: [
+          AnimatedBuilder(
+            animation: DefaultTabController.of(context),
+            builder: (context, _) => ModuleHeader(
+              tabs: const ['影片', '类型', '演员'],
+              leading: DefaultTabController.of(context).index == 0
+                  ? const LibraryFilterButton()
+                  : null,
+              onSearch: () => context.push(
+                DefaultTabController.of(context).index == 2
+                    ? '/search?kind=actress'
+                    : '/search',
               ),
-              _Genres(),
-              ContentFeed(
-                key: PageStorageKey('actresses'),
-                query: FeedQuery(ContentKind.actress),
-                emptyMessage: '暂时没有演员资料',
-              ),
-            ],
+            ),
           ),
-        ),
-      ],
+          Expanded(
+            child: TabBarView(
+              children: const [
+                MakerLibraryFeed(key: PageStorageKey('movies')),
+                _Genres(),
+                ContentFeed(
+                  key: PageStorageKey('actresses'),
+                  query: FeedQuery(ContentKind.actress),
+                  emptyMessage: '暂时没有演员资料',
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -193,6 +208,10 @@ class MovieCollectionPage extends StatelessWidget {
     body: ContentFeed(
       key: ValueKey('collection:$filter'),
       query: FeedQuery(ContentKind.movie, filter: filter),
+      groupMoviesByDate:
+          filter.startsWith('javbus:studio:') ||
+          filter.startsWith('javbus:label:') ||
+          filter.startsWith('javbus:series:'),
       emptyMessage: emptyMessage,
     ),
   );

@@ -1,3 +1,5 @@
+import 'maker_follow_widgets.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -258,6 +260,14 @@ class _MovieSummary extends StatelessWidget {
                   label: field.key,
                   value: field.value,
                   link: info?.vendors[field.key],
+                  trailing:
+                      {'制作商', '发行商', '系列'}.contains(field.key) &&
+                          info?.vendors[field.key] != null
+                      ? MakerFollowButton(
+                          maker: info!.vendors[field.key]!,
+                          item: item,
+                        )
+                      : null,
                 ),
             ],
             if (info != null &&
@@ -307,9 +317,15 @@ class _MovieSummary extends StatelessWidget {
 }
 
 class _MovieField extends StatelessWidget {
-  const _MovieField({required this.label, required this.value, this.link});
+  const _MovieField({
+    required this.label,
+    required this.value,
+    this.link,
+    this.trailing,
+  });
   final String label, value;
   final CatalogVendor? link;
+  final Widget? trailing;
   @override
   Widget build(BuildContext context) {
     final content = Padding(
@@ -359,7 +375,7 @@ class _MovieField extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 48),
       child: Align(alignment: Alignment.centerLeft, child: content),
     );
-    return link == null
+    final clickable = link == null
         ? row
         : Semantics(
             link: true,
@@ -367,6 +383,14 @@ class _MovieField extends StatelessWidget {
               onTap: () => openVendor(context, link!, label),
               child: row,
             ),
+          );
+    return trailing == null
+        ? clickable
+        : Row(
+            children: [
+              Expanded(child: clickable),
+              trailing!,
+            ],
           );
   }
 }

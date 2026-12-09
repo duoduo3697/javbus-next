@@ -13,7 +13,8 @@ import '../forum/forum_read_repository.dart';
 import '../profile/profile_repository.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key});
+  const SearchPage({super.key, this.initialKind = ContentKind.movie});
+  final ContentKind initialKind;
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
 }
@@ -23,10 +24,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   late SearchScope scope;
   String? keyword;
   int submission = 0;
+  late ContentKind libraryKind;
 
   @override
   void initState() {
     super.initState();
+    libraryKind = widget.initialKind;
     scope = ref.read(preferencesProvider).getString('search.scope') == 'forum'
         ? SearchScope.forum
         : SearchScope.library;
@@ -87,7 +90,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           control: .managed(controller: input),
           autofocus: false,
           textInputAction: TextInputAction.search,
-          hint: scope == SearchScope.library ? '搜索影片名称或识别码' : '搜索讨论、互助和网站建议',
+          hint: scope == SearchScope.library
+              ? libraryKind == ContentKind.actress
+                    ? '搜索演员姓名'
+                    : '搜索影片名称或识别码'
+              : '搜索讨论、互助和网站建议',
           onSubmit: submit,
           prefixBuilder: (context, _, _) => Row(
             mainAxisSize: MainAxisSize.min,
@@ -121,74 +128,156 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         ],
       ),
-      body: keyword == null
-          ? ScrollToTop(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          '最近搜索',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      if (history.isNotEmpty)
-                        IconButton(
-                          tooltip: '清空当前搜索历史',
-                          icon: const Icon(
-                            FLucideIcons.trash2,
-                            size: 20,
-                            semanticLabel: '清空当前搜索历史',
-                          ),
-                          onPressed: () async {
-                            try {
-                              await ref
-                                  .read(historyProvider.notifier)
-                                  .clear(scope);
-                            } catch (_) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('历史清空失败，请重试')),
-                                );
-                              }
-                            }
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (history.isEmpty) const StatusView(message: '还没有搜索记录'),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 0,
-                    children: [
-                      for (final term in history)
-                        ContentTag(label: term, onPressed: () => submit(term)),
-                    ],
-                  ),
-                ],
-              ),
-            )
-          : ContentFeed(
-              key: ValueKey(
-                scope == SearchScope.forum && realForum
-                    ? 'forum-search:$owner'
-                    : '${scope.name}:$keyword:$submission',
-              ),
-              submission: submission,
-              query: FeedQuery(
-                scope == SearchScope.library
-                    ? ContentKind.movie
-                    : ContentKind.post,
-                keyword: keyword!,
-                order: ForumOrder.updated,
+      body: Column(
+        children: [
+          if (scope == SearchScope.library)
+            DefaultTabController(
+              length: 2,
+              initialIndex: libraryKind == ContentKind.movie ? 0 : 1,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  onTap: (index) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    setState(
+                      () => libraryKind = index == 0
+                          ? ContentKind.movie
+                          : ContentKind.actress,
+                    );
+                  },
+                  tabs: const [
+                    Tab(text: '影片'),
+                    Tab(text: '演员'),
+                  ],
+                ),
               ),
             ),
+          Expanded(
+            child: keyword == null
+                ? ScrollToTop(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                '最近搜索',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (history.isNotEmpty)
+                              IconButton(
+                                tooltip: '清空当前搜索历史',
+                                icon: const Icon(
+                                  FLucideIcons.trash2,
+                                  size: 20,
+                                  semanticLabel: '清空当前搜索历史',
+                                ),
+                                onPressed: () async {
+                                  try {
+                                    await ref
+                                        .read(historyProvider.notifier)
+                                        .clear(scope);
+                                  } catch (_) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                            const SnackBar(
+                                              content: Text('历史清空失败，请重试'),
+                                            ),
+                                          );
+                                    }
+                                  }
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (history.isEmpty)
+                          const StatusView(message: '还没有搜索记录'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 0,
+                          children: [
+                            for (final term in history)
+                              ContentTag(
+                                label: term,
+                                onPressed: () => submit(term),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+                : scope == SearchScope.library
+                ? _LibrarySearchResults(
+                    key: ValueKey('library:$owner:$keyword:$submission'),
+                    keyword: keyword!,
+                    kind: libraryKind,
+                  )
+                : ContentFeed(
+                    key: ValueKey(
+                      scope == SearchScope.forum && realForum
+                          ? 'forum-search:$owner'
+                          : '${scope.name}:$keyword:$submission',
+                    ),
+                    submission: submission,
+                    query: FeedQuery(
+                      scope == SearchScope.library
+                          ? ContentKind.movie
+                          : ContentKind.post,
+                      keyword: keyword!,
+                      order: ForumOrder.updated,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibrarySearchResults extends StatefulWidget {
+  const _LibrarySearchResults({
+    super.key,
+    required this.keyword,
+    required this.kind,
+  });
+  final String keyword;
+  final ContentKind kind;
+  @override
+  State<_LibrarySearchResults> createState() => _LibrarySearchResultsState();
+}
+
+class _LibrarySearchResultsState extends State<_LibrarySearchResults> {
+  final visited = <ContentKind>{};
+  @override
+  Widget build(BuildContext context) {
+    visited.add(widget.kind);
+    const kinds = [ContentKind.movie, ContentKind.actress];
+    return IndexedStack(
+      index: kinds.indexOf(widget.kind),
+      children: [
+        for (final kind in kinds)
+          TickerMode(
+            enabled: kind == widget.kind,
+            child: visited.contains(kind)
+                ? ContentFeed(
+                    key: PageStorageKey((widget.key, kind)),
+                    query: FeedQuery(kind, keyword: widget.keyword),
+                    emptyMessage: kind == ContentKind.actress
+                        ? '没有找到相关演员'
+                        : '这里还没有内容\n试试其他关键词吧',
+                  )
+                : const SizedBox.shrink(),
+          ),
+      ],
     );
   }
 }

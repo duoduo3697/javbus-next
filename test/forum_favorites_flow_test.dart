@@ -8,6 +8,7 @@ import 'package:jnext/features/auth/auth_repository.dart';
 import 'package:jnext/features/forum/forum_read_repository.dart';
 import 'package:jnext/features/forum/javbus_forum_repository.dart';
 import 'package:jnext/features/forum/forum_images.dart';
+import 'package:jnext/features/forum/forum_reading_bar.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
@@ -80,6 +81,17 @@ void main() {
         final router = GoRouter.of(tester.element(find.byType(PostTile).first));
         router.push('/post/javbus:post:103');
         await tester.pumpAndSettle();
+        final favorite = find.byType(FavoriteButton);
+        expect(favorite, findsOneWidget);
+        expect(
+          find.descendant(of: find.byType(ForumReadingBar), matching: favorite),
+          findsOneWidget,
+        );
+        expect(tester.getSize(favorite), const Size(48, 48));
+        expect(
+          tester.getTopLeft(favorite).dx,
+          greaterThan(tester.getTopRight(find.byTooltip('写回复')).dx),
+        );
         await tester.tap(find.byTooltip('收藏'));
         await tester.pumpAndSettle();
         expect(find.byTooltip('取消收藏'), findsOneWidget);

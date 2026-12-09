@@ -211,12 +211,35 @@ abstract final class JavbusForumParser {
   static bool matchesBoard(Uri uri, FeedQuery query) {
     final p = uri.queryParameters;
     return JavbusClient.isSiteUri(uri) &&
+        uri.queryParametersAll.values.every(
+          (values) => values.toSet().length <= 1,
+        ) &&
         uri.path == '/forum/forum.php' &&
         p['mod'] == 'forumdisplay' &&
         p['fid'] == '${query.board?.id}' &&
         p['typeid'] == typeId(query.board!, query.filter) &&
-        (p['orderby'] ?? 'lastpost') ==
-            (query.order == ForumOrder.published ? 'dateline' : 'lastpost');
+        (p['orderby'] ?? 'lastpost') == query.order.siteValue &&
+        (p['dateline'] == null || p['dateline'] == '0'
+                ? null
+                : p['dateline']) ==
+            query.activity.seconds?.toString() &&
+        (p['digest'] == null || p['digest'] == '0' ? null : p['digest']) ==
+            (query.digestOnly ? '1' : null) &&
+        (p['specialtype'] == null || p['specialtype'] == ''
+                ? null
+                : p['specialtype']) ==
+            (query.pollsOnly ? 'poll' : null) &&
+        const [
+          null,
+          '',
+          'typeid',
+          'author',
+          'lastpost',
+          'reply',
+          'dateline',
+          'digest',
+          'specialtype',
+        ].contains(p['filter']);
   }
 
   static String? typeId(ForumBoard board, String? filter) {
@@ -354,12 +377,24 @@ abstract final class JavbusForumParser {
           ?.attributes['href'];
       if (raw != null && raw.isNotEmpty && raw != '#') {
         var candidate = page.uri.resolve(raw);
+        if (candidate.queryParametersAll.values.any(
+          (values) => values.toSet().length > 1,
+        )) {
+          throw const CatalogFailure('论坛分页条件冲突，已有内容已保留');
+        }
         final parameters = Map<String, String>.from(candidate.queryParameters);
         // The site's pager drops sorting (and sometimes category) parameters.
         // Inherit only missing, already verified context; reject explicit changes.
         if (candidate.path == page.uri.path &&
             parameters['fid'] == page.uri.queryParameters['fid']) {
-          for (final key in ['orderby', 'filter', 'typeid']) {
+          for (final key in [
+            'orderby',
+            'filter',
+            'typeid',
+            'dateline',
+            'digest',
+            'specialtype',
+          ]) {
             if (!parameters.containsKey(key) &&
                 page.uri.queryParameters.containsKey(key)) {
               parameters[key] = page.uri.queryParameters[key]!;

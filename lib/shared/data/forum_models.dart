@@ -10,17 +10,62 @@ enum ForumBoard {
 }
 
 enum ForumOrder {
-  published('最新发表'),
-  updated('最新回复');
+  published('最新发表', 'dateline'),
+  updated('最新回复', 'lastpost'),
+  replies('回复最多', 'replies'),
+  views('浏览最多', 'views');
 
-  const ForumOrder(this.label);
+  const ForumOrder(this.label, this.siteValue);
+  final String label, siteValue;
+}
+
+enum ForumActivity {
+  all('全部时间', null),
+  day('近一天', 86400),
+  week('近一周', 604800),
+  month('近一个月', 2592000),
+  quarter('近三个月', 7948800);
+
+  const ForumActivity(this.label, this.seconds);
   final String label;
+  final int? seconds;
 }
 
 class ForumPreference {
-  const ForumPreference({this.filter, this.order = ForumOrder.published});
+  const ForumPreference({
+    this.filter,
+    this.order = ForumOrder.published,
+    this.activity = ForumActivity.all,
+    this.digestOnly = false,
+    this.pollsOnly = false,
+  });
   final String? filter;
   final ForumOrder order;
+  final ForumActivity activity;
+  final bool digestOnly, pollsOnly;
+  int get extraCount =>
+      (activity != ForumActivity.all ? 1 : 0) +
+      (digestOnly ? 1 : 0) +
+      (pollsOnly ? 1 : 0);
+  int get activeCount =>
+      extraCount +
+      (filter != null ? 1 : 0) +
+      (order != ForumOrder.published ? 1 : 0);
+  Object get signature => (filter, order, activity, digestOnly, pollsOnly);
+  ForumPreference copyWith({
+    String? filter,
+    bool clearFilter = false,
+    ForumOrder? order,
+    ForumActivity? activity,
+    bool? digestOnly,
+    bool? pollsOnly,
+  }) => ForumPreference(
+    filter: clearFilter ? null : filter ?? this.filter,
+    order: order ?? this.order,
+    activity: activity ?? this.activity,
+    digestOnly: digestOnly ?? this.digestOnly,
+    pollsOnly: pollsOnly ?? this.pollsOnly,
+  );
 }
 
 class ForumComment {
@@ -89,7 +134,13 @@ class ForumReply {
 }
 
 class ForumImage {
-  const ForumImage(this.url, {this.thumbnail, this.aspectRatio = 1.5});
+  const ForumImage(
+    this.url, {
+    this.thumbnail,
+    this.aspectRatio = 1.5,
+    this.localPath,
+  });
+  final String? localPath;
   final String url;
   final String? thumbnail;
   final double aspectRatio;

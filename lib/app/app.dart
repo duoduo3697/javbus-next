@@ -4,6 +4,8 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/data/catalog.dart';
+
 import '../features/forum/forum_page.dart';
 import '../features/forum/forum_panes.dart';
 import '../features/forum/post_entry.dart';
@@ -175,7 +177,14 @@ class _JNextAppState extends ConsumerState<JNextApp> {
           replyId: state.uri.queryParameters['reply'],
         ),
       ),
-      GoRoute(path: '/search', builder: (_, _) => const SearchPage()),
+      GoRoute(
+        path: '/search',
+        builder: (_, state) => SearchPage(
+          initialKind: state.uri.queryParameters['kind'] == 'actress'
+              ? ContentKind.actress
+              : ContentKind.movie,
+        ),
+      ),
     ],
     errorBuilder: (context, state) => Scaffold(
       appBar: AppBar(title: const Text('页面不存在')),

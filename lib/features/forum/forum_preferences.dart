@@ -24,9 +24,18 @@ class ForumPreferences extends Notifier<Map<ForumBoard, ForumPreference>> {
         filter: board.filters.contains(json['filter'])
             ? json['filter'] as String
             : null,
-        order: json['order'] == ForumOrder.updated.name
-            ? ForumOrder.updated
-            : ForumOrder.published,
+        order:
+            ForumOrder.values
+                .where((value) => value.name == json['order'])
+                .firstOrNull ??
+            ForumOrder.published,
+        activity:
+            ForumActivity.values
+                .where((value) => value.name == json['activity'])
+                .firstOrNull ??
+            ForumActivity.all,
+        digestOnly: json['digestOnly'] == true,
+        pollsOnly: json['pollsOnly'] == true,
       );
     } catch (_) {
       return const ForumPreference();
@@ -36,15 +45,19 @@ class ForumPreferences extends Notifier<Map<ForumBoard, ForumPreference>> {
   Future<void> _pending = Future.value();
   Future<void> select(ForumBoard board, ForumPreference preference) {
     final operation = _pending.then((_) async {
-      await ref
+      final saved = await ref
           .read(preferencesProvider)
           .setString(
             'forum.${board.id}',
             jsonEncode({
               'filter': preference.filter,
               'order': preference.order.name,
+              'activity': preference.activity.name,
+              'digestOnly': preference.digestOnly,
+              'pollsOnly': preference.pollsOnly,
             }),
           );
+      if (!saved) throw StateError('Forum preferences were not saved');
       state = {...state, board: preference};
     });
     _pending = operation.catchError((Object _) {});

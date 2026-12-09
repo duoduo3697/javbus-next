@@ -7,12 +7,13 @@ import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_time.dart';
 import 'profile_repository.dart';
+import 'saved_images_page.dart';
 
 class FavoritesPage extends StatelessWidget {
   const FavoritesPage({super.key});
   @override
   Widget build(BuildContext context) => DefaultTabController(
-    length: 3,
+    length: 4,
     child: Column(
       children: [
         SizedBox(
@@ -30,6 +31,7 @@ class FavoritesPage extends StatelessWidget {
               Tab(text: '影片'),
               Tab(text: '演员'),
               Tab(text: '帖子'),
+              Tab(text: '图片'),
             ],
           ),
         ),
@@ -39,6 +41,7 @@ class FavoritesPage extends StatelessWidget {
               _FavoriteList(kind: ContentKind.movie),
               _FavoriteList(kind: ContentKind.actress),
               _FavoriteList(kind: ContentKind.post),
+              SavedImagesPage(),
             ],
           ),
         ),

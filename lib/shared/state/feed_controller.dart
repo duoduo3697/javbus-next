@@ -9,6 +9,7 @@ class FeedController extends ChangeNotifier {
     this.query, {
     ContentPage? initialPage,
     Object? initialError,
+    this.onFirstPage,
   }) {
     if (initialPage != null) {
       items = List.of(initialPage.items);
@@ -17,6 +18,7 @@ class FeedController extends ChangeNotifier {
     }
     error = initialError;
   }
+  final ValueChanged<List<CatalogItem>>? onFirstPage;
   final CatalogRepository repository;
   final FeedQuery query;
   List<CatalogItem> items = [];
@@ -53,6 +55,7 @@ class FeedController extends ChangeNotifier {
       }.values.toList();
       nextPage = result.nextPage;
       _nextUrl = result.nextUrl;
+      if (page == 0) onFirstPage?.call(result.items);
     } catch (exception) {
       if (_disposed || generation != _generation) return;
       error = exception;

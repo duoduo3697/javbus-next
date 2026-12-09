@@ -18,10 +18,12 @@ import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/copy_feedback.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart';
 import 'forum_read_repository.dart';
 import 'forum_thread_controller.dart';
+import 'saved_images_repository.dart';
 import 'forum_images.dart';
 import 'forum_comment_layout.dart';
 import 'forum_signature.dart';
@@ -817,7 +819,11 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     }
   }
 
-  void _gallery(ForumImage selected, ForumReply floor) {
+  void _gallery(
+    ForumImage selected,
+    ForumReply floor, {
+    bool showMenu = false,
+  }) {
     final images = [
       ...floor.content,
       ...floor.signature,
@@ -833,6 +839,25 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           referer: floor.pageUri!.toString(),
           owner: ref.read(profileProvider).requireValue.owner,
           initialIndex: index,
+          showMenu: showMenu,
+          postId: widget.id,
+          postSource: () async {
+            var item = reader.item!;
+            var first = reader.floors.where((f) => f.floor == 1).firstOrNull;
+            if (first == null) {
+              final page = await ref
+                  .read(forumReadRepositoryProvider)!
+                  .thread(widget.id);
+              item = page.item;
+              first = page.floors.where((f) => f.floor == 1).firstOrNull;
+            }
+            return ImagePostSource(
+              id: widget.id,
+              title: item.title,
+              author: first?.author ?? '作者未知',
+              published: first?.time,
+            );
+          },
         ),
       ),
     );
@@ -858,11 +883,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   button: true,
                   label: '查看帖子图片',
                   child: GestureDetector(
-                    onLongPressStart: (event) => _floorMenu(
-                      floor,
-                      comment: comment,
-                      menuAt: event.globalPosition,
-                    ),
+                    onLongPressStart: (_) =>
+                        _gallery(image, floor, showMenu: true),
                     child: InkWell(
                       onTap: () => _gallery(image, floor),
                       child: ForumImageView(
@@ -1134,192 +1156,219 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         child: Column(
           children: [
             Expanded(
-              child: RefreshIndicator(
-                onRefresh: () => reader.refresh(pageUrl: reader.current),
-                child: SizedBox(
-                  key: viewport,
-                  child: CustomScrollView(
-                    key: ValueKey('reader-${widget.id}'),
-                    controller: scroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    slivers: [
-                      SliverToBoxAdapter(
-                        child: _width(
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.baseline,
-                                  textBaseline: TextBaseline.alphabetic,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        item.title,
-                                        style: const TextStyle(
-                                          fontSize: 22,
-                                          fontWeight: FontWeight.w600,
-                                          height: 1.4,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    TextButton(
-                                      onPressed: switching || restoring
-                                          ? null
-                                          : toggleAuthor,
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: colors.primary,
-                                        minimumSize: const Size(64, 48),
-                                      ),
-                                      child: Text(onlyAuthor ? '看全部' : '看楼主'),
-                                    ),
-                                  ],
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RefreshIndicator(
+                    onRefresh: () => reader.refresh(pageUrl: reader.current),
+                    child: SizedBox(
+                      key: viewport,
+                      child: CustomScrollView(
+                        key: ValueKey('reader-${widget.id}'),
+                        controller: scroll,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          SliverToBoxAdapter(
+                            child: _width(
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  16,
+                                  20,
+                                  8,
                                 ),
-                                const SizedBox(height: 10),
-                                Wrap(
-                                  spacing: 12,
-                                  runSpacing: 4,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    if (item.board != null)
-                                      Text(
-                                        item.board!.label,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: colors.mutedForeground,
-                                        ),
-                                      ),
-                                    if (views != null)
-                                      Text(
-                                        views,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: colors.mutedForeground,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      SliverList.builder(
-                        itemCount: rows.length,
-                        itemBuilder: (context, i) {
-                          final row = rows[i], floor = row.floor;
-                          final beforeReplies =
-                              i + 1 < rows.length && rows[i + 1].block == -2;
-                          return _width(
-                            Padding(
-                              key: keys.putIfAbsent(row.key, GlobalKey.new),
-                              padding: EdgeInsets.fromLTRB(
-                                20 +
-                                    (row.block != -1 &&
-                                            (floor.floor != 1 ||
-                                                row.block == -2)
-                                        ? ForumCommentLayout.contentInset
-                                        : 0),
-                                0,
-                                20,
-                                row.block == -2 ||
-                                        row.block == -4 ||
-                                        (row.block == -1 &&
-                                            _timeInHeader(floor)) ||
-                                        beforeReplies
-                                    ? 8
-                                    : floor.floor == 1
-                                    ? 10
-                                    : ForumCommentLayout.textGap,
-                              ),
-                              child: row.block == -1
-                                  ? _floorHeader(row)
-                                  : row.block == -4
-                                  ? _timeLabel(floor.time!)
-                                  : row.block == -3
-                                  ? ForumSignature(
-                                      key: ValueKey('signature-${floor.id}'),
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.baseline,
+                                      textBaseline: TextBaseline.alphabetic,
                                       children: [
-                                        for (final block in floor.signature)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 6,
+                                        Expanded(
+                                          child: Text(
+                                            item.title,
+                                            style: const TextStyle(
+                                              fontSize: 22,
+                                              fontWeight: FontWeight.w600,
+                                              height: 1.4,
                                             ),
-                                            child: _block(
-                                              block,
-                                              floor,
-                                              signature: true,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        TextButton(
+                                          onPressed: switching || restoring
+                                              ? null
+                                              : toggleAuthor,
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: colors.primary,
+                                            minimumSize: const Size(64, 48),
+                                          ),
+                                          child: Text(
+                                            onlyAuthor ? '看全部' : '看楼主',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 12,
+                                      runSpacing: 4,
+                                      children: [
+                                        if (item.board != null)
+                                          Text(
+                                            item.board!.label,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.mutedForeground,
+                                            ),
+                                          ),
+                                        if (views != null)
+                                          Text(
+                                            views,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.mutedForeground,
                                             ),
                                           ),
                                       ],
-                                    )
-                                  : row.block == -2
-                                  ? _comments(floor)
-                                  : row.quote.isNotEmpty
-                                  ? _quote(row)
-                                  : _block(row.content!, floor),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          );
-                        },
-                      ),
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding:
-                              !reader.loading &&
-                                  reader.error == null &&
-                                  reader.next == null
-                              ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
-                              : const EdgeInsets.all(20),
-                          child: Center(
-                            child: reader.loading
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : reader.error != null
-                                ? StatusView(
-                                    message: reader.error is CatalogFailure
-                                        ? (reader.error as CatalogFailure)
-                                              .message
-                                        : '回复读取失败，已有内容已保留',
-                                    action: '重试',
-                                    onAction: reader.retry,
-                                  )
-                                : reader.next != null
-                                ? TextButton(
-                                    onPressed: reader.more,
-                                    child: const Text('加载更多回复'),
-                                  )
-                                : Text(
-                                    '回复已全部加载',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: colors.mutedForeground,
-                                    ),
-                                  ),
                           ),
-                        ),
+                          SliverList.builder(
+                            itemCount: rows.length,
+                            itemBuilder: (context, i) {
+                              final row = rows[i], floor = row.floor;
+                              final beforeReplies =
+                                  i + 1 < rows.length &&
+                                  rows[i + 1].block == -2;
+                              return _width(
+                                Padding(
+                                  key: keys.putIfAbsent(row.key, GlobalKey.new),
+                                  padding: EdgeInsets.fromLTRB(
+                                    20 +
+                                        (row.block != -1 &&
+                                                (floor.floor != 1 ||
+                                                    row.block == -2)
+                                            ? ForumCommentLayout.contentInset
+                                            : 0),
+                                    0,
+                                    20,
+                                    row.block == -2 ||
+                                            row.block == -4 ||
+                                            (row.block == -1 &&
+                                                _timeInHeader(floor)) ||
+                                            beforeReplies
+                                        ? 8
+                                        : floor.floor == 1
+                                        ? 10
+                                        : ForumCommentLayout.textGap,
+                                  ),
+                                  child: row.block == -1
+                                      ? _floorHeader(row)
+                                      : row.block == -4
+                                      ? _timeLabel(floor.time!)
+                                      : row.block == -3
+                                      ? ForumSignature(
+                                          key: ValueKey(
+                                            'signature-${floor.id}',
+                                          ),
+                                          children: [
+                                            for (final block in floor.signature)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  bottom: 6,
+                                                ),
+                                                child: _block(
+                                                  block,
+                                                  floor,
+                                                  signature: true,
+                                                ),
+                                              ),
+                                          ],
+                                        )
+                                      : row.block == -2
+                                      ? _comments(floor)
+                                      : row.quote.isNotEmpty
+                                      ? _quote(row)
+                                      : _block(row.content!, floor),
+                                ),
+                              );
+                            },
+                          ),
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding:
+                                  !reader.loading &&
+                                      reader.error == null &&
+                                      reader.next == null
+                                  ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
+                                  : const EdgeInsets.all(20),
+                              child: Center(
+                                child: reader.loading
+                                    ? const SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : reader.error != null
+                                    ? StatusView(
+                                        message: reader.error is CatalogFailure
+                                            ? (reader.error as CatalogFailure)
+                                                  .message
+                                            : '回复读取失败，已有内容已保留',
+                                        action: '重试',
+                                        onAction: reader.retry,
+                                      )
+                                    : reader.next != null
+                                    ? TextButton(
+                                        onPressed: reader.more,
+                                        child: const Text('加载更多回复'),
+                                      )
+                                    : Text(
+                                        '回复已全部加载',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.mutedForeground,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  Positioned(
+                    right: 16,
+                    bottom: 16,
+                    child: ValueListenableBuilder(
+                      valueListenable: showFirstFloor,
+                      builder: (context, show, _) =>
+                          (show || returningToFirst) &&
+                              MediaQuery.viewInsetsOf(context).bottom == 0
+                          ? ScrollToTopButton(
+                              tooltip: returningToFirst ? '正在读取首楼' : '回到首楼',
+                              loading: returningToFirst,
+                              onPressed: switching ? null : _returnToFirstFloor,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
               ),
             ),
-            ValueListenableBuilder(
-              valueListenable: showFirstFloor,
-              builder: (context, show, _) => ForumReadingBar(
-                composing: composing,
-                returning: returningToFirst,
-                onReply: returningToFirst || switching
-                    ? null
-                    : () => _compose(ForumWriteKind.reply),
-                onFirstFloor: show && !switching ? _returnToFirstFloor : null,
-              ),
+            ForumReadingBar(
+              postId: widget.id,
+              composing: composing,
+              onReply: returningToFirst || switching
+                  ? null
+                  : () => _compose(ForumWriteKind.reply),
             ),
           ],
         ),
