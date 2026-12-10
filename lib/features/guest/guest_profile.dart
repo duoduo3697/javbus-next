@@ -62,6 +62,7 @@ class _GuestSaved extends StatelessWidget {
                 ),
               );
             }
+            if (kind == 'history') return _FilmGrid(films, history: library);
             if (kind == 'favorites') return _FilmGrid(films);
             return ScrollToTop(
               child: ListView.builder(
@@ -323,6 +324,12 @@ class _GuestMeState extends ConsumerState<_GuestMe> {
             FLucideIcons.database,
             '本地数据',
             () => context.push('/me/data'),
+          ),
+          _setting(
+            context,
+            FLucideIcons.hardDrive,
+            '缓存管理',
+            () => context.push('/me/cache'),
           ),
           _setting(
             context,

@@ -8,6 +8,7 @@ import '../../shared/data/platform_actions.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/copy_feedback.dart';
+import '../../shared/widgets/content_tag.dart';
 
 /// Starts its one request when the existing detail reaches the resource area.
 class MovieResourcesSliver extends ConsumerStatefulWidget {
@@ -20,6 +21,7 @@ class MovieResourcesSliver extends ConsumerStatefulWidget {
 
 class _MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
   Future<List<MovieResource>>? request;
+  bool hd = false, subtitles = false;
   Future<List<MovieResource>> load() =>
       ref.read(catalogProvider).fetchResources(widget.movie);
   @override
@@ -33,83 +35,134 @@ class _MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
       }
       return FutureBuilder<List<MovieResource>>(
         future: request,
-        builder: (context, snapshot) => SliverMainAxisGroup(
-          slivers: [
-            SliverToBoxAdapter(
-              child: _resourceWidth(
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            '资源',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (snapshot.hasData)
-                          Text(
-                            '${snapshot.data!.length} 项',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: context.theme.colors.mutedForeground,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Divider(height: 1, color: context.theme.colors.border),
-                  ],
-                ),
-              ),
-            ),
-            if (snapshot.connectionState != ConnectionState.done)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-              )
-            else if (snapshot.hasError)
+        builder: (context, snapshot) {
+          final resources =
+              snapshot.data
+                  ?.where(
+                    (item) =>
+                        (!hd || item.tags.contains('高清')) &&
+                        (!subtitles || item.tags.contains('字幕')),
+                  )
+                  .toList() ??
+              const <MovieResource>[];
+          return SliverMainAxisGroup(
+            slivers: [
               SliverToBoxAdapter(
                 child: _resourceWidth(
-                  StatusView(
-                    message: snapshot.error is CatalogFailure
-                        ? (snapshot.error as CatalogFailure).message
-                        : '资源加载失败，请重试',
-                    action: '重试',
-                    onAction: () => setState(() {
-                      request = load();
-                    }),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 24),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              '资源',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (snapshot.hasData)
+                            Text(
+                              hd || subtitles
+                                  ? '${resources.length} / ${snapshot.data!.length} 项'
+                                  : '${snapshot.data!.length} 项',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: context.theme.colors.mutedForeground,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (snapshot.hasData && snapshot.data!.isNotEmpty)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            ContentTag(
+                              label: '全部',
+                              selected: !hd && !subtitles,
+                              onPressed: () => setState(() {
+                                hd = false;
+                                subtitles = false;
+                              }),
+                            ),
+                            ContentTag.resource(
+                              label: '高清',
+                              selected: hd,
+                              onPressed: () => setState(() => hd = !hd),
+                            ),
+                            ContentTag.resource(
+                              label: '字幕',
+                              selected: subtitles,
+                              onPressed: () =>
+                                  setState(() => subtitles = !subtitles),
+                            ),
+                          ],
+                        ),
+                      Divider(height: 1, color: context.theme.colors.border),
+                    ],
                   ),
                 ),
-              )
-            else if (snapshot.data!.isEmpty)
-              SliverToBoxAdapter(
-                child: _resourceWidth(const StatusView(message: '暂时没有可用资源')),
-              )
-            else
-              SliverList.builder(
-                itemCount: snapshot.data!.length,
-                itemBuilder: (context, index) {
-                  final resource = snapshot.data![index];
-                  return _resourceWidth(
-                    _ResourceTile(
-                      key: ValueKey(resource.magnet),
-                      resource: resource,
-                    ),
-                  );
-                },
               ),
-          ],
-        ),
+              if (snapshot.connectionState != ConnectionState.done)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                )
+              else if (snapshot.hasError)
+                SliverToBoxAdapter(
+                  child: _resourceWidth(
+                    StatusView(
+                      message: snapshot.error is CatalogFailure
+                          ? (snapshot.error as CatalogFailure).message
+                          : '资源加载失败，请重试',
+                      action: '重试',
+                      onAction: () => setState(() {
+                        request = load();
+                      }),
+                    ),
+                  ),
+                )
+              else if (snapshot.data!.isEmpty)
+                SliverToBoxAdapter(
+                  child: _resourceWidth(const StatusView(message: '暂时没有可用资源')),
+                )
+              else if (resources.isEmpty)
+                SliverToBoxAdapter(
+                  child: _resourceWidth(
+                    StatusView(
+                      message: '没有符合条件的资源',
+                      action: '显示全部',
+                      onAction: () => setState(() {
+                        hd = false;
+                        subtitles = false;
+                      }),
+                    ),
+                  ),
+                )
+              else
+                SliverList.builder(
+                  itemCount: resources.length,
+                  itemBuilder: (context, index) {
+                    final resource = resources[index];
+                    return _resourceWidth(
+                      _ResourceTile(
+                        key: ValueKey(resource.magnet),
+                        resource: resource,
+                      ),
+                    );
+                  },
+                ),
+            ],
+          );
+        },
       );
     },
   );

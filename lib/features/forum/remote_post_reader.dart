@@ -12,17 +12,22 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
-import '../../shared/data/platform_actions.dart';
-import '../../shared/data/magnet_link.dart';
+import '../../shared/data/disk_cache.dart';
+import '../../shared/data/download_link.dart';
+import '../../shared/data/movie_code.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/site_link_opener.dart';
 import '../../shared/widgets/copy_feedback.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart';
 import 'forum_read_repository.dart';
 import 'forum_thread_controller.dart';
+import 'saved_images_repository.dart';
 import 'forum_images.dart';
+import 'forum_media_table.dart';
 import 'forum_comment_layout.dart';
 import 'forum_signature.dart';
 import 'forum_reading_bar.dart';
@@ -34,7 +39,13 @@ import 'forum_editor.dart';
 import 'forum_write_repository.dart';
 
 class RemotePostReader extends ConsumerStatefulWidget {
-  const RemotePostReader({super.key, required this.id, this.initialReplyId});
+  const RemotePostReader({
+    super.key,
+    required this.id,
+    this.initialReplyId,
+    this.initialPageUrl,
+  });
+  final Uri? initialPageUrl;
   final String id;
   final String? initialReplyId;
   @override
@@ -47,7 +58,12 @@ class _Entry {
   final int block;
   final ForumBlock? content;
   final List<ForumBlock> quote;
-  String get key => '${floor.id}:$block';
+  String get key => quote.isNotEmpty
+      ? '${floor.id}:quote:$block'
+      : content?.table?.indexItems != null &&
+            content!.sourceSpan == content!.leaves.length
+      ? '${floor.id}:table:$block'
+      : '${floor.id}:$block';
 }
 
 class _PressSelectionDelegate extends StaticSelectionContainerDelegate {
@@ -96,15 +112,21 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   late var reader = ForumThreadController(
     ref.read(forumReadRepositoryProvider)!,
     widget.id,
+    originalFloorNumbers:
+        widget.initialPageUrl?.queryParameters['authorid'] != null &&
+            widget.initialReplyId == null
+        ? const {}
+        : null,
   );
   ForumThreadController? allReader;
   (String, double)? allAnchor;
   double allOffset = 0;
-  bool switching = false, openingMagnet = false;
+  bool switching = false, openingMagnet = false, openingLink = false;
   final selectionKey = GlobalKey<SelectionAreaState>();
   final selectionFocus = FocusNode();
   final selectionDelegate = _PressSelectionDelegate();
-  bool get onlyAuthor => allReader != null;
+  bool get onlyAuthor =>
+      allReader != null || reader.current?.queryParameters['authorid'] != null;
 
   Future<void> saveReadingPosition() async {
     timer?.cancel();
@@ -125,27 +147,38 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     }
   }
 
-  Widget _selectionMenu(BuildContext context, SelectableRegionState region) =>
-      AdaptiveTextSelectionToolbar.buttonItems(
-        anchors: region.contextMenuAnchors,
-        buttonItems: [
-          for (final item in region.contextMenuButtonItems)
-            if (item.type == ContextMenuButtonType.copy)
-              ContextMenuButtonItem(
-                type: ContextMenuButtonType.copy,
-                onPressed: () async {
-                  final text = selectionDelegate
-                      .getSelectedContent()
-                      ?.plainText;
-                  if (text == null || text.isEmpty) return;
-                  await copyText(context, text);
-                  if (region.mounted) region.clearSelection();
-                },
-              )
-            else
-              item,
-        ],
-      );
+  Widget _selectionMenu(BuildContext context, SelectableRegionState region) {
+    final hash = btHashValue(
+      selectionDelegate.getSelectedContent()?.plainText ?? '',
+    );
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: region.contextMenuAnchors,
+      buttonItems: [
+        for (final item in region.contextMenuButtonItems)
+          if (item.type == ContextMenuButtonType.copy)
+            ContextMenuButtonItem(
+              type: ContextMenuButtonType.copy,
+              onPressed: () async {
+                final text = selectionDelegate.getSelectedContent()?.plainText;
+                if (text == null || text.isEmpty) return;
+                await copyText(context, text);
+                if (region.mounted) region.clearSelection();
+              },
+            )
+          else
+            item,
+        if (hash != null)
+          ContextMenuButtonItem(
+            label: '按 BT 哈希打开',
+            onPressed: () async {
+              region.hideToolbar();
+              await confirmBtHash(context, ref, hash);
+              if (region.mounted) region.clearSelection();
+            },
+          ),
+      ],
+    );
+  }
 
   void showMagnets() => showPostMagnets(
     context,
@@ -193,9 +226,19 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         reader = candidate;
         candidate = null;
       } else {
+        if (allReader == null) {
+          candidate = ForumThreadController(reader.repository, widget.id);
+          await candidate.refresh();
+          if (!mounted) {
+            candidate.dispose();
+            return;
+          }
+          if (candidate.error != null) throw candidate.error!;
+        }
         reader.removeListener(_changed);
         reader.dispose();
-        reader = allReader!;
+        reader = allReader ?? candidate!;
+        candidate = null;
         allReader = null;
       }
       reader.addListener(_changed);
@@ -391,15 +434,41 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     }
     if (!mounted) return;
     Uri? uri;
-    final candidate = Uri.tryParse(
-      saved?['page'] is String ? saved!['page'] as String : '',
-    );
+    if (widget.initialPageUrl != null || widget.initialReplyId != null) {
+      saved = null;
+    }
+    final candidate =
+        widget.initialPageUrl ??
+        Uri.tryParse(saved?['page'] is String ? saved!['page'] as String : '');
     if (candidate != null && JavbusForumParser.postId(candidate) == widget.id) {
       uri = candidate;
     }
     if (widget.initialReplyId != null) uri = null;
-    await reader.refresh(pageUrl: uri, pid: widget.initialReplyId);
+    (String, double)? previewAnchor;
+    await reader.restore(
+      pageUrl: uri,
+      pid: widget.initialReplyId,
+      onPreview: () async {
+        final pid = saved?['pid'];
+        if (pid is String && reader.floors.any((f) => f.id == pid)) {
+          final block = saved?['block'] is int ? saved!['block'] as int : -1;
+          await _seek(
+            '$pid:${block >= 100000 ? -3 : block}',
+            (saved?['offset'] as num?)?.toDouble() ?? 0,
+          );
+        }
+        if (mounted) setState(() => restoring = false);
+      },
+      beforeFresh: () {
+        if (!restoring) previewAnchor = _anchor();
+      },
+    );
     if (!mounted) return;
+    if (previewAnchor != null && reader.item != null) {
+      await _seek(previewAnchor!.$1, previewAnchor!.$2);
+      if (mounted) setState(() => restoring = false);
+      return;
+    }
     final pid =
         widget.initialReplyId ??
         (saved?['pid'] is String ? saved!['pid'] as String : null);
@@ -421,6 +490,24 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       }
     }
     if (mounted) setState(() => restoring = false);
+  }
+
+  Future<void> _refreshCurrent() async {
+    final anchor = _anchor();
+    restoring = true;
+    try {
+      final floor = anchor == null
+          ? null
+          : reader.floors
+                .where((f) => f.id == anchor.$1.split(':').first)
+                .firstOrNull;
+      await reader.refresh(pageUrl: floor?.pageUri ?? reader.current);
+      if (mounted && reader.item != null && anchor != null) {
+        await _seek(anchor.$1, anchor.$2);
+      }
+    } finally {
+      if (mounted) setState(() => restoring = false);
+    }
   }
 
   bool _timeInHeader(ForumReply floor) =>
@@ -462,11 +549,35 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       }
       yield _Entry(
         floor,
-        i,
+        blocks[i].sourceIndex ?? i,
         blocks[i],
         quote: blocks[i].quoted ? blocks.sublist(i, end) : const [],
       );
       i = end;
+    }
+  }
+
+  Iterable<_Entry> _readingEntries() sync* {
+    for (final entry in _entries()) {
+      for (final content
+          in entry.quote.isNotEmpty ? entry.quote : [entry.content]) {
+        if (content?.table?.indexItems != null &&
+            content!.sourceSpan == content.leaves.length) {
+          for (final block in content.leaves) {
+            if (block.sourceIndex case final index?) {
+              yield _Entry(entry.floor, index, block);
+            }
+          }
+        } else {
+          yield entry.quote.isEmpty
+              ? entry
+              : _Entry(
+                  entry.floor,
+                  content?.sourceIndex ?? entry.block,
+                  content,
+                );
+        }
+      }
     }
   }
 
@@ -518,7 +629,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     if (box is! RenderBox) return;
     final top = box.localToGlobal(Offset.zero).dy,
         bottom = top + box.size.height;
-    for (final entry in _entries()) {
+    for (final entry in _readingEntries()) {
       final node = keys[entry.key]?.currentContext?.findRenderObject();
       if (node is! RenderBox || !node.hasSize) continue;
       final y = node.localToGlobal(Offset.zero).dy;
@@ -549,6 +660,25 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   Future<void> _seek(String target, double offset) async {
+    if (!_readingEntries().any((entry) => entry.key == target)) {
+      final parts = target.split(':');
+      final index = int.tryParse(parts.last);
+      if (index != null && index >= 0) {
+        final table = _entries()
+            .where(
+              (entry) =>
+                  entry.floor.id == parts.first &&
+                  entry.content?.table != null &&
+                  entry.block <= index &&
+                  index < entry.block + entry.content!.sourceSpan,
+            )
+            .firstOrNull;
+        if (table != null) {
+          target = table.key;
+          offset = 0;
+        }
+      }
+    }
     for (var i = 0; i < 160; i++) {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || !scroll.hasClients) return;
@@ -597,23 +727,38 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   Future<void> _link(String link) async {
-    if (isMagnetLink(link)) {
+    if (isDownloadLink(link)) {
       if (openingMagnet) return;
       openingMagnet = true;
       await openPostMagnet(context, ref, link);
       openingMagnet = false;
       return;
     }
-    final uri = Uri.parse(link);
-    final id = JavbusForumParser.postId(uri);
-    if (id != null) {
-      context.push('/post/$id');
+    final uri = Uri.tryParse(link);
+    if (uri == null) {
+      inform(context, '链接地址无效');
       return;
     }
+    if (openingLink) return;
+    openingLink = true;
     try {
-      await ref.read(platformActionsProvider).openExternal(uri);
-    } catch (_) {
-      if (mounted) inform(context, '链接未能打开，请重试');
+      await openSiteLink(context, ref, uri);
+    } finally {
+      openingLink = false;
+    }
+  }
+
+  Future<void> _movieCode(String code) async {
+    if (openingLink) return;
+    openingLink = true;
+    try {
+      await saveReadingPosition();
+      if (!mounted) return;
+      await context.push(
+        Uri(path: '/search', queryParameters: {'q': code}).toString(),
+      );
+    } finally {
+      openingLink = false;
     }
   }
 
@@ -621,7 +766,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     final box = viewport.currentContext?.findRenderObject();
     if (box is! RenderBox) return null;
     final top = box.localToGlobal(Offset.zero).dy;
-    for (final entry in _entries()) {
+    for (final entry in _readingEntries()) {
       final node = keys[entry.key]?.currentContext?.findRenderObject();
       if (node is! RenderBox || !node.hasSize) continue;
       final y = node.localToGlobal(Offset.zero).dy;
@@ -698,6 +843,13 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       if (mounted) setState(() => composing = false);
     }
     if (!mounted || result == null) return;
+    final owner = ref.read(profileProvider).asData?.value.owner;
+    if (owner != null) {
+      final cache = ref.read(diskCacheProvider);
+      await cache?.removePrefix('v1/thread/$owner/${widget.id}/');
+      await cache?.removePrefix('v1/feed/$owner/kind=post');
+    }
+    if (!mounted) return;
     final submitted = result;
     if (kind != ForumWriteKind.reply && !submitted.moderated && floor != null) {
       final anchor = _anchor();
@@ -817,13 +969,23 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     }
   }
 
-  void _gallery(ForumImage selected, ForumReply floor) {
-    final images = [
-      ...floor.content,
-      ...floor.signature,
-      for (final c in reader.comments[floor.id]?.items ?? <ForumComment>[])
-        ...c.content,
-    ].map((b) => b.image).whereType<ForumImage>().toList();
+  void _gallery(
+    ForumImage selected,
+    ForumReply floor, {
+    bool showMenu = false,
+  }) {
+    final images =
+        [
+              ...floor.content,
+              ...floor.signature,
+              for (final c
+                  in reader.comments[floor.id]?.items ?? <ForumComment>[])
+                ...c.content,
+            ]
+            .expand((b) => b.leaves)
+            .map((b) => b.image)
+            .whereType<ForumImage>()
+            .toList();
     final index = images.indexOf(selected);
     if (index < 0) return;
     Navigator.of(context, rootNavigator: true).push(
@@ -833,6 +995,25 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           referer: floor.pageUri!.toString(),
           owner: ref.read(profileProvider).requireValue.owner,
           initialIndex: index,
+          showMenu: showMenu,
+          postId: widget.id,
+          postSource: () async {
+            var item = reader.item!;
+            var first = reader.floors.where((f) => f.floor == 1).firstOrNull;
+            if (first == null) {
+              final page = await ref
+                  .read(forumReadRepositoryProvider)!
+                  .thread(widget.id);
+              item = page.item;
+              first = page.floors.where((f) => f.floor == 1).firstOrNull;
+            }
+            return ImagePostSource(
+              id: widget.id,
+              title: item.title,
+              author: first?.author ?? '作者未知',
+              published: first?.time,
+            );
+          },
         ),
       ),
     );
@@ -844,7 +1025,39 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     bool signature = false,
     ForumComment? comment,
     bool interactive = true,
+    bool contentAnchors = true,
   }) {
+    if (block.table case final table?) {
+      final anchored =
+          contentAnchors &&
+          table.indexItems != null &&
+          block.sourceSpan == block.leaves.length;
+      return ForumMediaTable(
+        table: table,
+        builder: (child) {
+          final body = _block(
+            child,
+            floor,
+            signature: signature,
+            comment: comment,
+            interactive: interactive,
+            contentAnchors: anchored,
+          );
+          return !signature &&
+                  comment == null &&
+                  anchored &&
+                  child.sourceIndex != null
+              ? KeyedSubtree(
+                  key: keys.putIfAbsent(
+                    '${floor.id}:${child.sourceIndex}',
+                    GlobalKey.new,
+                  ),
+                  child: body,
+                )
+              : body;
+        },
+      );
+    }
     final image = block.image;
     Widget body = image != null
         ? signature
@@ -858,16 +1071,23 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   button: true,
                   label: '查看帖子图片',
                   child: GestureDetector(
-                    onLongPressStart: (event) => _floorMenu(
-                      floor,
-                      comment: comment,
-                      menuAt: event.globalPosition,
-                    ),
+                    onLongPressStart: (_) =>
+                        _gallery(image, floor, showMenu: true),
                     child: InkWell(
-                      onTap: () => _gallery(image, floor),
-                      child: ForumImageView(
-                        image: image,
-                        referer: floor.pageUri!.toString(),
+                      onTap: () =>
+                          block.imageLink != null &&
+                              block.imageLink.toString() != image.url
+                          ? _link(block.imageLink.toString())
+                          : _gallery(image, floor),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
+                        child: ForumImageView(
+                          image: image,
+                          referer: floor.pageUri!.toString(),
+                        ),
                       ),
                     ),
                   ),
@@ -875,6 +1095,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         : _ForumText(
             spans: block.spans,
             onLink: _link,
+            onMovieCode: signature ? null : _movieCode,
             compact: signature,
             quoted: block.quoted,
             article: floor.floor == 1 && comment == null,
@@ -923,9 +1144,13 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         children: [
           for (var i = 0; i < row.quote.length; i++)
             Padding(
-              key: comment == null && i > 0
+              key: comment == null
                   ? keys.putIfAbsent(
-                      '${row.floor.id}:${row.block + i}',
+                      _Entry(
+                        row.floor,
+                        row.quote[i].sourceIndex ?? row.block + i,
+                        row.quote[i],
+                      ).key,
                       GlobalKey.new,
                     )
                   : null,
@@ -1134,192 +1359,219 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         child: Column(
           children: [
             Expanded(
-              child: RefreshIndicator(
-                onRefresh: () => reader.refresh(pageUrl: reader.current),
-                child: SizedBox(
-                  key: viewport,
-                  child: CustomScrollView(
-                    key: ValueKey('reader-${widget.id}'),
-                    controller: scroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    slivers: [
-                      SliverToBoxAdapter(
-                        child: _width(
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.baseline,
-                                  textBaseline: TextBaseline.alphabetic,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        item.title,
-                                        style: const TextStyle(
-                                          fontSize: 22,
-                                          fontWeight: FontWeight.w600,
-                                          height: 1.4,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    TextButton(
-                                      onPressed: switching || restoring
-                                          ? null
-                                          : toggleAuthor,
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: colors.primary,
-                                        minimumSize: const Size(64, 48),
-                                      ),
-                                      child: Text(onlyAuthor ? '看全部' : '看楼主'),
-                                    ),
-                                  ],
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RefreshIndicator(
+                    onRefresh: _refreshCurrent,
+                    child: SizedBox(
+                      key: viewport,
+                      child: CustomScrollView(
+                        key: ValueKey('reader-${widget.id}'),
+                        controller: scroll,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          SliverToBoxAdapter(
+                            child: _width(
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  16,
+                                  20,
+                                  8,
                                 ),
-                                const SizedBox(height: 10),
-                                Wrap(
-                                  spacing: 12,
-                                  runSpacing: 4,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    if (item.board != null)
-                                      Text(
-                                        item.board!.label,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: colors.mutedForeground,
-                                        ),
-                                      ),
-                                    if (views != null)
-                                      Text(
-                                        views,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: colors.mutedForeground,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      SliverList.builder(
-                        itemCount: rows.length,
-                        itemBuilder: (context, i) {
-                          final row = rows[i], floor = row.floor;
-                          final beforeReplies =
-                              i + 1 < rows.length && rows[i + 1].block == -2;
-                          return _width(
-                            Padding(
-                              key: keys.putIfAbsent(row.key, GlobalKey.new),
-                              padding: EdgeInsets.fromLTRB(
-                                20 +
-                                    (row.block != -1 &&
-                                            (floor.floor != 1 ||
-                                                row.block == -2)
-                                        ? ForumCommentLayout.contentInset
-                                        : 0),
-                                0,
-                                20,
-                                row.block == -2 ||
-                                        row.block == -4 ||
-                                        (row.block == -1 &&
-                                            _timeInHeader(floor)) ||
-                                        beforeReplies
-                                    ? 8
-                                    : floor.floor == 1
-                                    ? 10
-                                    : ForumCommentLayout.textGap,
-                              ),
-                              child: row.block == -1
-                                  ? _floorHeader(row)
-                                  : row.block == -4
-                                  ? _timeLabel(floor.time!)
-                                  : row.block == -3
-                                  ? ForumSignature(
-                                      key: ValueKey('signature-${floor.id}'),
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.baseline,
+                                      textBaseline: TextBaseline.alphabetic,
                                       children: [
-                                        for (final block in floor.signature)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 6,
+                                        Expanded(
+                                          child: Text(
+                                            item.title,
+                                            style: const TextStyle(
+                                              fontSize: 22,
+                                              fontWeight: FontWeight.w600,
+                                              height: 1.4,
                                             ),
-                                            child: _block(
-                                              block,
-                                              floor,
-                                              signature: true,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        TextButton(
+                                          onPressed: switching || restoring
+                                              ? null
+                                              : toggleAuthor,
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: colors.primary,
+                                            minimumSize: const Size(64, 48),
+                                          ),
+                                          child: Text(
+                                            onlyAuthor ? '看全部' : '看楼主',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 12,
+                                      runSpacing: 4,
+                                      children: [
+                                        if (item.board != null)
+                                          Text(
+                                            item.board!.label,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.mutedForeground,
+                                            ),
+                                          ),
+                                        if (views != null)
+                                          Text(
+                                            views,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.mutedForeground,
                                             ),
                                           ),
                                       ],
-                                    )
-                                  : row.block == -2
-                                  ? _comments(floor)
-                                  : row.quote.isNotEmpty
-                                  ? _quote(row)
-                                  : _block(row.content!, floor),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          );
-                        },
-                      ),
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding:
-                              !reader.loading &&
-                                  reader.error == null &&
-                                  reader.next == null
-                              ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
-                              : const EdgeInsets.all(20),
-                          child: Center(
-                            child: reader.loading
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : reader.error != null
-                                ? StatusView(
-                                    message: reader.error is CatalogFailure
-                                        ? (reader.error as CatalogFailure)
-                                              .message
-                                        : '回复读取失败，已有内容已保留',
-                                    action: '重试',
-                                    onAction: reader.retry,
-                                  )
-                                : reader.next != null
-                                ? TextButton(
-                                    onPressed: reader.more,
-                                    child: const Text('加载更多回复'),
-                                  )
-                                : Text(
-                                    '回复已全部加载',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: colors.mutedForeground,
-                                    ),
-                                  ),
                           ),
-                        ),
+                          SliverList.builder(
+                            itemCount: rows.length,
+                            itemBuilder: (context, i) {
+                              final row = rows[i], floor = row.floor;
+                              final beforeReplies =
+                                  i + 1 < rows.length &&
+                                  rows[i + 1].block == -2;
+                              return _width(
+                                Padding(
+                                  key: keys.putIfAbsent(row.key, GlobalKey.new),
+                                  padding: EdgeInsets.fromLTRB(
+                                    20 +
+                                        (row.block != -1 &&
+                                                (floor.floor != 1 ||
+                                                    row.block == -2)
+                                            ? ForumCommentLayout.contentInset
+                                            : 0),
+                                    0,
+                                    20,
+                                    row.block == -2 ||
+                                            row.block == -4 ||
+                                            (row.block == -1 &&
+                                                _timeInHeader(floor)) ||
+                                            beforeReplies
+                                        ? 8
+                                        : floor.floor == 1
+                                        ? 10
+                                        : ForumCommentLayout.textGap,
+                                  ),
+                                  child: row.block == -1
+                                      ? _floorHeader(row)
+                                      : row.block == -4
+                                      ? _timeLabel(floor.time!)
+                                      : row.block == -3
+                                      ? ForumSignature(
+                                          key: ValueKey(
+                                            'signature-${floor.id}',
+                                          ),
+                                          children: [
+                                            for (final block in floor.signature)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  bottom: 6,
+                                                ),
+                                                child: _block(
+                                                  block,
+                                                  floor,
+                                                  signature: true,
+                                                ),
+                                              ),
+                                          ],
+                                        )
+                                      : row.block == -2
+                                      ? _comments(floor)
+                                      : row.quote.isNotEmpty
+                                      ? _quote(row)
+                                      : _block(row.content!, floor),
+                                ),
+                              );
+                            },
+                          ),
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding:
+                                  !reader.loading &&
+                                      reader.error == null &&
+                                      reader.next == null
+                                  ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
+                                  : const EdgeInsets.all(20),
+                              child: Center(
+                                child: reader.loading
+                                    ? const SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : reader.error != null
+                                    ? StatusView(
+                                        message: reader.error is CatalogFailure
+                                            ? (reader.error as CatalogFailure)
+                                                  .message
+                                            : '回复读取失败，已有内容已保留',
+                                        action: '重试',
+                                        onAction: reader.retry,
+                                      )
+                                    : reader.next != null
+                                    ? TextButton(
+                                        onPressed: reader.more,
+                                        child: const Text('加载更多回复'),
+                                      )
+                                    : Text(
+                                        '回复已全部加载',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.mutedForeground,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  Positioned(
+                    right: 16,
+                    bottom: 16,
+                    child: ValueListenableBuilder(
+                      valueListenable: showFirstFloor,
+                      builder: (context, show, _) =>
+                          (show || returningToFirst) &&
+                              MediaQuery.viewInsetsOf(context).bottom == 0
+                          ? ScrollToTopButton(
+                              tooltip: returningToFirst ? '正在读取首楼' : '回到首楼',
+                              loading: returningToFirst,
+                              onPressed: switching ? null : _returnToFirstFloor,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
               ),
             ),
-            ValueListenableBuilder(
-              valueListenable: showFirstFloor,
-              builder: (context, show, _) => ForumReadingBar(
-                composing: composing,
-                returning: returningToFirst,
-                onReply: returningToFirst || switching
-                    ? null
-                    : () => _compose(ForumWriteKind.reply),
-                onFirstFloor: show && !switching ? _returnToFirstFloor : null,
-              ),
+            ForumReadingBar(
+              postId: widget.id,
+              composing: composing,
+              onReply: returningToFirst || switching
+                  ? null
+                  : () => _compose(ForumWriteKind.reply),
             ),
           ],
         ),
@@ -1366,6 +1618,7 @@ class _ForumText extends StatefulWidget {
   const _ForumText({
     required this.spans,
     required this.onLink,
+    this.onMovieCode,
     this.compact = false,
     this.quoted = false,
     this.article = false,
@@ -1378,6 +1631,7 @@ class _ForumText extends StatefulWidget {
   final bool quoted, article;
   final List<ForumInline> spans;
   final ValueChanged<String> onLink;
+  final ValueChanged<String>? onMovieCode;
   @override
   State<_ForumText> createState() => _ForumTextState();
 }
@@ -1402,33 +1656,53 @@ class _ForumTextState extends State<_ForumText> {
   @override
   Widget build(BuildContext context) {
     clear();
+    TextSpan part(ForumInline span, String text, VoidCallback? onTap) {
+      TapGestureRecognizer? recognizer;
+      if (onTap != null) {
+        recognizer = TapGestureRecognizer()..onTap = onTap;
+        recognizers.add(recognizer);
+      }
+      return TextSpan(
+        text: text,
+        style: TextStyle(
+          fontWeight: span.bold ? FontWeight.w600 : null,
+          color: onTap != null ? context.theme.colors.primary : null,
+          decoration: onTap != null ? TextDecoration.underline : null,
+        ),
+        recognizer: recognizer,
+      );
+    }
+
+    Iterable<TextSpan> inline(ForumInline span) sync* {
+      if (span.link != null || span.magnet != null) {
+        yield part(
+          span,
+          span.text,
+          () => widget.onLink(span.magnet ?? span.link!.toString()),
+        );
+        return;
+      }
+      var start = 0;
+      if (widget.onMovieCode != null) {
+        for (final code in movieCodeRanges(span.text)) {
+          if (start < code.start) {
+            yield part(span, span.text.substring(start, code.start), null);
+          }
+          yield part(
+            span,
+            span.text.substring(code.start, code.end),
+            () => widget.onMovieCode!(code.query),
+          );
+          start = code.end;
+        }
+      }
+      if (start < span.text.length) {
+        yield part(span, span.text.substring(start), null);
+      }
+    }
+
     final text = Text.rich(
-      TextSpan(
-        children: [
-          for (final span in widget.spans)
-            TextSpan(
-              text: span.text,
-              style: TextStyle(
-                fontWeight: span.bold ? FontWeight.w600 : null,
-                color: span.link != null || span.magnet != null
-                    ? context.theme.colors.primary
-                    : null,
-                decoration: span.link != null || span.magnet != null
-                    ? TextDecoration.underline
-                    : null,
-              ),
-              recognizer: span.link == null && span.magnet == null
-                  ? null
-                  : (() {
-                      final r = TapGestureRecognizer()
-                        ..onTap = () =>
-                            widget.onLink(span.magnet ?? span.link!.toString());
-                      recognizers.add(r);
-                      return r;
-                    })(),
-            ),
-        ],
-      ),
+      TextSpan(children: [for (final span in widget.spans) ...inline(span)]),
       style: TextStyle(
         fontSize: widget.compact
             ? 12

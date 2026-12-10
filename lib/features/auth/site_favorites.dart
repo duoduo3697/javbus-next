@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
 import '../library/javbus_client.dart';
 import '../library/javbus_parser.dart';
@@ -46,8 +47,10 @@ class SiteFavorites {
         final control = await read(url);
         if (control != null) return control;
       }
-      final full = item.actressInfo == null
-          ? await catalog.load(item.id)
+      final full = item.actressInfo?.firstWorks == null
+          ? catalog is CatalogSnapshots
+                ? await (catalog as CatalogSnapshots).refreshDetail(item.id)
+                : await catalog.load(item.id)
           : item;
       auth.check(ticket);
       final works = full?.actressInfo?.firstWorks?.items ?? <CatalogItem>[];
@@ -107,6 +110,15 @@ class SiteFavorites {
     await auth.requireSession(fresh: true);
     final ticket = auth.revision;
     final control = await _control(item, ticket);
+    return _apply(item.id, control, selected, ticket);
+  }
+
+  Future<void> _apply(
+    String id,
+    JavbusFavoriteControl control,
+    bool selected,
+    int ticket,
+  ) async {
     if (control.selected == selected) return;
     final uri = Uri.parse('$javbusOrigin/ajax/addfavorite.php').replace(
       queryParameters: {
@@ -145,13 +157,109 @@ class SiteFavorites {
     auth.check(ticket);
     final actualPage = await auth.client.get(control.page);
     auth.check(ticket);
-    final actual = JavbusParser.favoriteControls(actualPage)[item.id];
+    final actual = JavbusParser.favoriteControls(actualPage)[id];
     if (actual == null || actual.selected != selected) {
       throw CatalogFailure(
         responseValid ? '站内收藏状态未确认，请重试' : '操作结果未确认，已有收藏状态已保留，请稍后重试',
       );
     }
     auth.check(ticket);
+  }
+
+  Future<void> setMaker(
+    CatalogVendor maker,
+    String source,
+    bool selected,
+  ) async {
+    return _setVendor(maker, source, selected, kind: 'studio');
+  }
+
+  Future<void> setSeries(CatalogVendor series, String source, bool selected) =>
+      _setVendor(series, source, selected, kind: 'series');
+
+  Future<void> setPublisher(
+    CatalogVendor publisher,
+    String source,
+    bool selected,
+  ) => _setVendor(publisher, source, selected, kind: 'label');
+
+  Future<void> _setVendor(
+    CatalogVendor maker,
+    String source,
+    bool selected, {
+    required String kind,
+  }) async {
+    final label = {'studio': '制作商', 'series': '系列', 'label': '发行商'}[kind]!;
+    if (!maker.id.startsWith('javbus:$kind:') ||
+        JavbusParser.taxonomyUri(maker.id) == null ||
+        JavbusParser.movieId(Uri.parse(source)) == null) {
+      throw CatalogFailure('$label收藏入口无效');
+    }
+    auth.client.favoriteRevision++;
+    auth.client.favoriteWrites++;
+    try {
+      await auth.requireSession(fresh: true);
+      final ticket = auth.revision;
+      final page = await auth.client.get(Uri.parse(source));
+      auth.check(ticket);
+      final control = JavbusParser.favoriteControls(page)[maker.id];
+      if (control == null) throw CatalogFailure('未能读取$label收藏控件，请刷新详情');
+      await _apply(maker.id, control, selected, ticket);
+    } finally {
+      auth.client.favoriteRevision++;
+      auth.client.favoriteWrites--;
+    }
+  }
+
+  Future<List<CatalogVendor>> fetchMakers() => _fetchVendors(kind: 'studio');
+  Future<List<CatalogVendor>> fetchSeries() => _fetchVendors(kind: 'series');
+
+  Future<List<CatalogVendor>> fetchPublishers() => _fetchVendors(kind: 'label');
+
+  Future<List<CatalogVendor>> _fetchVendors({required String kind}) async {
+    final label = {'studio': '制作商', 'series': '系列', 'label': '发行商'}[kind]!;
+    final sort = {'studio': '1', 'label': '2', 'series': '3'}[kind]!;
+    final pages = _fetchPages((uri) {
+      final p = _memberParameters(uri);
+      return p['mdl'] == 'favor' && p['sort'] == sort && p['mod'] != 'uc';
+    });
+    final result = <String, CatalogVendor>{};
+    await for (final page in pages) {
+      final nodes = page.document.querySelectorAll('#waterfall a[href]');
+      for (final node in nodes) {
+        final id = JavbusParser.vendorId(
+          page.uri.resolve(node.attributes['href']!),
+        );
+        if (id?.startsWith('javbus:$kind:') != true) {
+          throw CatalogFailure('$label收藏条目未能完整读取');
+        }
+        final nameNode = (node.querySelector('.photo-info span') ?? node).clone(
+          true,
+        );
+        for (final badge in nameNode.querySelectorAll('button')) {
+          badge.remove();
+        }
+        final name = nameNode.text.trim();
+        if (name.isEmpty) throw CatalogFailure('$label名称未能读取');
+        result[id!] = CatalogVendor(id: id, name: name);
+      }
+      _checkEmpty(page, nodes.length);
+    }
+    return result.values.toList();
+  }
+
+  static void _checkEmpty(JavbusPage page, int count) {
+    final waterfall = page.document.querySelector('#waterfall');
+    if (count == 0 &&
+        (waterfall == null ||
+            waterfall.children.isNotEmpty ||
+            waterfall.text.trim().isNotEmpty) &&
+        !RegExp(
+          r'(?:沒有|没有|暫無|暂无|尚未|還沒|还没|未有).{0,16}收藏|no favou?rites',
+          caseSensitive: false,
+        ).hasMatch(page.document.body?.text ?? '')) {
+      throw const CatalogFailure('无法确认收藏列表完整性，已有缓存已保留');
+    }
   }
 
   static Map<String, String> _memberParameters(Uri uri) {
@@ -180,6 +288,19 @@ class SiteFavorites {
     if (![ContentKind.movie, ContentKind.actress].contains(kind)) {
       throw const CatalogFailure('收藏类别无效');
     }
+    final pages = _fetchPages((uri) => _matches(uri, kind));
+    final result = <String, CatalogItem>{};
+    await for (final page in pages) {
+      final items = JavbusParser.favoriteItems(page, kind);
+      _checkEmpty(page, items.length);
+      for (final item in items) {
+        result[item.id] = item;
+      }
+    }
+    return result.values.toList();
+  }
+
+  Stream<JavbusPage> _fetchPages(bool Function(Uri) matches) async* {
     await auth.requireSession(fresh: true);
     final ticket = auth.revision;
     final home = await auth.client.get(Uri.parse('$javbusOrigin/'));
@@ -187,38 +308,23 @@ class SiteFavorites {
     Uri? next;
     for (final a in home.document.querySelectorAll('a[href]')) {
       final uri = home.uri.resolve(a.attributes['href']!);
-      if (_matches(uri, kind)) {
+      if (matches(uri)) {
         next = uri;
         break;
       }
     }
     if (next == null) throw const CatalogFailure('未找到当前账号的站内收藏入口，请重新登录或稍后重试');
     final visited = <Uri>{};
-    final result = <String, CatalogItem>{};
     while (next != null) {
       if (!visited.add(next) || visited.length > 1000) {
         throw const CatalogFailure('收藏分页信息异常，已有缓存已保留');
       }
       final page = await auth.client.get(next);
       auth.check(ticket);
-      if (!_matches(page.uri, kind)) {
+      if (!matches(page.uri)) {
         throw const CatalogFailure('网站返回了其他收藏类别，已有缓存已保留');
       }
-      final items = JavbusParser.favoriteItems(page, kind);
-      final waterfall = page.document.querySelector('#waterfall');
-      if (items.isEmpty &&
-          (waterfall == null ||
-              waterfall.children.isNotEmpty ||
-              waterfall.text.trim().isNotEmpty) &&
-          !RegExp(
-            r'(?:沒有|没有|暫無|暂无|尚未|還沒|还没|未有).{0,16}收藏|no favou?rites',
-            caseSensitive: false,
-          ).hasMatch(page.document.body?.text ?? '')) {
-        throw const CatalogFailure('无法确认收藏列表完整性，已有缓存已保留');
-      }
-      for (final item in items) {
-        result[item.id] = item;
-      }
+      yield page;
       var link = page.document.querySelector(
         'a#next:not(.disabled), .pagination a[rel="next"], .pagination li.next:not(.disabled) a, a.nxt',
       );
@@ -239,7 +345,7 @@ class SiteFavorites {
               int.tryParse(_memberParameters(page.uri)['page'] ?? '1') ?? 1;
           final later = pagination.where((a) {
             final uri = page.uri.resolve(a.attributes['href']!);
-            return _matches(uri, kind) &&
+            return matches(uri) &&
                 (int.tryParse(_memberParameters(uri)['page'] ?? '') ?? 0) >
                     current;
           }).toList();
@@ -269,11 +375,10 @@ class SiteFavorites {
               link!.parent?.classes.contains('disabled') == true)
           ? null
           : page.uri.resolve(href);
-      if (next != null && !_matches(next, kind)) {
+      if (next != null && !matches(next)) {
         throw const CatalogFailure('收藏分页超出当前类别，已有缓存已保留');
       }
     }
     auth.check(ticket);
-    return result.values.toList();
   }
 }

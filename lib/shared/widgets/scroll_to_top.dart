@@ -53,7 +53,10 @@ class _ScrollToTopState extends State<ScrollToTop> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.theme.colors;
+    // The page surface owns placement; inner lists still emit their notifications.
+    if (context.findAncestorStateOfType<_ScrollToTopState>() != null) {
+      return widget.child;
+    }
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (n) {
         observe(n.metrics, n.context, n.depth);
@@ -75,28 +78,65 @@ class _ScrollToTopState extends State<ScrollToTop> {
                 child: SafeArea(
                   top: false,
                   left: false,
-                  child: Material(
-                    color: colors.card,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: colors.border),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: SizedBox.square(
-                      dimension: 48,
-                      child: IconButton(
-                        tooltip: '回到顶部',
-                        onPressed: returning ? null : returnToTop,
-                        icon: Icon(
-                          FLucideIcons.arrowUpToLine,
-                          size: 20,
-                          color: colors.mutedForeground,
-                        ),
-                      ),
-                    ),
+                  child: ScrollToTopButton(
+                    onPressed: returning ? null : returnToTop,
                   ),
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ScrollToTopButton extends StatelessWidget {
+  const ScrollToTopButton({
+    super.key,
+    required this.onPressed,
+    this.tooltip = '回到顶部',
+    this.loading = false,
+  });
+
+  final VoidCallback? onPressed;
+  final String tooltip;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    return Material(
+      color: Colors.transparent,
+      child: SizedBox.square(
+        dimension: 48,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Ink(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: colors.card,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: colors.border),
+              ),
+            ),
+            Positioned.fill(
+              child: IconButton(
+                tooltip: tooltip,
+                onPressed: loading ? null : onPressed,
+                icon: loading
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        FLucideIcons.arrowUpToLine,
+                        size: 18,
+                        color: colors.mutedForeground,
+                      ),
+              ),
+            ),
           ],
         ),
       ),

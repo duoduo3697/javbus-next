@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -27,6 +28,7 @@ class SortedIdStore extends MemoryStore {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   for (final kind in [ContentKind.movie, ContentKind.actress]) {
     testWidgets(
       '${kind.name} favorites preserve site sequence and prepend confirmed additions',
@@ -53,6 +55,9 @@ void main() {
         );
         final container = ProviderContainer(
           overrides: [
+            preferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
             localStoreProvider.overrideWithValue(store),
             catalogProvider.overrideWithValue(SortCatalog(items)),
           ],
@@ -141,6 +146,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            preferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
             localStoreProvider.overrideWithValue(store),
             catalogProvider.overrideWithValue(SortCatalog(items)),
           ],

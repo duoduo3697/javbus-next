@@ -77,12 +77,12 @@ class JavbusClient {
     Uri uri, {
     Uri? referer,
     bool allowLogin = false,
-    bool allMovies = false,
+    MovieRange? movieRange,
   }) => _request(
     uri,
     referer: referer,
     allowLogin: allowLogin,
-    allMovies: allMovies,
+    movieRange: movieRange,
   );
   Future<JavbusPage> post(
     Uri uri,
@@ -99,7 +99,7 @@ class JavbusClient {
     Uri? referer,
     Object? data,
     bool allowLogin = false,
-    bool allMovies = false,
+    MovieRange? movieRange,
   }) async {
     if (referer != null && !isSiteUri(referer)) {
       throw const CatalogFailure('资源来源页面无效');
@@ -119,11 +119,13 @@ class JavbusClient {
         if (epoch != _epoch) throw const CatalogFailure('账号状态已变化，请重试');
         final cookies = await jar.loadForRequest(target);
         // Override this read only; do not change the account's catalog preference.
+        final range = movieRange;
         final requestCookies = [
           for (final cookie in cookies)
-            if (!allMovies || cookie.name != 'existmag')
+            if (range == null || cookie.name != 'existmag')
               '${cookie.name}=${cookie.value}',
-          if (allMovies) 'existmag=all',
+          if (range != null)
+            'existmag=${range == MovieRange.all ? 'all' : 'mag'}',
         ];
         final cancellation = CancelToken();
         _pending.add(cancellation);
@@ -153,7 +155,7 @@ class JavbusClient {
                 const Duration(seconds: 25),
                 onTimeout: () {
                   cancellation.cancel();
-                  throw const CatalogFailure('网站响应超时，请重试');
+                  throw const CatalogNetworkFailure('网站响应超时，请重试');
                 },
               );
         } finally {
@@ -198,10 +200,10 @@ class JavbusClient {
                     target.queryParameters['action'] == 'login') ||
                 document.querySelector('form[id^="loginform"]') != null)) {
           if (onLoginRequired != null) await onLoginRequired!();
-          throw const CatalogFailure('网站要求登录，请重新登录后操作');
+          throw const CatalogAccessFailure('网站要求登录，请重新登录后操作');
         }
         if (status == 429) throw const CatalogFailure('请求过于频繁，请稍后重试');
-        if (status == 403) throw const CatalogFailure('网站暂时拒绝访问，请稍后重试');
+        if (status == 403) throw const CatalogAccessFailure('网站暂时拒绝访问，请稍后重试');
         if (status != 200 && status != 404) {
           throw CatalogFailure('网站暂时无法访问（$status），请重试');
         }
@@ -224,7 +226,10 @@ class JavbusClient {
         DioExceptionType.connectionTimeout,
         DioExceptionType.receiveTimeout,
       ].contains(error.type)) {
-        throw const CatalogFailure('网站响应超时，请重试');
+        throw const CatalogNetworkFailure('网站响应超时，请重试');
+      }
+      if (error.type == DioExceptionType.connectionError) {
+        throw const CatalogNetworkFailure('网络连接失败，请检查网络后重试');
       }
       throw const CatalogFailure('网络连接失败，请检查网络后重试');
     } on FormatException {

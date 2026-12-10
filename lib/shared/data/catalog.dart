@@ -2,6 +2,8 @@ import 'forum_models.dart';
 
 enum ContentKind { movie, actress, post }
 
+enum MovieRange { all, magnet }
+
 bool isRemoteCatalogId(String id) =>
     id.startsWith('javbus:movie:') || id.startsWith('javbus:actress:');
 
@@ -39,6 +41,9 @@ class CatalogItem {
     this.images = const [],
     this.authorAvatarUrl,
     this.collectedAt,
+    this.releaseDate,
+    this.movieCode,
+    this.resourceTags = const [],
   });
   final String id;
   final ContentKind kind;
@@ -58,6 +63,8 @@ class CatalogItem {
   final List<ForumImage> images;
   final String? authorAvatarUrl;
   final String? collectedAt;
+  final String? releaseDate, movieCode;
+  final List<String> resourceTags;
   String get displayTitle => kind == ContentKind.actress
       ? title.replaceFirst(RegExp(r'\s*[（(]?[有無无][碼码][）)]?\s*$'), '').trim()
       : title;
@@ -85,6 +92,7 @@ class MovieInfo {
     this.siteFavorites = const {},
     this.favoriteOwner,
     this.favoriteRevision = 0,
+    this.relatedMovies,
   });
   final String? fullCoverUrl;
   final Map<String, String> fields;
@@ -97,6 +105,8 @@ class MovieInfo {
   final Map<String, bool> siteFavorites;
   final String? favoriteOwner;
   final int favoriteRevision;
+  // Null distinguishes an older snapshot from a checked, empty recommendation list.
+  final List<CatalogItem>? relatedMovies;
 }
 
 class MovieResource {
@@ -113,10 +123,16 @@ class MovieResource {
 }
 
 class ActressInfo {
-  const ActressInfo({this.fields = const {}, this.firstWorks, this.worksError});
+  const ActressInfo({
+    this.fields = const {},
+    this.firstWorks,
+    this.worksError,
+    this.worksRange = MovieRange.all,
+  });
   final Map<String, String> fields;
   final ContentPage? firstWorks;
   final CatalogFailure? worksError;
+  final MovieRange worksRange;
 }
 
 class CatalogFailure implements Exception {
@@ -124,6 +140,15 @@ class CatalogFailure implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// A confirmed denial must never be replaced with a previously visible page.
+class CatalogAccessFailure extends CatalogFailure {
+  const CatalogAccessFailure(super.message);
+}
+
+class CatalogNetworkFailure extends CatalogFailure {
+  const CatalogNetworkFailure(super.message);
 }
 
 class FeedQuery {
@@ -134,6 +159,10 @@ class FeedQuery {
     this.board,
     this.order = ForumOrder.published,
     this.pinnedOnly = false,
+    this.movieRange = MovieRange.all,
+    this.activity = ForumActivity.all,
+    this.digestOnly = false,
+    this.pollsOnly = false,
   });
   final ContentKind kind;
   final String keyword;
@@ -141,6 +170,9 @@ class FeedQuery {
   final ForumBoard? board;
   final ForumOrder order;
   final bool pinnedOnly;
+  final MovieRange movieRange;
+  final ForumActivity activity;
+  final bool digestOnly, pollsOnly;
 }
 
 class ContentPage {

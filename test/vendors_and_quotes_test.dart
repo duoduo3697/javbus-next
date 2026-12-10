@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/features/forum/javbus_forum_parser.dart';
 import 'package:jnext/features/forum/remote_post_reader.dart';
 import 'package:jnext/features/library/javbus_parser.dart';
+import 'package:jnext/features/library/movie_date_groups.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
@@ -21,7 +22,7 @@ String vendorDetail() => fixture('detail')
     .replaceAll('虚构工作室', '同名厂商')
     .replaceFirst(
       '<p><span class="genre">',
-      '<p><span class="header">發行商:</span><a href="/label/SameCode">同名厂商</a></p>'
+      '<p><span class="header">發行商:</span><a href="/label/SameCode">同名厂商</a></p><p><span class="header">系列:</span><a href="/series/SameCode">同名厂商</a></p>'
           '<p><span class="genre">',
     );
 
@@ -64,7 +65,8 @@ void main() {
                 '/studio/SameCode',
                 'https://outside.example/studio/SameCode',
               )
-              .replaceAll('/label/SameCode', '/uncensored/label/SameCode'),
+              .replaceAll('/label/SameCode', '/uncensored/label/SameCode')
+              .replaceAll('/series/SameCode', '/uncensored/series/SameCode'),
           path: '/DEMO-001',
         ),
         'javbus:movie:DEMO-001',
@@ -129,10 +131,10 @@ void main() {
       );
     }
     await repository.fetch(const FeedQuery(ContentKind.movie), 0);
-    expect(adapter.calls.last.headers['cookie'], contains('existmag=mag'));
+    expect(adapter.calls.last.headers['cookie'], contains('existmag=all'));
     expect(
       adapter.calls.last.headers['cookie'],
-      isNot(contains('existmag=all')),
+      isNot(contains('existmag=mag')),
     );
   });
 
@@ -146,7 +148,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byType(ItemCard).hitTestable().first);
         await tester.pumpAndSettle();
-        for (final role in ['制作商', '发行商']) {
+        for (final role in ['制作商', '发行商', '系列']) {
           final field = find.byKey(ValueKey('movie-field-$role'));
           await tester.scrollUntilVisible(
             field,
@@ -158,7 +160,12 @@ void main() {
           await tester.tap(field);
           await tester.pumpAndSettle();
           expect(find.text('$role · 同名厂商'), findsOneWidget);
-          final scope = role == '制作商' ? 'studio' : 'label';
+          expect(find.byType(MovieDateGroups), findsOneWidget);
+          final scope = {
+            '制作商': 'studio',
+            '发行商': 'label',
+            '系列': 'series',
+          }[role]!;
           expect(
             adapter.calls.any((r) => r.uri.path == '/$scope/SameCode'),
             isTrue,

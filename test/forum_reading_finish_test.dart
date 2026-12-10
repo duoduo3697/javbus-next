@@ -115,7 +115,7 @@ Future<int> finishRestoring(WidgetTester tester) async {
 
 void main() {
   testWidgets(
-    'fixed reading bar returns locally without rereading the thread',
+    'floating first-floor action keeps the reading bar stable without rereading',
     (tester) async {
       final semantics = tester.ensureSemantics();
       final site = ReadingSite();
@@ -128,6 +128,12 @@ void main() {
       );
       final bar = find.byType(ForumReadingBar);
       final reply = find.byTooltip('写回复');
+      final favorite = find.byType(FavoriteButton);
+      expect(favorite, findsOneWidget);
+      expect(find.descendant(of: bar, matching: favorite), findsOneWidget);
+      final favoriteBounds = tester.getRect(favorite);
+      expect(favoriteBounds.size, const Size(48, 48));
+      expect(tester.getRect(bar).right - favoriteBounds.right, 12);
       final originalBounds = tester.getRect(reply);
       expect(find.byTooltip('回到首楼').hitTestable(), findsNothing);
       expect(originalBounds.height, greaterThanOrEqualTo(48));
@@ -143,6 +149,11 @@ void main() {
       await tester.pumpAndSettle();
       final before = site.adapter.calls.length, controller = state.reader;
       expect(find.byTooltip('回到首楼').hitTestable(), findsOneWidget);
+      expect(tester.getRect(favorite), favoriteBounds);
+      expect(
+        tester.getBottomRight(find.byTooltip('回到首楼')).dy,
+        lessThan(tester.getTopLeft(bar).dy),
+      );
       expect(
         tester.getRect(bar).width,
         tester.getSize(find.byType(RemotePostReader)).width,

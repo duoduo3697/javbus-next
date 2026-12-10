@@ -108,14 +108,12 @@ void main() {
   );
 
   testWidgets(
-    'suggestions hide their parent app bar in compact detail and reset on exit',
+    'suggestions tab hides module header in compact detail and returns to its list',
     (tester) async {
       final site = ForumFixtureSite();
       addTearDown(site.transport.close);
       await mount(tester, site, MemoryStore(), const Size(1280, 800));
-      await tester.tap(find.byTooltip('论坛菜单'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('网站建议').last);
+      await tester.tap(find.text('建议'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('虚构帖子 1'));
       await tester.pumpAndSettle();
@@ -125,10 +123,8 @@ void main() {
       expect(find.byTooltip('关闭详情'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byType(ModuleHeader), findsOneWidget);
       expect(find.byType(RemotePostReader), findsNothing);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
       expect(find.byType(PostEntry), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jnext/app/theme.dart';
 import 'package:jnext/shared/widgets/scroll_to_top.dart';
+import 'package:jnext/shared/widgets/content_widgets.dart';
 
 Future<void> mount(
   WidgetTester tester,
@@ -66,6 +67,29 @@ class _KeptListState extends State<KeptList>
 }
 
 void main() {
+  testWidgets(
+    'post surface places one button beyond the centered list in the viewport corner',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await mount(
+        tester,
+        PostListSurface(child: ScrollToTop(child: list(controller))),
+      );
+      controller.jumpTo(2400);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('回到顶部'), findsOneWidget);
+      final button = tester.getRect(find.byType(ScrollToTopButton));
+      final content = tester.getRect(find.byType(ListView));
+      expect(button.right, closeTo(984, 1));
+      expect(button.right, greaterThan(content.right));
+      await tester.tap(find.byTooltip('回到顶部'));
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('returning a nested tab preserves the other tab position', (
     tester,
   ) async {
@@ -143,6 +167,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(button, findsOneWidget);
       expect(tester.getSize(button), const Size(48, 48));
+      expect(
+        tester.getSize(
+          find.descendant(
+            of: find.byType(ScrollToTopButton),
+            matching: find.byType(Ink),
+          ),
+        ),
+        const Size(40, 40),
+      );
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(of: button, matching: find.byType(Icon)),
+            )
+            .size,
+        18,
+      );
       final semantics = tester.ensureSemantics();
       expect(
         tester.getSemantics(button),
@@ -157,7 +198,7 @@ void main() {
         ),
       );
       semantics.dispose();
-      await tester.tap(button);
+      await tester.tapAt(tester.getTopLeft(button) + const Offset(2, 2));
       await tester.pumpAndSettle();
       expect(controller.offset, 0);
       expect(refreshes, 0);

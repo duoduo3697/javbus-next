@@ -8,8 +8,9 @@ import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/content_widgets.dart';
 
 class ActressDetail extends StatefulWidget {
-  const ActressDetail({super.key, required this.item});
+  const ActressDetail({super.key, required this.item, this.onRefresh});
   final CatalogItem item;
+  final VoidCallback? onRefresh;
   @override
   State<ActressDetail> createState() => _ActressDetailState();
 }
@@ -30,6 +31,12 @@ class _ActressDetailState extends State<ActressDetail> {
       appBar: AppBar(
         title: const Text('演员资料'),
         actions: [
+          if (widget.onRefresh != null)
+            IconButton(
+              tooltip: '刷新资料',
+              onPressed: widget.onRefresh,
+              icon: const Icon(FLucideIcons.refreshCw),
+            ),
           FavoriteButton(id: item.id, item: item),
           const SizedBox(width: 8),
         ],
@@ -40,22 +47,30 @@ class _ActressDetailState extends State<ActressDetail> {
           final wide = constraints.maxWidth >= 840 * math.max(1, scale);
           final works = ContentFeed(
             key: worksKey,
+            groupMoviesByDate: true,
             query: FeedQuery(ContentKind.movie, filter: item.id),
             initialPage: item.actressInfo?.firstWorks,
             initialError: item.actressInfo?.worksError,
+            initialMovieRange: item.actressInfo?.worksRange ?? MovieRange.all,
             emptyMessage: '暂时没有可见作品',
-            headerSlivers: [
-              if (!wide) SliverToBoxAdapter(child: _ActorProfile(item: item)),
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 20, 16, 8),
-                  child: Text(
+            movieControls: const Padding(
+              padding: EdgeInsets.fromLTRB(16, 20, 16, 8),
+              child: OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: 8,
+                children: [
+                  Text(
                     '出演作品',
                     key: ValueKey('actor-works-heading'),
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                   ),
-                ),
+                  MovieRangeSelect(compact: true),
+                ],
               ),
+            ),
+            headerSlivers: [
+              if (!wide) SliverToBoxAdapter(child: _ActorProfile(item: item)),
             ],
           );
           return Center(

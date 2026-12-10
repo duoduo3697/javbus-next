@@ -21,6 +21,7 @@ abstract interface class LocalStore {
   Future<void> writeRecord(String key, String? data);
   Future<Map<String, String>> listDrafts(String prefix);
   Future<List<String>> history(String kind);
+  Future<Map<String, DateTime>> historyTimes(String kind);
   Future<void> visit(String id, String kind, {CatalogItem? summary});
   Future<void> removeHistory(String kind, {String? id});
   Future<String?> readDraft(String key);
@@ -98,6 +99,20 @@ class SqliteLocalStore implements LocalStore {
     orderBy: 'visited DESC, rowid DESC',
     limit: 500,
   )).map((row) => row['id']! as String).toList();
+  @override
+  Future<Map<String, DateTime>> historyTimes(String kind) async => {
+    for (final row in await (await _db).query(
+      'history',
+      columns: ['id', 'visited'],
+      where: 'kind = ?',
+      whereArgs: [kind],
+      orderBy: 'visited DESC',
+      limit: 500,
+    ))
+      row['id']! as String: DateTime.fromMicrosecondsSinceEpoch(
+        row['visited']! as int,
+      ),
+  };
   @override
   Future<void> visit(String id, String kind, {CatalogItem? summary}) async {
     await (await _db).transaction((db) async {
@@ -273,6 +288,9 @@ class SqliteLocalStore implements LocalStore {
       'data': jsonEncode({
         'title': item.title,
         'subtitle': item.subtitle,
+        'releaseDate': item.releaseDate,
+        'movieCode': item.movieCode,
+        'resourceTags': item.resourceTags,
         'page': item.pageUrl,
         'cover': item.coverUrl,
         'board': item.board?.id,

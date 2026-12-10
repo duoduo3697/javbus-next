@@ -50,6 +50,13 @@ internal class LaunchTransitionView(
     private var animator: ValueAnimator? = null
     private var completion: (() -> Unit)? = null
     private var firstDraw: ViewTreeObserver.OnPreDrawListener? = null
+    private var contentReady = false
+    private var animationFinished = false
+
+    fun contentReady() {
+        contentReady = true
+        if (animationFinished && completion != null) finish()
+    }
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -61,7 +68,13 @@ internal class LaunchTransitionView(
         completion = onFinished
         val enabled = if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
             else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
-        if (!enabled) { finish(); return }
+        if (!enabled) {
+            progress = 1f
+            animationFinished = true
+            invalidate()
+            if (contentReady) finish()
+            return
+        }
         // Start the clock after the new overlay has actually been laid out and drawn.
         val listener = object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
@@ -84,11 +97,15 @@ internal class LaunchTransitionView(
                 // Finish the wipe before the handoff so its settled state is visible.
                 val value = it.animatedValue as Float
                 progress = (value / .875f).coerceAtMost(1f)
-                alpha = ((1f - value) / .04f).coerceIn(0f, 1f)
                 invalidate()
             }
             addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) = finish()
+                override fun onAnimationEnd(animation: Animator) {
+                    progress = 1f
+                    animationFinished = true
+                    invalidate()
+                    if (contentReady) finish()
+                }
             })
             start()
         }

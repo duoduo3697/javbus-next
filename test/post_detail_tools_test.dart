@@ -105,9 +105,9 @@ void main() {
       for (final offset in [state.scroll.position.maxScrollExtent, 0.0]) {
         state.scroll.jumpTo(offset);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('识别磁力'));
+        await tester.tap(find.byTooltip('识别下载链接'));
         await tester.pumpAndSettle();
-        expect(find.text('本页磁力 · 3'), findsOneWidget);
+        expect(find.text('本页链接 · 3'), findsOneWidget);
         expect(find.text('复制全部（3）'), findsOneWidget);
         expect(site.adapter.calls.length, requests);
         await tester.tap(find.byTooltip('关闭'));
@@ -219,9 +219,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(platform.opened, [first]);
       final calls = site.adapter.calls.length;
-      await tester.tap(find.byTooltip('识别磁力'));
+      await tester.tap(find.byTooltip('识别下载链接'));
       await tester.pumpAndSettle();
-      expect(find.text('本页磁力 · 2'), findsOneWidget);
+      expect(find.text('本页链接 · 2'), findsOneWidget);
       expect(site.adapter.calls.length, calls);
       expect(find.text('复制并打开'), findsNothing);
       final link = find.text(first).last;
@@ -235,8 +235,8 @@ void main() {
       platform.missing = true;
       await tester.tap(find.text(second).last);
       await tester.pumpAndSettle();
-      expect(find.textContaining('未找到可处理磁力链接的应用'), findsOneWidget);
-      expect(find.text('本页磁力 · 2'), findsOneWidget);
+      expect(find.textContaining('未找到可处理此类链接的应用'), findsOneWidget);
+      expect(find.text('本页链接 · 2'), findsOneWidget);
     },
   );
 
@@ -308,9 +308,9 @@ void main() {
       await mount(tester, site, MemoryStore(), size, scale: 1.6);
       await tester.tap(find.byType(PostTile).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('识别磁力'));
+      await tester.tap(find.byTooltip('识别下载链接'));
       await tester.pumpAndSettle();
-      expect(find.text('当前已加载内容中未发现磁力链接'), findsOneWidget);
+      expect(find.text('当前已加载内容中未发现下载链接或疑似 BT 哈希'), findsOneWidget);
       expect(find.textContaining('复制全部'), findsNothing);
       expect(tester.takeException(), isNull);
     });

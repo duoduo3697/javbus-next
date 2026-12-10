@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'magnet_link.dart';
+import 'download_link.dart';
 
 final platformActionsProvider = Provider<PlatformActions>(
   (ref) => const PlatformActions(),
@@ -11,6 +12,17 @@ final platformActionsProvider = Provider<PlatformActions>(
 class PlatformActions {
   const PlatformActions();
   static const _channel = MethodChannel('io.github.jnext/actions');
+  Future<void> finishLaunch() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod<void>('launchReady');
+    } on MissingPluginException {
+      // Flutter keeps the same final mark while running on an older host.
+    } on PlatformException catch (error) {
+      debugPrint('Launch handoff failed: ${error.code}');
+    }
+  }
+
   Future<void> syncTheme(String mode) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
@@ -48,6 +60,8 @@ class PlatformActions {
 
   Future<String> updateDirectory() async =>
       (await _channel.invokeMethod<String>('updateDirectory'))!;
+  Future<String> cacheDirectory() async =>
+      (await _channel.invokeMethod<String>('cacheDirectory'))!;
   Future<void> verifyApk(
     String path, {
     String? sha256,
@@ -75,6 +89,9 @@ class PlatformActions {
     return info;
   }
 
+  Future<String> imageDirectory() async =>
+      (await _channel.invokeMethod<String>('imageDirectory'))!;
+
   Future<void> saveImage(Uint8List bytes) async {
     await _channel.invokeMethod<void>('saveImage', bytes);
   }
@@ -89,5 +106,10 @@ class PlatformActions {
   Future<void> openMagnet(String link) async {
     if (!isMagnetLink(link)) throw ArgumentError('Invalid magnet link');
     await _channel.invokeMethod<void>('openMagnet', link);
+  }
+
+  Future<void> openDownloadLink(String link) async {
+    if (!isDownloadLink(link)) throw ArgumentError('Invalid download link');
+    await _channel.invokeMethod<void>('openDownloadLink', link);
   }
 }

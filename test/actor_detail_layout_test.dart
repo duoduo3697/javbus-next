@@ -68,6 +68,16 @@ void main() {
           final heading = tester.getRect(
             find.byKey(const ValueKey('actor-works-heading')),
           );
+          final range = tester.getRect(find.byType(MovieRangeSelect));
+          expect(heading.center.dy, closeTo(range.center.dy, 1));
+          expect(heading.right, lessThanOrEqualTo(range.left));
+          await tester.ensureVisible(find.byType(MovieRangeSelect));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('影片资源范围'));
+          await tester.pumpAndSettle();
+          expect(find.text('已有磁力'), findsOneWidget);
+          await tester.tap(find.text('全部影片').last);
+          await tester.pumpAndSettle();
           final wide = size.width >= 840 * scale;
           if (wide) {
             expect(profile.right, lessThan(heading.left));

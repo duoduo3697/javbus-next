@@ -127,6 +127,27 @@ class DelayedForum implements ForumReadRepository {
 }
 
 void main() {
+  test('malformed media links do not prevent reading the rest of a thread', () {
+    final markup = threadFixture(next: false).replaceFirst(
+      '<p>图片之前</p>',
+      '<p>图片之前</p><img src="http://data:image/png;base64,fixture">'
+          '<a href="https://example.test:invalid/path">无效链接</a>',
+    );
+    final result = JavbusForumParser.thread(
+      page(markup, path: '/forum/forum.php?mod=viewthread&tid=101&page=1'),
+      'javbus:post:101',
+    );
+    expect(result.floors.single.body, contains('虚构首楼正文'));
+    expect(result.floors.single.body, contains('图片之后'));
+    expect(
+      JavbusForumParser.mediaUri(
+        Uri.parse('https://www.javbus.com/forum/'),
+        'http://data:image/png;base64,fixture',
+      ),
+      isNull,
+    );
+  });
+
   test(
     'list author space keeps a verified UID and rejects external author links',
     () {

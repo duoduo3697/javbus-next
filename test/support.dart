@@ -56,6 +56,8 @@ class MemoryStore implements LocalStore {
   final values = <String, String>{};
   final histories = <String, List<String>>{};
   @override
+  Future<Map<String, DateTime>> historyTimes(String kind) async => {};
+  @override
   Future<Map<String, String>> records(String prefix) async =>
       Map.fromEntries(values.entries.where((e) => e.key.startsWith(prefix)));
   @override
@@ -90,6 +92,9 @@ class MemoryStore implements LocalStore {
     values['catalog-summary/${item.id}'] = jsonEncode({
       'title': item.title,
       'subtitle': item.subtitle,
+      'releaseDate': item.releaseDate,
+      'movieCode': item.movieCode,
+      'resourceTags': item.resourceTags,
       'page': item.pageUrl,
       'cover': item.coverUrl,
     });

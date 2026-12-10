@@ -7,7 +7,8 @@ import 'remote_post_reader.dart';
 import 'post_magnet_sheet.dart';
 
 class PostPage extends StatefulWidget {
-  const PostPage({super.key, required this.id, this.replyId});
+  const PostPage({super.key, required this.id, this.replyId, this.pageUrl});
+  final Uri? pageUrl;
   final String? replyId;
   final String id;
   @override
@@ -25,7 +26,6 @@ class _PostPageState extends State<PostPage> {
         PostMagnetButton(
           onPressed: () => readerKey.currentState?.showMagnets(),
         ),
-        FavoriteButton(id: widget.id),
         const SizedBox(width: 8),
       ],
     ),
@@ -33,12 +33,19 @@ class _PostPageState extends State<PostPage> {
       key: readerKey,
       id: widget.id,
       initialReplyId: widget.replyId,
+      initialPageUrl: widget.pageUrl,
     ),
   );
 }
 
 class PostReader extends ConsumerStatefulWidget {
-  const PostReader({super.key, required this.id, this.initialReplyId});
+  const PostReader({
+    super.key,
+    required this.id,
+    this.initialReplyId,
+    this.initialPageUrl,
+  });
+  final Uri? initialPageUrl;
   final String id;
   final String? initialReplyId;
   @override
@@ -57,7 +64,8 @@ class PostReaderState extends ConsumerState<PostReader> {
     final id = widget.id;
     if (id.startsWith('javbus:post:')) {
       final identity = ref.watch(profileProvider).asData?.value;
-      final key = '$id:${identity?.owner}:${identity?.sessionValid}';
+      final key =
+          '$id:${identity?.owner}:${identity?.sessionValid}:${widget.initialReplyId}:${widget.initialPageUrl}';
       if (identityKey != key) {
         identityKey = key;
         remoteKey = GlobalKey<RemotePostReaderState>();
@@ -66,6 +74,7 @@ class PostReaderState extends ConsumerState<PostReader> {
         key: remoteKey,
         id: id,
         initialReplyId: widget.initialReplyId,
+        initialPageUrl: widget.initialPageUrl,
       );
     }
     return const Center(child: StatusView(message: '帖子已不可用'));

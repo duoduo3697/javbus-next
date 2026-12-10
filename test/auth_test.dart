@@ -555,7 +555,11 @@ void main() {
     );
     expect(
       controls.keys,
-      unorderedEquals(['javbus:movie:DEMO-001', 'javbus:actress:alpha']),
+      unorderedEquals([
+        'javbus:movie:DEMO-001',
+        'javbus:actress:alpha',
+        'javbus:studio:demo',
+      ]),
     );
     expect(controls['javbus:movie:DEMO-001']!.code, 'movie-opaque');
     expect(controls['javbus:movie:DEMO-001']!.selected, isTrue);
