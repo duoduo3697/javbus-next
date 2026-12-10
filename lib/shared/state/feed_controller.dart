@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../data/catalog.dart';
+import '../data/cache_snapshots.dart';
 
 /// Refresh invalidates in-flight pagination; failures preserve readable data.
 class FeedController extends ChangeNotifier {
@@ -31,26 +32,57 @@ class FeedController extends ChangeNotifier {
   int _failedPage = 0;
   Uri? _failedUrl;
   bool _failedRefresh = true;
-  Future<void> retry() =>
-      _load(_failedPage, refresh: _failedRefresh, pageUrl: _failedUrl);
+  List<CatalogItem>? _failedBase;
+  Future<void> retry() => _load(
+    _failedPage,
+    refresh: _failedRefresh,
+    pageUrl: _failedUrl,
+    baseItems: _failedBase,
+  );
   Future<void> refresh() => _load(0, refresh: true);
+  Future<void> restore() => _load(0, refresh: true, preview: true);
   Future<void> loadMore() async {
     if (loading || nextPage == null) return;
-    await _load(nextPage!, pageUrl: _nextUrl);
+    await _load(nextPage!, pageUrl: _nextUrl, preview: true);
   }
 
-  Future<void> _load(int page, {bool refresh = false, Uri? pageUrl}) async {
+  Future<void> _load(
+    int page, {
+    bool refresh = false,
+    Uri? pageUrl,
+    bool preview = false,
+    List<CatalogItem>? baseItems,
+  }) async {
     if (_disposed) return;
     final generation = ++_generation;
+    final previousItems = List<CatalogItem>.of(baseItems ?? items);
     loading = true;
     error = null;
     notifyListeners();
     try {
+      if (preview && repository is CatalogSnapshots) {
+        final saved = await (repository as CatalogSnapshots).cachedFeed(
+          query,
+          page,
+          pageUrl: pageUrl,
+        );
+        if (_disposed || generation != _generation) return;
+        if (saved != null) {
+          items = <String, CatalogItem>{
+            if (!refresh)
+              for (final item in items) item.id: item,
+            for (final item in saved.items) item.id: item,
+          }.values.toList();
+          nextPage = saved.nextPage;
+          _nextUrl = saved.nextUrl;
+          notifyListeners();
+        }
+      }
       final result = await repository.fetch(query, page, pageUrl: pageUrl);
       if (_disposed || generation != _generation) return;
       items = <String, CatalogItem>{
         if (!refresh)
-          for (final item in items) item.id: item,
+          for (final item in previousItems) item.id: item,
         for (final item in result.items) item.id: item,
       }.values.toList();
       nextPage = result.nextPage;
@@ -58,10 +90,15 @@ class FeedController extends ChangeNotifier {
       if (page == 0) onFirstPage?.call(result.items);
     } catch (exception) {
       if (_disposed || generation != _generation) return;
+      if (exception is CatalogAccessFailure) {
+        items = [];
+        nextPage = null;
+      }
       error = exception;
       _failedPage = page;
       _failedUrl = pageUrl;
       _failedRefresh = refresh;
+      _failedBase = previousItems;
     } finally {
       if (!_disposed && generation == _generation) {
         loading = false;

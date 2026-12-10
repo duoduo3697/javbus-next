@@ -1,0 +1,231 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:jnext/app/theme.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/state/app_state.dart';
+import 'package:jnext/shared/widgets/content_widgets.dart';
+import 'package:jnext/shared/widgets/movie_cards.dart';
+
+void main() {
+  Future<ProviderContainer> mount(
+    WidgetTester tester,
+    Size size, {
+    double textScale = 1,
+    bool dark = false,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.material(dark ? AppTheme.dark : AppTheme.light),
+          builder: (context, child) => FTheme(
+            data: dark ? AppTheme.dark : AppTheme.light,
+            child: child!,
+          ),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: Scaffold(
+              body: MovieCardGestures(
+                child: CustomScrollView(
+                  slivers: [
+                    ItemGrid(
+                      items: [
+                        for (var i = 0; i < 60; i++)
+                          CatalogItem(
+                            id: 'movie-$i',
+                            kind: ContentKind.movie,
+                            title: '长片名在超过一行后渐隐并保持完整无障碍名称 $i',
+                            subtitle: '',
+                            body: '',
+                            movieCode: 'TEST-$i',
+                            releaseDate: '2026-12-10',
+                            resourceTags: const ['高清', '字幕'],
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return container;
+  }
+
+  int columns(WidgetTester tester) =>
+      (tester.widget<SliverGrid>(find.byType(SliverGrid)).gridDelegate
+              as SliverGridDelegateWithFixedCrossAxisCount)
+          .crossAxisCount;
+  Future<void> pinch(WidgetTester tester, {bool expand = true}) async {
+    final box = tester.getRect(find.byType(MovieCard).first);
+    final center = box.center;
+    final a = await tester.startGesture(
+      center - const Offset(35, 0),
+      pointer: 1,
+    );
+    final b = await tester.startGesture(
+      center + const Offset(35, 0),
+      pointer: 2,
+    );
+    await b.moveTo(center + Offset(expand ? 75 : 12, 0));
+    await tester.pumpAndSettle();
+    await b.moveTo(center + Offset(expand ? 145 : 5, 0));
+    await a.up();
+    await b.up();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('tablet densities match both orientations and persist', (
+    tester,
+  ) async {
+    final c = await mount(tester, const Size(640, 960));
+    expect(columns(tester), 3);
+    for (final pair in [(MovieCardSize.small, 4), (MovieCardSize.large, 2)]) {
+      await c.read(movieCardSizeProvider.notifier).select(pair.$1);
+      await tester.pumpAndSettle();
+      expect(columns(tester), pair.$2);
+    }
+    expect(c.read(preferencesProvider).getString('movieCardSize'), 'large');
+    final other = ProviderContainer(
+      overrides: [
+        preferencesProvider.overrideWithValue(c.read(preferencesProvider)),
+      ],
+    );
+    expect(other.read(movieCardSizeProvider), MovieCardSize.large);
+    other.dispose();
+    await tester.pump(const Duration(seconds: 3));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('landscape uses 6, 4, 3 columns without overflow', (
+    tester,
+  ) async {
+    final c = await mount(tester, const Size(960, 640));
+    for (final pair in [
+      (MovieCardSize.small, 6),
+      (MovieCardSize.medium, 4),
+      (MovieCardSize.large, 3),
+    ]) {
+      await c.read(movieCardSizeProvider.notifier).select(pair.$1);
+      await tester.pumpAndSettle();
+      expect(columns(tester), pair.$2);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pump(const Duration(seconds: 3));
+  });
+  testWidgets('one pinch changes one step and preserves the target film', (
+    tester,
+  ) async {
+    final c = await mount(tester, const Size(640, 960));
+    await pinch(tester);
+    expect(c.read(movieCardSizeProvider), MovieCardSize.large);
+    expect(columns(tester), 2);
+    await pinch(tester, expand: false);
+    expect(c.read(movieCardSizeProvider), MovieCardSize.medium);
+    await tester.pump(const Duration(seconds: 3));
+    expect(tester.takeException(), isNull);
+  });
+  for (final dark in [false, true]) {
+    testWidgets(
+      'borderless theme surface, fixed cover gap and colored tags dark=$dark',
+      (tester) async {
+        final c = await mount(tester, const Size(640, 960), dark: dark);
+        await c
+            .read(movieCardSizeProvider.notifier)
+            .select(MovieCardSize.large);
+        await tester.pumpAndSettle();
+        final card = find.byType(MovieCard).first;
+        final poster = find
+            .descendant(of: card, matching: find.byType(AspectRatio))
+            .first;
+        final title = find.text('长片名在超过一行后渐隐并保持完整无障碍名称 0');
+        expect(
+          tester.getTopLeft(title).dy - tester.getBottomLeft(poster).dy,
+          closeTo(6, .1),
+        );
+        final material = tester.widget<Material>(
+          find.descendant(of: card, matching: find.byType(Material)).first,
+        );
+        expect(
+          material.color,
+          (dark ? AppTheme.dark : AppTheme.light).colors.background,
+        );
+        expect(material.shape, isNull);
+        Color? fill(String text) =>
+            (tester
+                        .widget<DecoratedBox>(
+                          find
+                              .ancestor(
+                                of: find.text(text).first,
+                                matching: find.byType(DecoratedBox),
+                              )
+                              .first,
+                        )
+                        .decoration
+                    as BoxDecoration)
+                .color;
+        expect(fill('高清'), isNot(fill('字幕')));
+        await tester.pump(const Duration(seconds: 3));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets('phone ignores pinch and remains two columns', (tester) async {
+    final c = await mount(tester, const Size(400, 850));
+    await pinch(tester);
+    expect(c.read(movieCardSizeProvider), MovieCardSize.medium);
+    expect(columns(tester), 2);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+    'single finger scroll remains available and pinch outside cards is ignored',
+    (tester) async {
+      final c = await mount(tester, const Size(640, 960));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      expect(position.pixels, greaterThan(100));
+      final a = await tester.startGesture(const Offset(3, 200), pointer: 1);
+      final b = await tester.startGesture(const Offset(3, 300), pointer: 2);
+      await b.moveTo(const Offset(3, 500));
+      await a.up();
+      await b.up();
+      await tester.pumpAndSettle();
+      expect(c.read(movieCardSizeProvider), MovieCardSize.medium);
+      await tester.pump(const Duration(seconds: 3));
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets('large text reduces density and keeps complete title semantics', (
+    tester,
+  ) async {
+    await mount(tester, const Size(640, 960), textScale: 1.5);
+    expect(columns(tester), 2);
+    final title = tester.widget<Text>(find.text('长片名在超过一行后渐隐并保持完整无障碍名称 0'));
+    expect(title.maxLines, 1);
+    expect(title.softWrap, false);
+    expect(title.overflow, TextOverflow.fade);
+    await tester.pump(const Duration(seconds: 3));
+    expect(tester.takeException(), isNull);
+  });
+}

@@ -1,12 +1,15 @@
 import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
+import '../../shared/data/disk_cache.dart';
+import '../../shared/data/cache_snapshots.dart';
 import '../library/javbus_client.dart';
 import '../auth/auth_repository.dart';
 import 'forum_read_repository.dart';
 import 'javbus_forum_parser.dart';
 
-class JavbusForumRepository implements ForumReadRepository {
-  JavbusForumRepository(this.client, {this.auth});
+class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
+  JavbusForumRepository(this.client, {this.auth, this.cache});
+  final DiskCache? cache;
   final AuthRepository? auth;
   Future<void> _ready() async {
     final current = auth;
@@ -16,6 +19,25 @@ class JavbusForumRepository implements ForumReadRepository {
   }
 
   final JavbusClient client;
+  String _threadKey(String id, Uri? page) =>
+      'v1/thread/${client.accountOwner}/$id/${JavbusForumParser.canonicalThreadUri(page ?? JavbusForumParser.threadUri(id))}/${page?.queryParameters['authorid'] ?? ''}';
+
+  @override
+  Future<ForumThreadPage?> cachedThread(String id, {Uri? pageUrl}) async {
+    await _ready();
+    if (auth != null && !auth!.verified) return null;
+    if (pageUrl != null && JavbusForumParser.postId(pageUrl) != id) return null;
+    final owner = client.accountOwner;
+    final saved = await cache?.decode(
+      _threadKey(id, pageUrl),
+      CacheSnapshots.decodeThread,
+    );
+    if (owner != client.accountOwner || (auth != null && !auth!.verified)) {
+      return null;
+    }
+    return saved?.item.id == id ? saved : null;
+  }
+
   final _recent = <String, CatalogItem>{};
   final _pending = <Uri, Future<JavbusPage>>{};
   String? _owner;
@@ -170,6 +192,9 @@ class JavbusForumRepository implements ForumReadRepository {
 
   @override
   Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) async {
+    final generation = cache?.generation;
+    await _ready();
+    final owner = client.accountOwner;
     if (pid != null && !RegExp(r'^[1-9]\d*$').hasMatch(pid)) {
       throw const CatalogFailure('目标楼层标识无效');
     }
@@ -187,17 +212,30 @@ class JavbusForumRepository implements ForumReadRepository {
     if (pid == null && JavbusForumParser.postId(uri) != id) {
       throw const CatalogFailure('楼层分页与当前帖子不匹配');
     }
-    final result = JavbusForumParser.thread(
-      await _get(uri),
-      id,
-      timeOffset: _timeOffset,
-    );
+    late final ForumThreadPage result;
+    try {
+      result = JavbusForumParser.thread(
+        await _get(uri),
+        id,
+        timeOffset: _timeOffset,
+      );
+    } on CatalogAccessFailure {
+      await cache?.removePrefix('v1/thread/$owner/$id/');
+      rethrow;
+    }
     if (uri.queryParameters['authorid'] !=
         result.uri.queryParameters['authorid']) {
       throw const CatalogFailure('网站未确认楼主筛选，已有内容已保留');
     }
     _timeOffset = result.timeOffset;
     _keep(result.item);
+    if (owner == client.accountOwner && (auth == null || auth!.verified)) {
+      await cache?.writeJson(
+        _threadKey(id, result.uri),
+        CacheSnapshots.thread(result),
+        generation: generation,
+      );
+    }
     return ForumThreadPage(
       result.item,
       result.floors,

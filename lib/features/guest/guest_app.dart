@@ -1,3 +1,5 @@
+import '../../shared/widgets/movie_cards.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -13,6 +15,7 @@ import '../../shared/widgets/scroll_to_top.dart';
 import '../auth/auth_repository.dart';
 import '../auth/login_page.dart';
 import '../profile/profile_widgets.dart';
+import '../profile/settings_pages.dart';
 import '../profile/appearance_menu.dart';
 import '../update/update_about_page.dart';
 import 'guest_library.dart';
@@ -117,6 +120,7 @@ class _GuestAppState extends ConsumerState<GuestApp> {
         builder: (_, _) => _GuestSaved(library, kind: 'history'),
       ),
       GoRoute(path: '/me/data', builder: (_, _) => _GuestData(library)),
+      GoRoute(path: '/me/cache', builder: (_, _) => const CachePage()),
       GoRoute(path: '/me/about', builder: (_, _) => const UpdateAboutPage()),
     ],
     errorBuilder: (context, _) => PageFrame(
@@ -163,7 +167,7 @@ class _GuestAppState extends ConsumerState<GuestApp> {
         ),
         child: FTheme(
           data: dark ? AppTheme.dark : AppTheme.light,
-          child: child!,
+          child: MovieCardGestures(child: child!),
         ),
       );
     },

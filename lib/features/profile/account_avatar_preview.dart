@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/data/disk_cache.dart';
 import '../../shared/widgets/image_decode.dart';
 import '../forum/forum_images.dart';
 import 'profile_repository.dart';
@@ -52,7 +53,12 @@ class _AccountAvatarPreviewState extends ConsumerState<AccountAvatarPreview> {
     Widget retry(String message) => StatusView(
       message: message,
       action: '重试',
-      onAction: () => ref.invalidate(provider),
+      onAction: () async {
+        await ref
+            .read(diskCacheProvider)
+            ?.reloadImage(privateImageKey(widget.owner, widget.url));
+        if (mounted) ref.invalidate(provider);
+      },
     );
     return ListenableBuilder(
       listenable: transform,

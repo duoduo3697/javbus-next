@@ -89,12 +89,12 @@ class _MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                                 subtitles = false;
                               }),
                             ),
-                            ContentTag(
+                            ContentTag.resource(
                               label: '高清',
                               selected: hd,
                               onPressed: () => setState(() => hd = !hd),
                             ),
-                            ContentTag(
+                            ContentTag.resource(
                               label: '字幕',
                               selected: subtitles,
                               onPressed: () =>

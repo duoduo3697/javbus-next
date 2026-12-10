@@ -3,7 +3,7 @@ import 'package:html/parser.dart' as html;
 
 import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
-import '../../shared/data/magnet_link.dart';
+import '../../shared/data/download_link.dart';
 import '../library/javbus_client.dart';
 import 'forum_read_repository.dart';
 import 'forum_time.dart';
@@ -13,7 +13,12 @@ abstract final class JavbusForumParser {
       ForumBoard.values.where((b) => b.id.toString() == value).firstOrNull;
   static Uri? webUri(Uri base, String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
-    final uri = base.resolve(raw.trim().replaceAll('&amp;', '&'));
+    final Uri uri;
+    try {
+      uri = base.resolve(raw.trim().replaceAll('&amp;', '&'));
+    } on FormatException {
+      return null;
+    }
     return {'https', 'http'}.contains(uri.scheme) &&
             uri.host.isNotEmpty &&
             uri.userInfo.isEmpty
@@ -71,7 +76,7 @@ abstract final class JavbusForumParser {
   }
 
   static void check(JavbusPage page) {
-    if (page.status == 404) throw const CatalogFailure('帖子已删除或无法访问');
+    if (page.status == 404) throw const CatalogAccessFailure('帖子已删除或无法访问');
     final alert =
         page.document.querySelector('#messagetext') ??
         (page.document.querySelector('#threadlist,.t_f') == null
@@ -83,13 +88,13 @@ abstract final class JavbusForumParser {
         throw const CatalogFailure('网站限制搜索频率，请稍后再试');
       }
       if (RegExp(r'登录|登錄|登錄後|登陸').hasMatch(s)) {
-        throw const CatalogFailure('网站要求登录后浏览论坛');
+        throw const CatalogAccessFailure('网站要求登录后浏览论坛');
       }
       if (RegExp(r'权限|權限|阅读|閱讀|无权|無權|密碼|密码').hasMatch(s)) {
-        throw const CatalogFailure('当前会话无权查看此内容');
+        throw const CatalogAccessFailure('当前会话无权查看此内容');
       }
       if (RegExp(r'不存在|刪除|删除|指定的主題|指定的主题').hasMatch(s)) {
-        throw const CatalogFailure('帖子已删除或无法访问');
+        throw const CatalogAccessFailure('帖子已删除或无法访问');
       }
       if (!RegExp(r'沒有|没有|未找到|沒有找到|找不到').hasMatch(s)) {
         throw const CatalogFailure('网站暂未返回可读取的内容，请稍后重试');
@@ -464,11 +469,21 @@ abstract final class JavbusForumParser {
     );
   }
 
-  static List<ForumBlock> content(Element message, Uri base) {
+  static List<ForumBlock> content(
+    Element message,
+    Uri base, {
+    bool preserveTables = true,
+    int sourceOffset = 0,
+    int tableDepth = 0,
+    bool inheritedBold = false,
+    bool inheritedQuote = false,
+    int? inheritedQuoteId,
+  }) {
     final result = <ForumBlock>[];
+    var sourceIndex = sourceOffset;
     var spans = <ForumInline>[];
-    var quoted = false;
-    int? quoteId;
+    var quoted = inheritedQuote;
+    int? quoteId = inheritedQuoteId;
     var quoteCount = 0;
     void flush() {
       while (spans.isNotEmpty && spans.first.text.trimLeft().isEmpty) {
@@ -493,7 +508,12 @@ abstract final class JavbusForumParser {
           bold: last.bold,
         );
         result.add(
-          ForumBlock(spans: List.of(spans), quoted: quoted, quoteId: quoteId),
+          ForumBlock(
+            spans: List.of(spans),
+            quoted: quoted,
+            quoteId: quoteId,
+            sourceIndex: sourceIndex++,
+          ),
         );
       }
       spans = [];
@@ -516,7 +536,7 @@ abstract final class JavbusForumParser {
             );
           } else {
             var start = 0;
-            for (final part in magnetRanges(value)) {
+            for (final part in downloadLinkRanges(value)) {
               if (part.start > start) {
                 spans.add(
                   ForumInline(value.substring(start, part.start), bold: bold),
@@ -548,6 +568,64 @@ abstract final class JavbusForumParser {
         flush();
         return;
       }
+      if (n.localName == 'table' && preserveTables && tableDepth < 4) {
+        flush();
+        final start = sourceIndex;
+        final rows = <List<ForumTableCell>>[];
+        var cellCount = 0;
+        for (final row
+            in n
+                .querySelectorAll('tr')
+                .where(
+                  (row) =>
+                      row.parent?.localName == 'table' ||
+                      row.parent?.parent == n,
+                )) {
+          final cells = <ForumTableCell>[];
+          for (final cell in row.children.where(
+            (cell) => {'td', 'th'}.contains(cell.localName),
+          )) {
+            if (++cellCount > 2048) {
+              throw const CatalogFailure('帖子表格过大，请在网页查看');
+            }
+            final blocks = content(
+              cell,
+              base,
+              sourceOffset: sourceIndex,
+              tableDepth: tableDepth + 1,
+              inheritedBold: bold,
+              inheritedQuote: quoted,
+              inheritedQuoteId: quoteId,
+            );
+            // Count the old text/image stream, not the new table wrapper.
+            sourceIndex += content(cell, base, preserveTables: false).length;
+            int span(String key) =>
+                (int.tryParse(cell.attributes[key] ?? '') ?? 1).clamp(1, 16);
+            cells.add(
+              ForumTableCell(
+                blocks,
+                columns: span('colspan'),
+                rows: span('rowspan'),
+              ),
+            );
+          }
+          if (cells.isNotEmpty) rows.add(cells);
+        }
+        if (rows.isNotEmpty) {
+          final legacyCount = content(n, base, preserveTables: false).length;
+          result.add(
+            ForumBlock(
+              table: ForumTable(rows),
+              quoted: quoted,
+              quoteId: quoteId,
+              sourceIndex: start,
+              sourceSpan: legacyCount,
+            ),
+          );
+          sourceIndex = start + legacyCount;
+        }
+        return;
+      }
       if (n.localName == 'img') {
         if (n.attributes.containsKey('smilieid') ||
             (n.attributes['src'] ?? '').contains('/smiley/')) {
@@ -564,18 +642,38 @@ abstract final class JavbusForumParser {
         );
         if (u == null) return;
         flush();
-        final width = double.tryParse(n.attributes['width'] ?? '');
-        final height = double.tryParse(n.attributes['height'] ?? '');
+        double? dimension(String name) {
+          final css = RegExp(
+            r'(?:^|;)\s*' + name + r'\s*:\s*([0-9]+(?:\.[0-9]+)?)px\s*(?:;|$)',
+            caseSensitive: false,
+          );
+          final raw =
+              n.attributes[name] ??
+              css.firstMatch(n.attributes['style'] ?? '')?.group(1) ??
+              '';
+          final value = double.tryParse(
+            raw.replaceFirst(RegExp(r'px\s*$'), ''),
+          );
+          return value != null && value.isFinite && value > 0 && value <= 100000
+              ? value
+              : null;
+        }
+
+        final width = dimension('width'), height = dimension('height');
         result.add(
           ForumBlock(
             image: ForumImage(
               u.toString(),
+              width: width,
+              height: height,
               aspectRatio: width != null && height != null && height > 0
-                  ? (width / height).clamp(.5, 2.5)
+                  ? width / height
                   : 1.5,
             ),
             quoted: quoted,
             quoteId: quoteId,
+            sourceIndex: sourceIndex++,
+            imageLink: link ?? (magnet == null ? null : Uri.tryParse(magnet)),
           ),
         );
         return;
@@ -601,7 +699,7 @@ abstract final class JavbusForumParser {
       }
       final rawLink = n.localName == 'a' ? n.attributes['href'] : null;
       final nextMagnet = n.localName == 'a'
-          ? (rawLink != null && isMagnetLink(rawLink) ? rawLink : null)
+          ? (rawLink != null && isDownloadLink(rawLink) ? rawLink : null)
           : magnet;
       // Quoted source headers are context, not an exit to the website.
       final sourceHeader =
@@ -629,7 +727,7 @@ abstract final class JavbusForumParser {
       quoteId = previousQuoteId;
     }
 
-    walk(message);
+    walk(message, bold: inheritedBold);
     flush();
     return result;
   }
@@ -650,8 +748,8 @@ abstract final class JavbusForumParser {
                 .firstMatch(a.attributes['onclick'] ?? '')
                 ?.group(1);
       if (raw == null) continue;
-      final u = base.resolve(raw.replaceAll('&amp;', '&'));
-      if (!matchesComments(u, id, pid)) continue;
+      final u = webUri(base, raw);
+      if (u == null || !matchesComments(u, id, pid)) continue;
       final n = int.tryParse(u.queryParameters['page'] ?? '1') ?? 1;
       final current = base.queryParameters['action'] == 'commentmore'
           ? int.tryParse(base.queryParameters['page'] ?? '1') ?? 1
@@ -716,6 +814,7 @@ abstract final class JavbusForumParser {
       }
       final blocks = content(clone, base);
       final body = blocks
+          .expand((b) => b.leaves)
           .expand((b) => b.spans)
           .map((s) => s.text)
           .join('\n')
@@ -859,7 +958,11 @@ abstract final class JavbusForumParser {
         ForumReply(
           id: pid,
           author: author.isEmpty ? '作者信息未提供' : author,
-          body: blocks.expand((b) => b.spans).map((s) => s.text).join('\n'),
+          body: blocks
+              .expand((b) => b.leaves)
+              .expand((b) => b.spans)
+              .map((s) => s.text)
+              .join('\n'),
           floor: number,
           time: dateText.isEmpty ? null : dateText,
           content: blocks,

@@ -1,3 +1,5 @@
+import '../shared/widgets/movie_cards.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -25,6 +27,7 @@ import '../features/auth/login_page.dart';
 import '../features/update/update_about_page.dart';
 import '../features/profile/content_pages.dart';
 import '../features/profile/settings_pages.dart';
+import '../features/profile/site_links_page.dart';
 import '../features/profile/space_page.dart';
 import '../features/search/search_page.dart';
 import '../shared/state/app_state.dart';
@@ -119,6 +122,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       GoRoute(path: '/me/drafts', builder: (_, _) => const DraftsPage()),
       GoRoute(path: '/me/history', builder: (_, _) => const BrowsingPage()),
       GoRoute(path: '/me/cache', builder: (_, _) => const CachePage()),
+      GoRoute(path: '/me/links', builder: (_, _) => const SiteLinksPage()),
       GoRoute(path: '/me/about', builder: (_, _) => const UpdateAboutPage()),
       GoRoute(
         path: '/space/:id',
@@ -175,11 +179,29 @@ class _JNextAppState extends ConsumerState<JNextApp> {
         builder: (_, state) => PostPage(
           id: state.pathParameters['id']!,
           replyId: state.uri.queryParameters['reply'],
+          pageUrl: switch (int.tryParse(
+            state.uri.queryParameters['page'] ?? '',
+          )) {
+            final int page when page > 0 => Uri.https(
+              'www.javbus.com',
+              '/forum/forum.php',
+              {
+                'mod': 'viewthread',
+                'tid': state.pathParameters['id']!.split(':').last,
+                'page': '$page',
+                if (state.uri.queryParameters['author']
+                    case final String author)
+                  'authorid': author,
+              },
+            ),
+            _ => null,
+          },
         ),
       ),
       GoRoute(
         path: '/search',
         builder: (_, state) => SearchPage(
+          initialQuery: state.uri.queryParameters['q'],
           initialKind: state.uri.queryParameters['kind'] == 'actress'
               ? ContentKind.actress
               : ContentKind.movie,
@@ -230,7 +252,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
           ),
           child: FTheme(
             data: dark ? AppTheme.dark : AppTheme.light,
-            child: child!,
+            child: MovieCardGestures(child: child!),
           ),
         );
       },

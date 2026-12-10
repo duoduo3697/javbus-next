@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/data/platform_actions.dart';
+import '../../shared/data/disk_cache.dart';
 import '../forum/forum_images.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
@@ -71,6 +72,17 @@ class _SiteAvatarPageState extends ConsumerState<SiteAvatarPage> {
       if (mounted) {
         final uid =
             ref.read(profileProvider).asData?.value.data['uid'] as String?;
+        final avatar = uid == null
+            ? null
+            : ref.read(siteProfileProvider(uid)).asData?.value.avatar;
+        if (avatar != null && owner != null) {
+          await ref
+              .read(diskCacheProvider)
+              ?.removePrefix(
+                privateImageKey(owner!, avatar.split('_avatar_').first),
+              );
+        }
+        if (!mounted) return;
         if (uid != null) ref.invalidate(siteProfileProvider(uid));
         ref.invalidate(forumImageProvider);
         inform(context, '网站已接受头像，显示可能延迟');

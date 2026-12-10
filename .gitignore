@@ -95,3 +95,7 @@ key.properties
 /docs/ui-copy-cleanup.md
 /docs/ui-tooling.md
 /docs/update-live-validation.md
+
+# 本机原型与新增验收记录
+/work/
+/docs/*-validation.md

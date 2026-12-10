@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'magnet_link.dart';
+import 'download_link.dart';
 
 final platformActionsProvider = Provider<PlatformActions>(
   (ref) => const PlatformActions(),
@@ -59,6 +60,8 @@ class PlatformActions {
 
   Future<String> updateDirectory() async =>
       (await _channel.invokeMethod<String>('updateDirectory'))!;
+  Future<String> cacheDirectory() async =>
+      (await _channel.invokeMethod<String>('cacheDirectory'))!;
   Future<void> verifyApk(
     String path, {
     String? sha256,
@@ -103,5 +106,10 @@ class PlatformActions {
   Future<void> openMagnet(String link) async {
     if (!isMagnetLink(link)) throw ArgumentError('Invalid magnet link');
     await _channel.invokeMethod<void>('openMagnet', link);
+  }
+
+  Future<void> openDownloadLink(String link) async {
+    if (!isDownloadLink(link)) throw ArgumentError('Invalid download link');
+    await _channel.invokeMethod<void>('openDownloadLink', link);
   }
 }

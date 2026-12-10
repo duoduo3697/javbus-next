@@ -555,6 +555,7 @@ abstract final class JavbusParser {
                     ?.nodes
                     .firstOrNull
                     ?.text ??
+                card.attributes['title'] ??
                 '')
             .trim();
     if (title.isEmpty) return null;
@@ -787,7 +788,40 @@ abstract final class JavbusParser {
         actresses: actresses.values.toList(),
         genres: genres.values.toList(),
         vendors: vendors,
+        relatedMovies: _relatedMovies(page, expectedId),
       ),
     );
+  }
+
+  static List<CatalogItem> _relatedMovies(JavbusPage page, String currentId) {
+    final result = <String, CatalogItem>{};
+    // The forum-hot-post block reuses this ID; only the movie section is relevant.
+    for (final block in page.document.querySelectorAll(
+      '[id="related-waterfall"]',
+    )) {
+      final heading = block.previousElementSibling;
+      if (heading == null ||
+          !{'h3', 'h4'}.contains(heading.localName) ||
+          !{'同類影片', '同类影片'}.contains(heading.text.trim())) {
+        continue;
+      }
+      for (final node in block.querySelectorAll('a.movie-box[href]')) {
+        try {
+          final uri = page.uri.resolve(node.attributes['href']!);
+          if (uri.hasQuery ||
+              uri.hasFragment ||
+              !RegExp(r'\d').hasMatch(uri.path)) {
+            continue;
+          }
+          final item = _card(node, page.uri);
+          if (item != null && item.id != currentId) {
+            result.putIfAbsent(item.id, () => item);
+          }
+        } on FormatException {
+          // An invalid optional recommendation cannot discard the main detail.
+        }
+      }
+    }
+    return result.values.toList();
   }
 }

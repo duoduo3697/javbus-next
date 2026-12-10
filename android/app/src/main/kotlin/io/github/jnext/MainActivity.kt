@@ -31,6 +31,35 @@ import java.util.concurrent.Executors
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
+import android.util.Base64
+
+private fun validDownloadLink(link: String, magnetOnly: Boolean): Boolean {
+    if (link.any { it.isWhitespace() || it.code < 32 || it.code == 127 }) return false
+    return try {
+        val uri = Uri.parse(link)
+        if (link.startsWith("magnet:?", ignoreCase = true)) {
+            // Opaque magnet URIs need a separate query parser.
+            uri.authority == null && uri.path.isNullOrEmpty() && uri.fragment == null &&
+                Uri.parse("https://magnet.invalid/?" + link.substringAfter('?')).getQueryParameters("xt").any {
+                    Regex("urn:(btih:([a-f0-9]{40}|[a-z2-7]{32})|btmh:1220[a-f0-9]{64})", RegexOption.IGNORE_CASE).matches(it)
+                }
+        } else if (magnetOnly) false
+        else if (link.startsWith("ed2k://", ignoreCase = true)) {
+            Regex("ed2k://\\|file\\|[^|?#]+\\|[0-9]+\\|[a-f0-9]{32}\\|(?:h=[a-z2-7]{32}\\|)?/(?:\\|sources,[^|?#]+\\|/)?", RegexOption.IGNORE_CASE).matches(link)
+        } else if (link.length <= 65536 && Regex("thunder://[a-z0-9+/_=-]+", RegexOption.IGNORE_CASE).matches(link)) {
+            val bytes = Base64.decode(link.substringAfter("://").replace('-', '+').replace('_', '/'), Base64.DEFAULT)
+            val decoded = Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            if (!decoded.startsWith("AA") || !decoded.endsWith("ZZ")) false
+            else {
+                val target = decoded.substring(2, decoded.length - 2)
+                val inner = Uri.parse(target)
+                !target.any { it.isWhitespace() || it.code < 32 || it.code == 127 } &&
+                    inner.scheme?.lowercase() in listOf("http", "https", "ftp") && !inner.host.isNullOrEmpty() && inner.fragment == null
+            }
+        } else false
+    } catch (_: Exception) { false }
+}
 
 class MainActivity : FlutterActivity() {
     private val writer by lazy { Executors.newSingleThreadExecutor() }
@@ -191,6 +220,7 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "imageDirectory" -> result.success(File(filesDir, "saved-images").apply { mkdirs() }.absolutePath)
+                    "cacheDirectory" -> result.success(File(cacheDir, "jnext-content").apply { mkdirs() }.absolutePath)
                     "updateDirectory" -> result.success(File(cacheDir, "jnext-updates").apply { mkdirs() }.absolutePath)
                     "verifyApk" -> {
                         val args = call.arguments as? Map<*, *>
@@ -300,30 +330,25 @@ class MainActivity : FlutterActivity() {
                             result.error("no_browser", "Cannot open system browser", null)
                         }
                     }
-                    "openMagnet" -> {
+                    "openMagnet", "openDownloadLink" -> {
                         val link = call.arguments as? String ?: ""
-                        val uri = Uri.parse(link)
-                        val valid = try {
-                            // Android treats magnet:? as an opaque URI; parse its query separately.
-                            link.startsWith("magnet:?", ignoreCase = true) && uri.authority == null && uri.path.isNullOrEmpty() &&
-                                uri.fragment == null && !link.any { it.isWhitespace() || it.code < 32 || it.code == 127 } &&
-                                Uri.parse("https://magnet.invalid/?" + link.substringAfter('?')).getQueryParameters("xt").any { Regex("urn:(btih:([a-f0-9]{40}|[a-z2-7]{32})|btmh:1220[a-f0-9]{64})", RegexOption.IGNORE_CASE).matches(it) }
-                        } catch (_: Exception) { false }
+                        val uri = Uri.parse(link).normalizeScheme()
+                        val valid = validDownloadLink(link, call.method == "openMagnet")
                         if (!valid) {
-                            result.error("invalid_magnet", "Invalid magnet link", null)
+                            result.error(if (call.method == "openMagnet") "invalid_magnet" else "invalid_link", "Invalid download link", null)
                         } else try {
                             val intent = Intent(Intent.ACTION_VIEW, uri)
                             @Suppress("DEPRECATION")
                             val handlers = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
                             if (handlers.isEmpty()) {
-                                result.error("no_handler", "No application can open magnet links", null)
+                                result.error("no_handler", "No application can open download links", null)
                             } else {
                                 startActivity(Intent.createChooser(intent, "选择下载工具或其他应用"))
                                 // Presenting a chooser does not mean a download started. Cancellation is silent.
                                 result.success(null)
                             }
                         } catch (_: ActivityNotFoundException) {
-                            result.error("no_handler", "No application can open magnet links", null)
+                            result.error("no_handler", "No application can open download links", null)
                         } catch (_: Exception) {
                             result.error("launch_failed", "Could not open application chooser", null)
                         }

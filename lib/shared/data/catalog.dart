@@ -92,6 +92,7 @@ class MovieInfo {
     this.siteFavorites = const {},
     this.favoriteOwner,
     this.favoriteRevision = 0,
+    this.relatedMovies,
   });
   final String? fullCoverUrl;
   final Map<String, String> fields;
@@ -104,6 +105,8 @@ class MovieInfo {
   final Map<String, bool> siteFavorites;
   final String? favoriteOwner;
   final int favoriteRevision;
+  // Null distinguishes an older snapshot from a checked, empty recommendation list.
+  final List<CatalogItem>? relatedMovies;
 }
 
 class MovieResource {
@@ -137,6 +140,15 @@ class CatalogFailure implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// A confirmed denial must never be replaced with a previously visible page.
+class CatalogAccessFailure extends CatalogFailure {
+  const CatalogAccessFailure(super.message);
+}
+
+class CatalogNetworkFailure extends CatalogFailure {
+  const CatalogNetworkFailure(super.message);
 }
 
 class FeedQuery {

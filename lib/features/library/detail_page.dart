@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../profile/profile_repository.dart';
@@ -18,6 +19,27 @@ class DetailPage extends ConsumerStatefulWidget {
 }
 
 class _DetailPageState extends ConsumerState<DetailPage> {
+  bool refreshing = false;
+  Future<void> refresh() async {
+    if (refreshing) return;
+    refreshing = true;
+    final id = widget.id;
+    try {
+      final repo = ref.read(catalogProvider);
+      if (repo is CatalogSnapshots) {
+        await (repo as CatalogSnapshots).refreshDetail(id);
+      }
+      if (mounted && widget.id == id) ref.invalidate(catalogDetailProvider(id));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('资料刷新失败，已有内容已保留')));
+      }
+    } finally {
+      refreshing = false;
+    }
+  }
+
   ProviderSubscription<AsyncValue<CatalogItem?>>? subscription;
   bool visited = false;
   @override
@@ -100,7 +122,9 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         ),
       );
     }
-    if (item.kind == ContentKind.actress) return ActressDetail(item: item);
-    return MovieDetail(key: ValueKey(item.id), item: item);
+    if (item.kind == ContentKind.actress) {
+      return ActressDetail(item: item, onRefresh: refresh);
+    }
+    return MovieDetail(key: ValueKey(item.id), item: item, onRefresh: refresh);
   }
 }

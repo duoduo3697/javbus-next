@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/library/javbus_client.dart';
+import '../data/disk_cache.dart';
 import 'image_retention.dart';
 
 typedef CatalogMediaLoader = Future<Uint8List> Function(Uri uri, Uri referer);
@@ -31,11 +32,22 @@ final catalogMediaLoaderProvider = Provider<CatalogMediaLoader>((ref) {
   // Public catalog images never use the signed-in account's transport.
   final client = JavbusClient();
   ref.onDispose(client.close);
-  return (uri, referer) => client.media(uri, referer: referer);
+  final cache = ref.watch(diskCacheProvider);
+  return (uri, referer) => cache == null
+      ? client.media(uri, referer: referer)
+      : cache.load(
+          publicImageKey(uri.toString()),
+          () => client.media(uri, referer: referer),
+        );
 });
 
 final catalogImageProvider = FutureProvider.autoDispose
     .family<Uint8List, ({String url, String referer})>((ref, key) async {
+      protectCacheEntry(
+        ref,
+        ref.read(diskCacheProvider),
+        publicImageKey(key.url),
+      );
       final cache = ref.watch(imageRetentionProvider);
       final bytes = await ref.read(catalogMediaLoaderProvider)(
         Uri.parse(key.url),

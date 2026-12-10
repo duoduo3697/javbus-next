@@ -492,7 +492,10 @@ class SitePostRepository {
             _normal(first.body) != _normal(expectedText) ||
             expectedImages.any(
               (url) =>
-                  url == null || !first.content.any((b) => b.image?.url == url),
+                  url == null ||
+                  !first.content
+                      .expand((b) => b.leaves)
+                      .any((b) => b.image?.url == url),
             )) {
           throw const SiteMutationFailure(
             '网站返回主题，但作者或内容尚未核对一致，请先查看我的主题',

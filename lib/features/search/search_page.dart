@@ -13,8 +13,13 @@ import '../forum/forum_read_repository.dart';
 import '../profile/profile_repository.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key, this.initialKind = ContentKind.movie});
+  const SearchPage({
+    super.key,
+    this.initialKind = ContentKind.movie,
+    this.initialQuery,
+  });
   final ContentKind initialKind;
+  final String? initialQuery;
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
 }
@@ -33,6 +38,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     scope = ref.read(preferencesProvider).getString('search.scope') == 'forum'
         ? SearchScope.forum
         : SearchScope.library;
+    if (widget.initialQuery?.trim().isNotEmpty == true) {
+      scope = SearchScope.library;
+      libraryKind = ContentKind.movie;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) submit(widget.initialQuery!);
+      });
+    }
   }
 
   String scopeLabel(SearchScope value) =>
@@ -134,22 +146,35 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             DefaultTabController(
               length: 2,
               initialIndex: libraryKind == ContentKind.movie ? 0 : 1,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TabBar(
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  onTap: (index) {
-                    FocusManager.instance.primaryFocus?.unfocus();
-                    setState(
-                      () => libraryKind = index == 0
-                          ? ContentKind.movie
-                          : ContentKind.actress,
-                    );
-                  },
-                  tabs: const [
-                    Tab(text: '影片'),
-                    Tab(text: '演员'),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: OverflowBar(
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 8,
+                  children: [
+                    SizedBox(
+                      width:
+                          64 + MediaQuery.textScalerOf(context).scale(32) * 2,
+                      child: TabBar(
+                        isScrollable: true,
+                        tabAlignment: TabAlignment.start,
+                        onTap: (index) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(
+                            () => libraryKind = index == 0
+                                ? ContentKind.movie
+                                : ContentKind.actress,
+                          );
+                        },
+                        tabs: const [
+                          Tab(text: '影片'),
+                          Tab(text: '演员'),
+                        ],
+                      ),
+                    ),
+                    if (keyword != null && libraryKind == ContentKind.movie)
+                      const MovieRangeSelect(compact: true),
                   ],
                 ),
               ),
@@ -271,6 +296,7 @@ class _LibrarySearchResultsState extends State<_LibrarySearchResults> {
                 ? ContentFeed(
                     key: PageStorageKey((widget.key, kind)),
                     query: FeedQuery(kind, keyword: widget.keyword),
+                    movieControls: const SizedBox.shrink(),
                     emptyMessage: kind == ContentKind.actress
                         ? '没有找到相关演员'
                         : '这里还没有内容\n试试其他关键词吧',

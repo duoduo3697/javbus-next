@@ -97,6 +97,19 @@ class SavedImagesRepository {
   final LocalStore store;
   final Future<Directory> Function() directory;
   Future<void> _pending = Future.value();
+  final _reuse = <String, Future<List<SavedPostImage>>>{};
+  Future<Uint8List?> bytesForUrl(String owner, String url) async {
+    try {
+      final images = await (_reuse[owner] ??= list(owner));
+      final image = images.where((i) => i.url == url).firstOrNull;
+      if (image == null) return null;
+      return await (await file(owner, image)).readAsBytes();
+    } on Object {
+      _reuse.remove(owner);
+      return null;
+    }
+  }
+
   String _scope(String owner) =>
       base64Url.encode(utf8.encode(owner)).replaceAll('=', '');
   String _prefix(String owner) => 'saved-images/${_scope(owner)}/';
@@ -128,6 +141,7 @@ class SavedImagesRepository {
     String url,
     Uint8List bytes,
   ) => _serial(() async {
+    _reuse.remove(owner);
     if (isRemovedForumImage(url, bytes)) throw const RemovedForumImage();
     final existing = (await list(owner))
         .where((i) => i.post.id == post.id && i.url == url)
@@ -163,9 +177,11 @@ class SavedImagesRepository {
     if (existing != null) {
       await store.writeRecord('${_prefix(owner)}${existing.file}', null);
     }
+    _reuse.remove(owner);
     return image;
   });
   Future<void> remove(String owner, SavedPostImage image) => _serial(() async {
+    _reuse.remove(owner);
     final target = await file(owner, image);
     final tombstone = File('${target.path}.removed');
     final exists = await target.exists();
@@ -177,5 +193,6 @@ class SavedImagesRepository {
       rethrow;
     }
     if (exists) await tombstone.delete();
+    _reuse.remove(owner);
   });
 }

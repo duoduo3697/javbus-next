@@ -164,6 +164,7 @@ class GuestLibrary extends ChangeNotifier {
   Map<String, GuestEntry> _entries = {};
   Set<String> savedPeople = {}, savedCollections = {};
   List<String> history = [];
+  Map<String, DateTime> historyTimes = {};
   Object? error;
   bool loading = false, _disposed = false;
   Future<void> _writes = Future.value();
@@ -186,6 +187,7 @@ class GuestLibrary extends ChangeNotifier {
           row.key.substring(recordPrefix.length): GuestEntry.parse(row.value),
       };
       final visited = await store.history(historyKind);
+      historyTimes = await store.historyTimes(historyKind);
       final favorites = await store.records('cinema/favorite/');
       if (favorites.values.any((value) => value != 'true')) {
         throw const FormatException('Invalid local favorite');
@@ -276,6 +278,7 @@ class GuestLibrary extends ChangeNotifier {
   Future<void> visit(String id) async {
     if (catalog?.film(id) == null) return;
     await store.visit(id, historyKind);
+    historyTimes[id] = DateTime.now();
     history = [id, ...history.where((other) => other != id)].take(500).toList();
     _notify();
   }
@@ -283,6 +286,11 @@ class GuestLibrary extends ChangeNotifier {
   Future<void> removeHistory({String? id}) async {
     await store.removeHistory(historyKind, id: id);
     history = id == null ? [] : history.where((other) => other != id).toList();
+    if (id == null) {
+      historyTimes.clear();
+    } else {
+      historyTimes.remove(id);
+    }
     _notify();
   }
 

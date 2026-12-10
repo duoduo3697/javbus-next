@@ -39,69 +39,69 @@ class _Poster extends StatelessWidget {
   );
 }
 
-class _FilmGrid extends StatelessWidget {
-  const _FilmGrid(this.films, {this.scroll = true});
+class _FilmGrid extends ConsumerWidget {
+  const _FilmGrid(this.films, {this.scroll = true, this.history});
   final List<GuestFilm> films;
   final bool scroll;
+  final GuestLibrary? history;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (films.isEmpty) {
       return const Center(child: StatusView(message: '没有找到相关作品'));
     }
+    final size = ref.watch(movieCardSizeProvider);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final columns = (constraints.maxWidth / (112 * scale)).floor().clamp(
-          2,
-          6,
+        final metrics = MovieGridMetrics(
+          context,
+          constraints.maxWidth,
+          size,
+          history: history != null,
         );
         final grid = GridView.builder(
           primary: scroll ? null : false,
           shrinkWrap: !scroll,
           physics: scroll ? null : const NeverScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(16, 16, 16, scroll ? 80 : 16),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 16,
-            mainAxisExtent:
-                ((constraints.maxWidth - 32 - 12 * (columns - 1)) / columns) *
-                    1.5 +
-                86 * scale,
-          ),
+          gridDelegate: metrics.delegate,
           itemCount: films.length,
           itemBuilder: (context, index) {
-            final f = films[index];
-            return Semantics(
-              button: true,
-              label: '${f.title}，${f.year}年',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => context.push('/movie/${f.id}'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _Poster(f),
-                    const SizedBox(height: 8),
-                    Text(
-                      f.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${f.year} · ${f.genres.firstOrNull ?? '电影'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.theme.colors.mutedForeground,
-                      ),
-                    ),
-                  ],
+            final film = films[index];
+            return MovieCard(
+              key: ValueKey(film.id),
+              id: film.id,
+              title: film.title,
+              history: history?.historyTimes[film.id] == null
+                  ? null
+                  : movieHistoryTime(history!.historyTimes[film.id]!),
+              date: '${film.year}',
+              tags: film.genres.take(2).toList(),
+              onTap: () => context.push('/movie/${film.id}'),
+              poster: Image.asset(
+                film.poster,
+                fit: BoxFit.cover,
+                cacheWidth: 960,
+                excludeFromSemantics: true,
+                errorBuilder: (_, _, _) => Center(
+                  child: Icon(
+                    FLucideIcons.film,
+                    color: context.theme.colors.mutedForeground,
+                  ),
                 ),
               ),
+              trailing: history == null
+                  ? null
+                  : IconButton(
+                      tooltip: '删除这条历史',
+                      icon: const Icon(FLucideIcons.x),
+                      onPressed: () async {
+                        try {
+                          await history!.removeHistory(id: film.id);
+                        } catch (_) {
+                          if (context.mounted) inform(context, '删除未完成，请重试');
+                        }
+                      },
+                    ),
             );
           },
         );

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/cache_snapshots.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/state/feed_controller.dart';
@@ -380,8 +381,18 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
       digestOnly: widget.preference.digestOnly,
       pollsOnly: widget.preference.pollsOnly,
     ),
-  )..refresh();
+  )..restore();
   late Future<ContentPage> pins = _pins();
+  ContentPage? cachedPins;
+  Future<void> _restorePins() async {
+    if (repository is! CatalogSnapshots) return;
+    final saved = await (repository as CatalogSnapshots).cachedFeed(
+      FeedQuery(ContentKind.post, board: widget.board, pinnedOnly: true),
+      0,
+    );
+    if (mounted && saved != null) setState(() => cachedPins = saved);
+  }
+
   Future<ContentPage> _pins() => repository.fetch(
     FeedQuery(ContentKind.post, board: widget.board, pinnedOnly: true),
     0,
@@ -390,6 +401,7 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
   void initState() {
     super.initState();
     widget.scroll.addListener(_scroll);
+    _restorePins();
   }
 
   @override
@@ -504,7 +516,7 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
                       child: const Text('置顶暂不可用，点击重试'),
                     );
                   }
-                  final items = snapshot.data?.items ?? [];
+                  final items = (snapshot.data ?? cachedPins)?.items ?? [];
                   return ExpansionTile(
                     key: PageStorageKey('pins-${widget.board.id}'),
                     initiallyExpanded: false,
@@ -519,7 +531,7 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
                       color: context.theme.colors.mutedForeground,
                     ),
                     title: Text(
-                      '公告与置顶${snapshot.hasData ? ' · ${items.length}' : ''}',
+                      '公告与置顶${snapshot.hasData || cachedPins != null ? ' · ${items.length}' : ''}',
                       style: TextStyle(
                         fontSize: 12,
                         color: context.theme.colors.mutedForeground,

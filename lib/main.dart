@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,8 @@ import 'features/guest/guest_app.dart';
 import 'features/activation/zip_activation_app.dart';
 import 'features/activation/activation_code.dart';
 import 'shared/data/local_store.dart';
+import 'shared/data/disk_cache.dart';
+import 'shared/data/site_links.dart';
 import 'shared/data/platform_actions.dart';
 import 'shared/state/app_state.dart';
 import 'features/library/javbus_repository.dart';
@@ -69,6 +72,12 @@ Future<void> _startActivated(
     auth.status = '安全存储暂不可用，无法恢复会话';
   }
   final localStore = SqliteLocalStore();
+  final siteLinks = SiteLinks(preferences, auth.client);
+  final cache = DiskCache(
+    () async => Directory(await const PlatformActions().cacheDirectory()),
+    maxBytes:
+        (preferences.getInt('cache.limitGb') ?? 1).clamp(1, 10) * cacheGigabyte,
+  );
   final restoringSession = auth.user != null;
   runApp(
     SessionGate(
@@ -78,6 +87,7 @@ Future<void> _startActivated(
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           localStoreProvider.overrideWithValue(localStore),
+          diskCacheProvider.overrideWithValue(cache),
           authRepositoryProvider.overrideWithValue(auth),
         ],
         child: const LaunchReady(child: GuestApp()),
@@ -92,16 +102,19 @@ Future<void> _startActivated(
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           localStoreProvider.overrideWithValue(localStore),
+          diskCacheProvider.overrideWithValue(cache),
           authRepositoryProvider.overrideWithValue(auth),
           myContentRepositoryProvider.overrideWithValue(
             JavbusMyContentRepository(auth),
           ),
+          siteLinksProvider.overrideWithValue(siteLinks),
           forumWriteRepositoryProvider.overrideWith(
             (ref) =>
                 JavbusForumWriteRepository(auth, ref.read(localStoreProvider)),
           ),
           forumReadRepositoryProvider.overrideWith(
-            (ref) => JavbusForumRepository(auth.client, auth: auth),
+            (ref) =>
+                JavbusForumRepository(auth.client, auth: auth, cache: cache),
           ),
           catalogProvider.overrideWith(
             (ref) => JavbusCatalogRepository(
@@ -109,6 +122,8 @@ Future<void> _startActivated(
               client: auth.client,
               forum: ref.read(forumReadRepositoryProvider),
               selectedRange: () => ref.read(movieRangeProvider),
+              cache: cache,
+              observePage: siteLinks.observe,
             ),
           ),
         ],

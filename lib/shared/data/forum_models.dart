@@ -139,17 +139,21 @@ class ForumImage {
     this.thumbnail,
     this.aspectRatio = 1.5,
     this.localPath,
+    this.width,
+    this.height,
   });
   final String? localPath;
   final String url;
   final String? thumbnail;
   final double aspectRatio;
+  final double? width, height;
 }
 
 class ForumInline {
   const ForumInline(this.text, {this.link, this.magnet, this.bold = false});
   final String text;
   final Uri? link;
+  // Legacy snapshot field name; also carries validated ed2k/thunder links.
   final String? magnet;
   final bool bold;
 }
@@ -160,11 +164,71 @@ class ForumBlock {
     this.image,
     this.quoted = false,
     this.quoteId,
+    this.table,
+    this.sourceIndex,
+    this.sourceSpan = 1,
+    this.imageLink,
   });
   final List<ForumInline> spans;
   final ForumImage? image;
   final bool quoted;
   final int? quoteId;
+  final ForumTable? table;
+  // Index in the former flattened content, retained across cache upgrades.
+  final int? sourceIndex;
+  final int sourceSpan;
+  final Uri? imageLink;
+
+  Iterable<ForumBlock> get leaves sync* {
+    if (table case final value?) {
+      for (final row in value.rows) {
+        for (final cell in row) {
+          yield* cell.blocks.expand((b) => b.leaves);
+        }
+      }
+    } else {
+      yield this;
+    }
+  }
+}
+
+class ForumTable {
+  const ForumTable(this.rows);
+  final List<List<ForumTableCell>> rows;
+
+  List<({ForumBlock image, List<ForumBlock> text})>? get indexItems {
+    final items = <({ForumBlock image, List<ForumBlock> text})>[];
+    for (final row in rows) {
+      if (row.length.isOdd) return null;
+      for (var i = 0; i < row.length; i += 2) {
+        final picture = row[i], label = row[i + 1];
+        if (picture.columns != 1 ||
+            picture.rows != 1 ||
+            label.columns != 1 ||
+            label.rows != 1) {
+          return null;
+        }
+        if (picture.blocks.isEmpty && label.blocks.isEmpty) continue;
+        if (picture.blocks.length != 1 ||
+            picture.blocks.single.image == null ||
+            label.blocks.isEmpty ||
+            label.blocks.any(
+              (b) => b.image != null || b.table != null || b.spans.isEmpty,
+            ) ||
+            !label.blocks.expand((b) => b.spans).any((s) => s.link != null)) {
+          return null;
+        }
+        items.add((image: picture.blocks.single, text: label.blocks));
+      }
+    }
+    return items.length > 1 ? items : null;
+  }
+}
+
+class ForumTableCell {
+  const ForumTableCell(this.blocks, {this.columns = 1, this.rows = 1});
+  final List<ForumBlock> blocks;
+  final int columns, rows;
 }
 
 class ForumDraft {

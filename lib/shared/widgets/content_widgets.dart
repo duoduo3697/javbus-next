@@ -9,6 +9,7 @@ import '../data/catalog.dart';
 import '../state/app_state.dart';
 import '../state/feed_controller.dart';
 import 'catalog_image.dart';
+import 'movie_cards.dart';
 import 'scroll_to_top.dart';
 import 'content_tag.dart';
 import 'app_menu.dart';
@@ -144,6 +145,32 @@ class ItemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final actor = item.kind == ContentKind.actress;
+    if (!actor) {
+      return MovieCard(
+        id: item.id,
+        title: item.displayTitle,
+        code: item.movieCode,
+        date: item.releaseDate,
+        tags: item.resourceTags,
+        onTap: onTap ?? () => openItem(context, item),
+        poster: item.coverUrl != null && item.pageUrl != null
+            ? CatalogImage(
+                url: item.coverUrl!,
+                referer: item.pageUrl!,
+                aspectRatio: null,
+                fit: BoxFit.cover,
+                borderRadius: BorderRadius.zero,
+                backgroundColor: context.theme.colors.background,
+                maxDecodeWidth: 960,
+              )
+            : Center(
+                child: Icon(
+                  FLucideIcons.imageOff,
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+      );
+    }
     Widget image() => item.coverUrl != null && item.pageUrl != null
         ? CatalogImage(
             url: item.coverUrl!,
@@ -216,7 +243,7 @@ class ItemCard extends StatelessWidget {
                   runSpacing: 4,
                   children: [
                     for (final tag in item.resourceTags)
-                      ContentTag(label: tag, compact: true),
+                      ContentTag.resource(label: tag, compact: true),
                   ],
                 ),
               ],
@@ -235,36 +262,50 @@ class ItemGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, constraints) {
-      final width = constraints.crossAxisExtent - 32;
-      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
       final actors =
           items.isNotEmpty &&
           items.every((item) => item.kind == ContentKind.actress);
-      final columns = (width / ((actors ? 112 : 170) * math.max(1, scale)))
-          .floor()
-          .clamp(1, actors ? 10 : 6);
-      final cellWidth = (width - (columns - 1) * 16) / columns;
-      return SliverPadding(
+      Widget grid(SliverGridDelegate delegate) => SliverPadding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         sliver: SliverGrid(
           delegate: SliverChildBuilderDelegate(
-            (context, index) =>
-                ItemCard(item: items[index], showReleaseDate: showReleaseDate),
+            (context, index) => ItemCard(
+              key: ValueKey(items[index].id),
+              item: items[index],
+              showReleaseDate: showReleaseDate,
+            ),
             childCount: items.length,
           ),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          gridDelegate: delegate,
+        ),
+      );
+      if (actors) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final columns =
+            ((constraints.crossAxisExtent - 32) / (112 * math.max(1, scale)))
+                .floor()
+                .clamp(1, 10);
+        return grid(
+          SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
             crossAxisSpacing: 16,
             mainAxisSpacing: 16,
-            mainAxisExtent: actors
-                ? 90 + 44 * scale
-                : cellWidth * 1.25 +
-                      (64 +
-                              (items.any((item) => item.resourceTags.isNotEmpty)
-                                  ? 34
-                                  : 0)) *
-                          scale,
+            mainAxisExtent: 90 + 44 * scale,
           ),
+        );
+      }
+      return Consumer(
+        builder: (context, ref, _) => grid(
+          MovieGridMetrics(
+            context,
+            constraints.crossAxisExtent,
+            movieTablet(context)
+                ? ref.watch(movieCardSizeProvider)
+                : MovieCardSize.medium,
+            hasCode: items.any((item) => item.movieCode?.isNotEmpty ?? false),
+            hasDate: items.any((item) => item.releaseDate?.isNotEmpty ?? false),
+            hasTags: items.any((item) => item.resourceTags.isNotEmpty),
+          ).delegate,
         ),
       );
     },
@@ -334,7 +375,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
         ref.read(catalogProvider),
         widget.query,
         initialPage: previous,
-      )..refresh();
+      )..restore();
     }
   }
 
@@ -356,7 +397,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
     );
     if (!useInitial ||
         (widget.initialPage == null && widget.initialError == null)) {
-      feed.refresh();
+      feed.restore();
     }
   }
 
@@ -382,7 +423,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
           ref.read(catalogProvider),
           currentQuery,
           onFirstPage: widget.onFirstPage,
-        )..refresh();
+        )..restore();
       }
     }
     final list = ScrollToTop(

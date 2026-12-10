@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
+import 'dart:math' as math;
 
 import 'saved_images_repository.dart';
 import 'forum_image_status.dart';
@@ -11,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
+import '../../shared/data/disk_cache.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/app_menu.dart';
@@ -23,9 +26,25 @@ import '../profile/profile_widgets.dart';
 typedef ForumMediaLoader = Future<Uint8List> Function(Uri uri, Uri referer);
 final forumMediaLoaderProvider = Provider<ForumMediaLoader>((ref) {
   final auth = ref.watch(authRepositoryProvider);
-  return (uri, referer) {
+  final cache = ref.watch(diskCacheProvider);
+  final saved = ref.read(savedImagesRepositoryProvider);
+  return (uri, referer) async {
     if (auth == null) throw const CatalogFailure('图片会话不可用');
-    return auth.client.media(uri, referer: referer);
+    if (cache == null) return auth.client.media(uri, referer: referer);
+    await auth.requireSession();
+    final ticket = auth.revision;
+    final owner = auth.user!.owner;
+    final key = privateImageKey(owner, uri.toString());
+    final forceNetwork = cache.consumeReload(key);
+    final bytes = await cache.load(key, () async {
+      final local = forceNetwork
+          ? null
+          : await saved.bytesForUrl(owner, uri.toString());
+      auth.check(ticket);
+      return local ?? await auth.client.media(uri, referer: referer);
+    });
+    auth.check(ticket);
+    return bytes;
   };
 });
 final forumImageProvider = FutureProvider.autoDispose
@@ -33,6 +52,11 @@ final forumImageProvider = FutureProvider.autoDispose
       ref,
       key,
     ) async {
+      protectCacheEntry(
+        ref,
+        ref.read(diskCacheProvider),
+        privateImageKey(key.owner, key.url),
+      );
       final cache = ref.watch(imageRetentionProvider);
       final owner =
           ref.watch(profileProvider.select((p) => p.asData?.value.owner)) ??
@@ -63,7 +87,7 @@ final forumImageProvider = FutureProvider.autoDispose
       ref.onDispose(() {
         cache.forget(key);
         // Authenticated image bytes stay with visible consumers, including the
-        // decoded cache keys. They are never a cross-account or disk cache.
+        // decoded cache keys. Disk files remain in their account partition.
         unawaited(
           ResizeImage.resizeIfNeeded(96, null, MemoryImage(data)).evict(),
         );
@@ -148,6 +172,29 @@ class ForumAvatar extends ConsumerWidget {
   }
 }
 
+// Read the encoded header without decoding an unbounded full-size bitmap.
+final forumImageSizeProvider = FutureProvider.autoDispose
+    .family<Size, ({String url, String referer, String owner})>((
+      ref,
+      key,
+    ) async {
+      final bytes = await ref.watch(forumImageProvider(key).future);
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      try {
+        final descriptor = await ui.ImageDescriptor.encoded(buffer);
+        try {
+          return Size(
+            descriptor.width.toDouble(),
+            descriptor.height.toDouble(),
+          );
+        } finally {
+          descriptor.dispose();
+        }
+      } finally {
+        buffer.dispose();
+      }
+    });
+
 class ForumImageView extends ConsumerStatefulWidget {
   const ForumImageView({
     super.key,
@@ -189,18 +236,28 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
   @override
   Widget build(BuildContext context) {
     if (image.localPath != null) {
-      final local = Image.file(
-        File(image.localPath!),
+      final local = Image(
+        image: boundedImage(
+          FileImage(File(image.localPath!)),
+          full ? 1920 : 480,
+          maxHeight: full ? null : 1920,
+        ),
+        width: full ? null : image.width,
+        height: full ? null : image.height,
         fit: fit,
-        cacheWidth: full ? 1920 : 480,
         errorBuilder: (_, _, _) =>
             const Center(child: Icon(FLucideIcons.imageOff)),
       );
-      return full
+      return full || fit != BoxFit.contain
           ? local
-          : ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: AspectRatio(aspectRatio: image.aspectRatio, child: local),
+          : Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              heightFactor: 1,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: local,
+              ),
             );
     }
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
@@ -214,6 +271,10 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
     Future<void> retry() async {
       if (checking) return;
       setState(() => checking = true);
+      await ref
+          .read(diskCacheProvider)
+          ?.reloadImage(privateImageKey(owner, image.url));
+      if (!mounted) return;
       ref.invalidate(provider);
       try {
         await ref.read(provider.future);
@@ -336,41 +397,100 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
         ),
       );
     }
+    final dimensions =
+        full ||
+            fit != BoxFit.contain ||
+            (image.width != null && image.height != null)
+        ? null
+        : ref.watch(
+            forumImageSizeProvider((
+              url: image.url,
+              referer: referer,
+              owner: owner,
+            )),
+          );
+    final natural = dimensions?.asData?.value;
+    final width =
+        image.width ??
+        (image.height != null && natural != null
+            ? image.height! * natural.aspectRatio
+            : natural?.width);
+    final height =
+        image.height ??
+        (image.width != null && natural != null
+            ? image.width! / natural.aspectRatio
+            : natural?.height);
     final color = full ? const Color(0xff111113) : context.theme.colors.muted;
-    Widget child = data.when(
-      loading: () => const Center(
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      ),
-      error: (_, _) => notice('加载失败'),
-      data: (bytes) => LayoutBuilder(
-        builder: (context, bounds) => Image(
-          image: boundedImage(
-            MemoryImage(bytes),
-            full
-                ? 1920
-                : imageDecodeWidth(
-                    bounds.maxWidth,
-                    MediaQuery.devicePixelRatioOf(context),
-                  ),
-            maxHeight: full ? null : 1920,
+    Widget placeholder() => LayoutBuilder(
+      builder: (context, bounds) {
+        final w = image.width, h = image.height;
+        final factor = w == null ? 1.0 : (bounds.maxWidth / w).clamp(0.0, 1.0);
+        return SizedBox(
+          width: w == null ? null : w * factor,
+          height: w != null && h != null ? h * factor : 96,
+          child: const Center(
+            child: SizedBox.square(
+              dimension: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
           ),
-          fit: fit,
-          excludeFromSemantics: true,
-          errorBuilder: (_, _, _) => notice('图片无法显示'),
-        ),
-      ),
+        );
+      },
     );
-    if (!full) {
-      child = AspectRatio(aspectRatio: image.aspectRatio, child: child);
-    }
-    return ClipRRect(
+    Widget child = data.when(
+      loading: placeholder,
+      error: (_, _) => notice('加载失败'),
+      data: (bytes) =>
+          dimensions != null &&
+              natural == null &&
+              (image.width == null || image.height == null)
+          ? dimensions.hasError
+                ? notice('图片无法显示')
+                : placeholder()
+          : LayoutBuilder(
+              builder: (context, bounds) {
+                double? w = full || fit != BoxFit.contain ? null : width;
+                double? h = full || fit != BoxFit.contain ? null : height;
+                if (w != null && h != null) {
+                  final scale = math.min(
+                    1.0,
+                    math.min(bounds.maxWidth / w, bounds.maxHeight / h),
+                  );
+                  w *= scale;
+                  h *= scale;
+                }
+                return Image(
+                  image: boundedImage(
+                    MemoryImage(bytes),
+                    full
+                        ? 1920
+                        : imageDecodeWidth(
+                            bounds.maxWidth,
+                            MediaQuery.devicePixelRatioOf(context),
+                          ),
+                    maxHeight: full ? null : 1920,
+                  ),
+                  width: w,
+                  height: h,
+                  fit: fit,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) => notice('图片无法显示'),
+                );
+              },
+            ),
+    );
+    child = ClipRRect(
       borderRadius: BorderRadius.circular(full ? 0 : 12),
       child: ColoredBox(color: color, child: child),
     );
+    return full || fit != BoxFit.contain
+        ? child
+        : Align(
+            alignment: Alignment.centerLeft,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: child,
+          );
   }
 }
 

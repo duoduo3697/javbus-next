@@ -343,6 +343,12 @@ class _ProfileMenuState extends State<_ProfileMenu> {
                 icon: FLucideIcons.info,
                 trailing: FLucideIcons.chevronRight,
               ),
+              const AppMenuItem(
+                value: '/me/links',
+                label: '站内链接',
+                icon: FLucideIcons.link,
+                trailing: FLucideIcons.chevronRight,
+              ),
               if (widget.signedIn)
                 const AppMenuItem(
                   value: 'logout',

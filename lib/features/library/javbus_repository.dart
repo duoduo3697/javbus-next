@@ -3,35 +3,71 @@ import 'dart:math';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/data/local_store.dart';
+import '../../shared/data/disk_cache.dart';
+import '../../shared/data/cache_snapshots.dart';
 import 'javbus_client.dart';
 import 'javbus_parser.dart';
 import '../forum/forum_read_repository.dart';
 import '../forum/javbus_forum_parser.dart';
 
 /// Site catalog and saved summaries; failures never fall back to fictional data.
-class JavbusCatalogRepository implements CatalogRepository {
+class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   JavbusCatalogRepository(
     this.store, {
     JavbusClient? client,
     this.forum,
     this.selectedRange,
+    this.cache,
+    this.observePage,
   }) : client = client ?? JavbusClient();
   final LocalStore store;
   final JavbusClient client;
   final ForumReadRepository? forum;
   final MovieRange Function()? selectedRange;
+  final DiskCache? cache;
+  final Future<void> Function(JavbusPage)? observePage;
+  String get _owner => client.accountOwner ?? 'public';
   final Map<String, CatalogItem> _recent = {};
 
   @override
   Future<List<CatalogGenre>> fetchGenres() async =>
-      JavbusParser.genres(await client.get(Uri.parse('$javbusOrigin/genre')));
+      await cache?.decode(
+        'v1/genres',
+        (j) => [
+          for (final g in j['items'] as List)
+            CacheSnapshots.decodeGenre(g as Map<String, dynamic>),
+        ],
+      ) ??
+      await refreshGenres();
+
+  @override
+  Future<List<CatalogGenre>> refreshGenres() async {
+    final generation = cache?.generation;
+    final result = JavbusParser.genres(
+      await client.get(Uri.parse('$javbusOrigin/genre')),
+    );
+    await cache?.writeJson('v1/genres', {
+      'items': result.map(CacheSnapshots.genre).toList(),
+    }, generation: generation);
+    return result;
+  }
+
+  @override
+  Future<ContentPage?> cachedFeed(
+    FeedQuery query,
+    int page, {
+    Uri? pageUrl,
+  }) async => cache?.decode(
+    feedCacheKey(_owner, query, page, pageUrl),
+    CacheSnapshots.decodePage,
+  );
 
   @override
   Future<List<MovieResource>> fetchResources(CatalogItem movie) async {
     if (!movie.isRemoteMovie) throw const CatalogFailure('内容标识无效');
     var uri = movie.movieInfo?.resourcesUri;
     // Missing parameters must not prevent reading the rest of the detail.
-    uri ??= (await load(movie.id))?.movieInfo?.resourcesUri;
+    uri ??= (await refreshDetail(movie.id))?.movieInfo?.resourcesUri;
     final referer = Uri.tryParse(movie.pageUrl ?? '');
     if (uri == null ||
         !JavbusClient.isSiteUri(uri) ||
@@ -86,8 +122,22 @@ class JavbusCatalogRepository implements CatalogRepository {
 
   @override
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async {
+    final generation = cache?.generation;
+    final key = feedCacheKey(_owner, query, page, pageUrl);
     if (query.kind == ContentKind.post && forum != null) {
-      return forum!.fetch(query, page, pageUrl: pageUrl);
+      late final ContentPage result;
+      try {
+        result = await forum!.fetch(query, page, pageUrl: pageUrl);
+      } on CatalogAccessFailure {
+        await cache?.remove(key);
+        rethrow;
+      }
+      await cache?.writeJson(
+        key,
+        CacheSnapshots.page(result),
+        generation: generation,
+      );
+      return result;
     }
     if (query.kind == ContentKind.post) {
       throw const CatalogFailure('论坛服务暂不可用');
@@ -130,6 +180,11 @@ class JavbusCatalogRepository implements CatalogRepository {
       uri,
       movieRange: directory ? null : query.movieRange,
     );
+    try {
+      await observePage?.call(response);
+    } on Object {
+      // Alias persistence must not prevent reading the movie list.
+    }
     final result = directory
         ? JavbusParser.actresses(response, page, keyword: keyword)
         : JavbusParser.listing(
@@ -142,11 +197,41 @@ class JavbusCatalogRepository implements CatalogRepository {
     for (final item in result.items) {
       _keep(item);
     }
+    await cache?.writeJson(
+      key,
+      CacheSnapshots.page(result),
+      generation: generation,
+    );
     return result;
   }
 
   @override
   Future<CatalogItem?> load(String id) async {
+    if (isRemoteCatalogId(id)) {
+      final saved = await cache?.decode(
+        'v1/detail/$id',
+        CacheSnapshots.decodeItem,
+      );
+      if (saved != null && saved.id == id) {
+        if (saved.kind == ContentKind.movie &&
+            saved.movieInfo?.relatedMovies == null) {
+          try {
+            return await refreshDetail(id);
+          } on CatalogNetworkFailure {
+            // Enrich legacy snapshots once online; keep their stable data offline.
+          }
+        }
+        _keep(saved);
+        return saved;
+      }
+    }
+    return refreshDetail(id);
+  }
+
+  @override
+  Future<CatalogItem?> refreshDetail(String id) async {
+    final generation = cache?.generation;
+    final owner = _owner;
     if (id.startsWith('javbus:post:') && forum != null) {
       return (await forum!.thread(id)).item;
     }
@@ -178,6 +263,24 @@ class JavbusCatalogRepository implements CatalogRepository {
     for (final movie
         in item.actressInfo?.firstWorks?.items ?? <CatalogItem>[]) {
       _keep(movie);
+    }
+    await cache?.writeJson(
+      'v1/detail/$id',
+      CacheSnapshots.item(item),
+      generation: generation,
+    );
+    final works = item.actressInfo?.firstWorks;
+    if (works != null) {
+      await cache?.writeJson(
+        feedCacheKey(
+          owner,
+          FeedQuery(ContentKind.movie, filter: id, movieRange: range),
+          0,
+          null,
+        ),
+        CacheSnapshots.page(works),
+        generation: generation,
+      );
     }
     return item;
   }

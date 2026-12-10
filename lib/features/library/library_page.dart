@@ -78,7 +78,7 @@ class _GenresState extends ConsumerState<_Genres>
   }
 
   Future<void> refresh() async {
-    await genres.refresh();
+    await genres.refresh(force: true);
     if (mounted && genres.error != null && genres.items.isNotEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('类型刷新失败，已有内容已保留')));

@@ -15,8 +15,9 @@ import 'movie_gallery.dart';
 import 'movie_resources.dart';
 
 class MovieDetail extends StatefulWidget {
-  const MovieDetail({super.key, required this.item});
+  const MovieDetail({super.key, required this.item, this.onRefresh});
   final CatalogItem item;
+  final VoidCallback? onRefresh;
   @override
   State<MovieDetail> createState() => _MovieDetailState();
 }
@@ -32,6 +33,12 @@ class _MovieDetailState extends State<MovieDetail> {
     appBar: AppBar(
       title: const Text('影片详情'),
       actions: [
+        if (widget.onRefresh != null)
+          IconButton(
+            tooltip: '刷新资料',
+            onPressed: widget.onRefresh,
+            icon: const Icon(FLucideIcons.refreshCw),
+          ),
         FavoriteButton(id: widget.item.id, item: widget.item),
         const SizedBox(width: 8),
       ],
@@ -46,12 +53,34 @@ class _MovieDetailState extends State<MovieDetail> {
           split: split,
           onExpand: () => setState(() => expanded = !expanded),
         );
+        final related = widget.item.movieInfo?.relatedMovies ?? <CatalogItem>[];
         final media = CustomScrollView(
           key: scrollKey,
           slivers: [
             if (!split) SliverToBoxAdapter(child: summary),
             ..._previews(widget.item),
             MovieResourcesSliver(key: resourcesKey, movie: widget.item),
+            if (related.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: _detailWidth(
+                  const Padding(
+                    padding: EdgeInsets.only(top: 24, bottom: 8),
+                    child: _Heading('相关影片'),
+                  ),
+                ),
+              ),
+              SliverLayoutBuilder(
+                builder: (context, constraints) => SliverPadding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: math.max(
+                      0,
+                      (constraints.crossAxisExtent - 720) / 2,
+                    ),
+                  ),
+                  sliver: ItemGrid(items: related),
+                ),
+              ),
+            ],
             const SliverToBoxAdapter(child: SizedBox(height: 24)),
           ],
         );

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
 import '../library/javbus_client.dart';
 import '../library/javbus_parser.dart';
@@ -46,8 +47,10 @@ class SiteFavorites {
         final control = await read(url);
         if (control != null) return control;
       }
-      final full = item.actressInfo == null
-          ? await catalog.load(item.id)
+      final full = item.actressInfo?.firstWorks == null
+          ? catalog is CatalogSnapshots
+                ? await (catalog as CatalogSnapshots).refreshDetail(item.id)
+                : await catalog.load(item.id)
           : item;
       auth.check(ticket);
       final works = full?.actressInfo?.firstWorks?.items ?? <CatalogItem>[];

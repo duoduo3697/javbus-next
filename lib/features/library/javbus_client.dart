@@ -155,7 +155,7 @@ class JavbusClient {
                 const Duration(seconds: 25),
                 onTimeout: () {
                   cancellation.cancel();
-                  throw const CatalogFailure('网站响应超时，请重试');
+                  throw const CatalogNetworkFailure('网站响应超时，请重试');
                 },
               );
         } finally {
@@ -200,10 +200,10 @@ class JavbusClient {
                     target.queryParameters['action'] == 'login') ||
                 document.querySelector('form[id^="loginform"]') != null)) {
           if (onLoginRequired != null) await onLoginRequired!();
-          throw const CatalogFailure('网站要求登录，请重新登录后操作');
+          throw const CatalogAccessFailure('网站要求登录，请重新登录后操作');
         }
         if (status == 429) throw const CatalogFailure('请求过于频繁，请稍后重试');
-        if (status == 403) throw const CatalogFailure('网站暂时拒绝访问，请稍后重试');
+        if (status == 403) throw const CatalogAccessFailure('网站暂时拒绝访问，请稍后重试');
         if (status != 200 && status != 404) {
           throw CatalogFailure('网站暂时无法访问（$status），请重试');
         }
@@ -226,7 +226,10 @@ class JavbusClient {
         DioExceptionType.connectionTimeout,
         DioExceptionType.receiveTimeout,
       ].contains(error.type)) {
-        throw const CatalogFailure('网站响应超时，请重试');
+        throw const CatalogNetworkFailure('网站响应超时，请重试');
+      }
+      if (error.type == DioExceptionType.connectionError) {
+        throw const CatalogNetworkFailure('网络连接失败，请检查网络后重试');
       }
       throw const CatalogFailure('网络连接失败，请检查网络后重试');
     } on FormatException {

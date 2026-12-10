@@ -1,0 +1,380 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jnext/features/forum/forum_read_repository.dart';
+import 'package:jnext/features/forum/forum_thread_controller.dart';
+import 'package:jnext/features/forum/javbus_forum_repository.dart';
+import 'package:jnext/features/forum/saved_images_repository.dart';
+
+import 'dart:typed_data';
+
+import 'package:jnext/features/library/javbus_repository.dart';
+import 'package:jnext/shared/data/cache_snapshots.dart';
+import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/data/disk_cache.dart';
+import 'package:jnext/shared/data/forum_models.dart';
+import 'package:jnext/shared/state/feed_controller.dart';
+
+import 'support.dart';
+import 'javbus_test.dart' show client, fixture, body, FixtureAdapter;
+import 'forum_live_test.dart' show ForumFixtureSite;
+
+class SnapshotForum implements ForumReadRepository, ForumSnapshots {
+  final pending = Completer<ForumThreadPage>();
+  ForumThreadPage get saved => ForumThreadPage(
+    const CatalogItem(
+      id: 'javbus:post:101',
+      kind: ContentKind.post,
+      title: '旧标题',
+      subtitle: '',
+      body: '',
+    ),
+    const [
+      ForumReply(id: '201', author: '作者', body: '旧正文', floor: 1),
+      ForumReply(id: '202', author: '回复者', body: '已删除回复', floor: 2),
+    ],
+    uri: Uri.parse(
+      'https://www.javbus.com/forum/forum.php?mod=viewthread&tid=101&page=1',
+    ),
+  );
+  @override
+  Future<ForumThreadPage?> cachedThread(String id, {Uri? pageUrl}) async =>
+      saved;
+  @override
+  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) =>
+      pending.future;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class SnapshotFeed extends TestCatalogRepository implements CatalogSnapshots {
+  final pending = Completer<ContentPage>();
+  @override
+  Future<ContentPage?> cachedFeed(
+    FeedQuery query,
+    int page, {
+    Uri? pageUrl,
+  }) async => const ContentPage([
+    CatalogItem(
+      id: 'old',
+      kind: ContentKind.movie,
+      title: '旧列表',
+      subtitle: '',
+      body: '',
+    ),
+  ], null);
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) =>
+      pending.future;
+  @override
+  Future<CatalogItem?> refreshDetail(String id) => load(id);
+  @override
+  Future<List<CatalogGenre>> refreshGenres() => fetchGenres();
+}
+
+class PagedSnapshots extends SnapshotForum {
+  bool fail = true;
+  final preview = Completer<void>();
+  @override
+  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) async {
+    if (pageUrl == null) {
+      return ForumThreadPage(
+        saved.item,
+        [saved.floors.first],
+        uri: saved.uri,
+        next: saved.uri.replace(
+          queryParameters: {...saved.uri.queryParameters, 'page': '2'},
+        ),
+      );
+    }
+    if (fail) throw const CatalogFailure('网络失败');
+    return ForumThreadPage(saved.item, const [
+      ForumReply(id: '202', author: '回复者', body: '新内容', floor: 2),
+    ], uri: pageUrl);
+  }
+
+  @override
+  Future<ForumThreadPage?> cachedThread(String id, {Uri? pageUrl}) async =>
+      ForumThreadPage(saved.item, const [
+        ForumReply(id: '202', author: '回复者', body: '旧内容', floor: 2),
+        ForumReply(id: '203', author: '回复者', body: '后来删除', floor: 3),
+      ], uri: pageUrl!);
+}
+
+void main() {
+  late Directory root;
+  late DiskCache cache;
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('jnext-snapshots-');
+    cache = DiskCache(() async => root);
+  });
+  tearDown(() async {
+    await root.delete(recursive: true);
+  });
+
+  test(
+    'first actress detail also persists its works page with account and range',
+    () async {
+      var reads = 0;
+      final transport = client(
+        FixtureAdapter((_) {
+          reads++;
+          return body(fixture('actress'));
+        }),
+      );
+      addTearDown(transport.close);
+      transport.accountOwner = 'account-a';
+      final repository = JavbusCatalogRepository(
+        MemoryStore(),
+        client: transport,
+        cache: cache,
+        selectedRange: () => MovieRange.magnet,
+      );
+      final actress = await repository.load('javbus:actress:alpha');
+      final query = FeedQuery(
+        ContentKind.movie,
+        filter: actress!.id,
+        movieRange: MovieRange.magnet,
+      );
+      final reopened = JavbusCatalogRepository(
+        MemoryStore(),
+        client: transport,
+        cache: DiskCache(() async => root),
+      );
+      final works = await reopened.cachedFeed(query, 0);
+      expect(
+        works?.items.map((item) => item.id),
+        actress.actressInfo!.firstWorks!.items.map((item) => item.id),
+      );
+      expect(works?.nextUrl, actress.actressInfo!.firstWorks!.nextUrl);
+      expect(
+        await reopened.cachedFeed(
+          FeedQuery(ContentKind.movie, filter: actress.id),
+          0,
+        ),
+        isNull,
+      );
+      transport.accountOwner = 'account-b';
+      expect(await reopened.cachedFeed(query, 0), isNull);
+      expect(reads, 1);
+    },
+  );
+
+  test('catalog detail persists display fields, never write state, and can force refresh', () async {
+    var reads = 0;
+    final transport = client(
+      FixtureAdapter((r) {
+        reads++;
+        return body(fixture('detail'));
+      }),
+    );
+    addTearDown(transport.close);
+    final repository = JavbusCatalogRepository(
+      MemoryStore(),
+      client: transport,
+      cache: cache,
+    );
+    final first = await repository.load('javbus:movie:DEMO-001');
+    expect(first?.movieInfo, isNotNull);
+    final reopened = JavbusCatalogRepository(
+      MemoryStore(),
+      client: transport,
+      cache: DiskCache(() async => root),
+    );
+    final saved = await reopened.load('javbus:movie:DEMO-001');
+    expect(reads, 1);
+    expect(saved?.title, first?.title);
+    expect(saved?.movieInfo?.siteFavorites, isEmpty);
+    expect(saved?.movieInfo?.resourcesUri, isNull);
+    expect(saved?.movieInfo?.images.length, first?.movieInfo?.images.length);
+    await reopened.refreshDetail('javbus:movie:DEMO-001');
+    expect(reads, 2);
+  });
+
+  test(
+    'thread snapshots are partitioned by account and author filter',
+    () async {
+      final site = ForumFixtureSite();
+      addTearDown(site.transport.close);
+      site.transport.accountOwner = 'account-a';
+      final repo = JavbusForumRepository(site.transport, cache: cache);
+      final page = await repo.thread('javbus:post:101');
+      final saved = await repo.cachedThread('javbus:post:101');
+      expect(
+        saved?.floors.first.content.length,
+        page.floors.first.content.length,
+      );
+      expect(saved?.serverTime, isNull);
+      final filtered = page.uri.replace(
+        queryParameters: {...page.uri.queryParameters, 'authorid': '123'},
+      );
+      expect(
+        await repo.cachedThread('javbus:post:101', pageUrl: filtered),
+        isNull,
+      );
+      site.transport.accountOwner = 'account-b';
+      expect(await repo.cachedThread('javbus:post:101'), isNull);
+    },
+  );
+
+  test(
+    'cached thread displays before network; fresh page removes deleted replies',
+    () async {
+      final repo = SnapshotForum();
+      final controller = ForumThreadController(repo, 'javbus:post:101');
+      addTearDown(controller.dispose);
+      final preview = Completer<void>();
+      final operation = controller.restore(
+        onPreview: () async {
+          preview.complete();
+        },
+      );
+      await preview.future;
+      expect(controller.floors.length, 2);
+      expect(controller.loading, isTrue);
+      repo.pending.complete(
+        ForumThreadPage(repo.saved.item, const [
+          ForumReply(id: '201', author: '作者', body: '已编辑正文', floor: 1),
+        ], uri: repo.saved.uri),
+      );
+      await operation;
+      expect(controller.floors.map((f) => f.id), ['201']);
+      expect(controller.floors.first.body, '已编辑正文');
+      expect(controller.comments.containsKey('202'), isFalse);
+    },
+  );
+
+  for (final denied in [false, true]) {
+    test('snapshot failure: confirmed denial=$denied', () async {
+      final repo = SnapshotForum();
+      final controller = ForumThreadController(repo, 'javbus:post:101');
+      addTearDown(controller.dispose);
+      final preview = Completer<void>();
+      final operation = controller.restore(
+        onPreview: () async {
+          preview.complete();
+        },
+      );
+      await preview.future;
+      repo.pending.completeError(
+        denied
+            ? const CatalogAccessFailure('无权查看')
+            : const CatalogFailure('网络失败'),
+      );
+      await operation;
+      expect(controller.item == null, denied);
+      expect(controller.error, isA<CatalogFailure>());
+    });
+  }
+
+  test(
+    'feed snapshot is visible while fetching and replaced rather than appended',
+    () async {
+      final repo = SnapshotFeed();
+      final controller = FeedController(
+        repo,
+        const FeedQuery(ContentKind.movie),
+      );
+      addTearDown(controller.dispose);
+      final shown = Completer<void>();
+      controller.addListener(() {
+        if (controller.items.isNotEmpty && !shown.isCompleted) shown.complete();
+      });
+      final load = controller.restore();
+      await shown.future;
+      expect(controller.items.first.id, 'old');
+      repo.pending.complete(const ContentPage([], null));
+      await load;
+      expect(controller.items, isEmpty);
+    },
+  );
+
+  test('query keys keep all filter, scope and paging dimensions', () {
+    const base = FeedQuery(ContentKind.post, board: ForumBoard.discussion);
+    final keys = {
+      feedCacheKey('a', base, 0, null),
+      feedCacheKey('b', base, 0, null),
+      feedCacheKey('a', base, 1, null),
+      feedCacheKey(
+        'a',
+        const FeedQuery(
+          ContentKind.post,
+          board: ForumBoard.discussion,
+          digestOnly: true,
+        ),
+        0,
+        null,
+      ),
+      feedCacheKey(
+        'a',
+        const FeedQuery(
+          ContentKind.post,
+          board: ForumBoard.discussion,
+          activity: ForumActivity.week,
+        ),
+        0,
+        null,
+      ),
+      feedCacheKey(
+        'a',
+        const FeedQuery(ContentKind.movie, movieRange: MovieRange.magnet),
+        0,
+        null,
+      ),
+    };
+    expect(keys.length, 6);
+  });
+
+  test(
+    'failed cached pagination retries against the original page boundary',
+    () async {
+      final repo = PagedSnapshots();
+      final reader = ForumThreadController(repo, 'javbus:post:101');
+      addTearDown(reader.dispose);
+      await reader.refresh();
+      await reader.more();
+      expect(reader.floors.map((f) => f.id), ['201', '202', '203']);
+      repo.fail = false;
+      await reader.retry();
+      expect(reader.error, isNull);
+      expect(reader.floors.map((f) => f.id), ['201', '202']);
+      expect(reader.floors.last.body, '新内容');
+    },
+  );
+
+  test(
+    'saved originals can be reused without tying collection lifetime to cache',
+    () async {
+      final saved = SavedImagesRepository(
+        MemoryStore(),
+        () async => Directory('${root.path}/saved'),
+      );
+      final bytes = Uint8List.fromList([71, 73, 70, 56, 57, 97, 0]);
+      final image = await saved.add(
+        'a',
+        const ImagePostSource(
+          id: 'javbus:post:101',
+          title: '虚构帖子',
+          author: '作者',
+        ),
+        'https://images.example.test/a.gif',
+        bytes,
+      );
+      expect(await saved.bytesForUrl('a', image.url), bytes);
+      expect(await saved.bytesForUrl('b', image.url), isNull);
+      final browse = DiskCache(() async => Directory('${root.path}/browse'));
+      final key = privateImageKey('a', image.url);
+      await browse.load(
+        key,
+        () async => (await saved.bytesForUrl('a', image.url))!,
+      );
+      await saved.remove('a', image);
+      expect(await browse.read(key), bytes);
+      expect(await saved.bytesForUrl('a', image.url), isNull);
+      final second = await saved.add('a', image.post, image.url, bytes);
+      await browse.clear();
+      expect(await (await saved.file('a', second)).readAsBytes(), bytes);
+    },
+  );
+}

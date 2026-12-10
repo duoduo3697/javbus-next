@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'catalog_image_provider.dart';
 import 'image_decode.dart';
+import '../data/disk_cache.dart';
 
 /// Public images use their source page as Referer, without account cookies.
 class CatalogImage extends ConsumerWidget {
@@ -37,6 +38,7 @@ class CatalogImage extends ConsumerWidget {
         tooltip: '图片加载失败，点击重试',
         icon: const Icon(FLucideIcons.imageOff),
         onPressed: () async {
+          await ref.read(diskCacheProvider)?.remove(publicImageKey(url));
           await decoded?.evict();
           if (context.mounted) ref.invalidate(source);
         },
@@ -82,6 +84,7 @@ class CatalogImage extends ConsumerWidget {
                 shadows: [Shadow(blurRadius: 3)],
               ),
               onPressed: () async {
+                await ref.read(diskCacheProvider)?.remove(publicImageKey(url));
                 await decoded?.evict();
                 if (context.mounted) ref.invalidate(source);
               },
