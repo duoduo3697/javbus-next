@@ -169,7 +169,10 @@ class _GuestMe extends ConsumerStatefulWidget {
   ConsumerState<_GuestMe> createState() => _GuestMeState();
 }
 
-class _GuestMeState extends ConsumerState<_GuestMe> {
+class _GuestMeState extends ConsumerState<_GuestMe>
+    with SingleTickerProviderStateMixin {
+  late final tabs = TabController(length: 2, vsync: this);
+  late final films = LocalFilmFilter(tabs, index: 1);
   GuestLibrary get library => widget.library;
   AuthRepository? auth;
   void changed() {
@@ -179,12 +182,15 @@ class _GuestMeState extends ConsumerState<_GuestMe> {
   @override
   void initState() {
     super.initState();
+    films.addListener(changed);
     auth = ref.read(authRepositoryProvider);
     auth?.addListener(changed);
   }
 
   @override
   void dispose() {
+    films.dispose();
+    tabs.dispose();
     auth?.removeListener(changed);
     super.dispose();
   }
@@ -192,166 +198,195 @@ class _GuestMeState extends ConsumerState<_GuestMe> {
   @override
   Widget build(BuildContext context) => PageFrame(
     title: '我的',
-    child: _libraryBody(library, (catalog) {
-      final auth = ref.read(authRepositoryProvider);
-      return ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Row(
+    bottom: TabBar(
+      controller: tabs,
+      isScrollable: true,
+      tabAlignment: TabAlignment.center,
+      onTap: films.onTap,
+      tabs: [
+        const Tab(text: '影册'),
+        films.tab,
+      ],
+    ),
+    child: TabBarView(
+      controller: tabs,
+      children: [
+        _libraryBody(library, (catalog) {
+          final auth = ref.read(authRepositoryProvider);
+          return ListView(
+            padding: const EdgeInsets.all(20),
             children: [
-              Icon(
-                FLucideIcons.userRound,
-                size: 44,
-                color: context.theme.colors.mutedForeground,
-              ),
-              const SizedBox(width: 16),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '我的影册',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: 6),
-                    Text('记录自己的观影时光'),
-                  ],
-                ),
-              ),
-              FButton(
-                variant: .outline,
-                onPress: () => context.push('/me/login'),
-                child: const Text('登录'),
-              ),
-            ],
-          ),
-          if (auth?.status != null && !auth!.verified)
-            Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: Text(
-                '${auth.status}。当前显示访客影视资料，本地记录保留。',
-                style: TextStyle(
-                  color: context.theme.colors.mutedForeground,
-                  height: 1.6,
-                ),
-              ),
-            ),
-          const SizedBox(height: 28),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final section in [
-                (
-                  '收藏',
-                  '/favorites',
-                  catalog.films
-                          .where((f) => library.entry(f.id).favorite)
-                          .length +
-                      library.savedPeople.length +
-                      library.savedCollections.length,
-                ),
-                (
-                  '评分',
-                  '/me/ratings',
-                  catalog.films
-                      .where((f) => library.entry(f.id).rating != 0)
-                      .length,
-                ),
-                (
-                  '笔记',
-                  '/me/notes',
-                  catalog.films
-                      .where((f) => library.entry(f.id).note.isNotEmpty)
-                      .length,
-                ),
-              ])
-                TextButton(
-                  onPressed: () => context.push(section.$2),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
+              Row(
+                children: [
+                  Icon(
+                    FLucideIcons.userRound,
+                    size: 44,
+                    color: context.theme.colors.mutedForeground,
+                  ),
+                  const SizedBox(width: 16),
+                  const Expanded(
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${section.$3}',
-                          style: const TextStyle(
+                          '我的影册',
+                          style: TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        Text(section.$1),
+                        SizedBox(height: 6),
+                        Text('记录自己的观影时光'),
                       ],
                     ),
                   ),
+                  FButton(
+                    variant: .outline,
+                    onPress: () => context.push('/me/login'),
+                    child: const Text('登录'),
+                  ),
+                ],
+              ),
+              if (auth?.status != null && !auth!.verified)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Text(
+                    '${auth.status}。当前显示访客影视资料，本地记录保留。',
+                    style: TextStyle(
+                      color: context.theme.colors.mutedForeground,
+                      height: 1.6,
+                    ),
+                  ),
                 ),
+              const SizedBox(height: 28),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final section in [
+                    (
+                      '收藏',
+                      '/favorites',
+                      catalog.films
+                              .where((f) => library.entry(f.id).favorite)
+                              .length +
+                          library.savedPeople.length +
+                          library.savedCollections.length,
+                    ),
+                    (
+                      '评分',
+                      '/me/ratings',
+                      catalog.films
+                          .where((f) => library.entry(f.id).rating != 0)
+                          .length,
+                    ),
+                    (
+                      '笔记',
+                      '/me/notes',
+                      catalog.films
+                          .where((f) => library.entry(f.id).note.isNotEmpty)
+                          .length,
+                    ),
+                  ])
+                    TextButton(
+                      onPressed: () => context.push(section.$2),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              '${section.$3}',
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(section.$1),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Text(
+                '保存在本机',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+              const SizedBox(height: 24),
+              if (library.history.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: StatusView(message: '还没有观影记录\n从喜欢的电影开始'),
+                ),
+              _setting(
+                context,
+                FLucideIcons.film,
+                '目录管理',
+                () => context.push('/me/local-media'),
+              ),
+              _setting(
+                context,
+                FLucideIcons.history,
+                '浏览历史',
+                () => context.push('/me/history'),
+              ),
+              Builder(
+                builder: (anchor) => _setting(
+                  anchor,
+                  FLucideIcons.palette,
+                  '外观',
+                  () => _appearance(anchor, ref),
+                ),
+              ),
+              _setting(
+                context,
+                FLucideIcons.database,
+                '本地数据',
+                () => context.push('/me/data'),
+              ),
+              _setting(
+                context,
+                FLucideIcons.hardDrive,
+                '缓存管理',
+                () => context.push('/me/cache'),
+              ),
+              _setting(
+                context,
+                FLucideIcons.info,
+                '关于',
+                () => context.push('/me/about'),
+              ),
+              if (auth?.user != null)
+                _setting(context, FLucideIcons.logOut, '退出缓存账号', () async {
+                  if (!await confirm(
+                    context,
+                    '退出当前账号？',
+                    '本地收藏和草稿保留；下次可登录其他账号。',
+                  )) {
+                    return;
+                  }
+                  try {
+                    final warning = await auth!.logout();
+                    if (context.mounted) inform(context, warning ?? '已退出账号');
+                  } catch (_) {
+                    if (context.mounted) inform(context, '退出未完成，请重试');
+                  }
+                }),
             ],
-          ),
-          Text(
-            '保存在本机',
-            style: TextStyle(
-              fontSize: 12,
-              color: context.theme.colors.mutedForeground,
-            ),
-          ),
-          const SizedBox(height: 24),
-          if (library.history.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: StatusView(message: '还没有观影记录\n从喜欢的电影开始'),
-            ),
-          _setting(
-            context,
-            FLucideIcons.history,
-            '浏览历史',
-            () => context.push('/me/history'),
-          ),
-          Builder(
-            builder: (anchor) => _setting(
-              anchor,
-              FLucideIcons.palette,
-              '外观',
-              () => _appearance(anchor, ref),
-            ),
-          ),
-          _setting(
-            context,
-            FLucideIcons.database,
-            '本地数据',
-            () => context.push('/me/data'),
-          ),
-          _setting(
-            context,
-            FLucideIcons.hardDrive,
-            '缓存管理',
-            () => context.push('/me/cache'),
-          ),
-          _setting(
-            context,
-            FLucideIcons.info,
-            '关于',
-            () => context.push('/me/about'),
-          ),
-          if (auth?.user != null)
-            _setting(context, FLucideIcons.logOut, '退出缓存账号', () async {
-              if (!await confirm(context, '退出当前账号？', '本地收藏和草稿保留；下次可登录其他账号。')) {
-                return;
-              }
-              try {
-                final warning = await auth!.logout();
-                if (context.mounted) inform(context, warning ?? '已退出账号');
-              } catch (_) {
-                if (context.mounted) inform(context, '退出未完成，请重试');
-              }
-            }),
-        ],
-      );
-    }),
+          );
+        }),
+        LocalMediaPage(
+          pendingOnly: films.pending,
+          onShowPending: () => films.select(true),
+        ),
+      ],
+    ),
   );
 }
 

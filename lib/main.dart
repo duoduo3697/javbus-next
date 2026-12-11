@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -29,7 +32,14 @@ import 'features/forum/javbus_forum_write_repository.dart';
 import 'features/profile/my_content_repository.dart';
 import 'features/profile/javbus_my_content_repository.dart';
 
-Future<void> main() => startJNext();
+Future<void> main() {
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'Shizuku API 13.1.5',
+    ], await rootBundle.loadString('assets/licenses/shizuku-api-LICENSE.txt'));
+  });
+  return startJNext();
+}
 
 Future<void> startJNext({String? initialLocation}) async {
   WidgetsFlutterBinding.ensureInitialized();

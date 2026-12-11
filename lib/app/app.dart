@@ -1,3 +1,4 @@
+import '../features/local_media/local_media_page.dart';
 import '../shared/widgets/movie_cards.dart';
 
 import 'package:flutter/services.dart';
@@ -81,6 +82,10 @@ class _JNextAppState extends ConsumerState<JNextApp> {
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/me/local-media',
+        builder: (_, _) => const LocalMediaPage(management: true),
       ),
       GoRoute(path: '/me/login', builder: (_, _) => const SiteLoginPage()),
       GoRoute(path: '/me/account', builder: (_, _) => const AccountPage()),

@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/app_menu.dart';
+import '../local_media/local_media_page.dart';
+import '../local_media/local_media_tab.dart';
 import 'appearance_menu.dart';
 import 'profile_repository.dart';
 import 'site_messages.dart';
@@ -21,9 +23,21 @@ class ProfilePage extends ConsumerStatefulWidget {
 
 class _ProfilePageState extends ConsumerState<ProfilePage>
     with SingleTickerProviderStateMixin {
-  late final content = TabController(length: 3, vsync: this);
+  late final content = TabController(length: 4, vsync: this);
+  late final films = LocalFilmFilter(content, index: 3);
+  void _filmsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    films.addListener(_filmsChanged);
+  }
+
   @override
   void dispose() {
+    films.dispose();
     content.dispose();
     super.dispose();
   }
@@ -237,17 +251,27 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
               child: TabBar(
                 key: const ValueKey('content-categories'),
                 controller: content,
+                onTap: films.onTap,
                 isScrollable: true,
                 tabAlignment: TabAlignment.center,
                 tabs: [
                   for (final label in ['主题', '回复', '点评']) Tab(text: label),
+                  films.tab,
                 ],
               ),
             ),
           ),
         ),
       ],
-      body: MyContentViews(controller: content, nested: true),
+      body: MyContentViews(
+        controller: content,
+        nested: true,
+        localFilms: LocalMediaPage(
+          pendingOnly: films.pending,
+          nested: true,
+          onShowPending: () => films.select(true),
+        ),
+      ),
     );
   }
 }
@@ -301,6 +325,12 @@ class _ProfileMenuState extends State<_ProfileMenu> {
                 value: widget.signedIn ? '/me/account' : '/me/login',
                 label: widget.signedIn ? '账号详情' : '登录',
                 icon: FLucideIcons.userRound,
+                trailing: FLucideIcons.chevronRight,
+              ),
+              const AppMenuItem(
+                value: '/me/local-media',
+                label: '目录管理',
+                icon: FLucideIcons.folderOpen,
                 trailing: FLucideIcons.chevronRight,
               ),
               const AppMenuItem(

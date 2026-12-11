@@ -30,32 +30,39 @@ class MyContentPage extends ConsumerWidget {
 }
 
 class MyContentViews extends ConsumerWidget {
-  const MyContentViews({super.key, this.controller, this.nested = false});
+  const MyContentViews({
+    super.key,
+    this.controller,
+    this.nested = false,
+    this.localFilms,
+  });
   final TabController? controller;
   final bool nested;
+  final Widget? localFilms;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(profileProvider).asData?.value;
-    return AccountRequired(
-      child: s?.isReal == true
-          ? TabBarView(
-              controller: controller,
-              children: [
-                for (final kind in [
-                  MyContentKind.topic,
-                  MyContentKind.reply,
-                  MyContentKind.comment,
-                ])
-                  MyContentList(
+    return TabBarView(
+      controller: controller,
+      children: [
+        for (final kind in [
+          MyContentKind.topic,
+          MyContentKind.reply,
+          MyContentKind.comment,
+        ])
+          AccountRequired(
+            child: s?.isReal == true
+                ? MyContentList(
                     key: ValueKey('${s!.owner}:${s.sessionValid}:${kind.name}'),
                     kind: kind,
                     owner: s.owner,
                     nested: nested,
-                  ),
-              ],
-            )
-          : const SizedBox.shrink(),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ?localFilms,
+      ],
     );
   }
 }
