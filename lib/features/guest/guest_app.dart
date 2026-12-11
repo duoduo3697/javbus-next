@@ -1,3 +1,5 @@
+import '../local_media/local_media_page.dart';
+import '../local_media/local_media_tab.dart';
 import '../../shared/widgets/movie_cards.dart';
 
 import 'dart:async';
@@ -106,6 +108,10 @@ class _GuestAppState extends ConsumerState<GuestApp> {
         builder: (_, s) => _GuestGenre(library, s.pathParameters['name']!),
       ),
       GoRoute(path: '/search', builder: (_, _) => _GuestSearch(library)),
+      GoRoute(
+        path: '/me/local-media',
+        builder: (_, _) => const LocalMediaPage(management: true),
+      ),
       GoRoute(path: '/me/login', builder: (_, _) => const SiteLoginPage()),
       GoRoute(
         path: '/me/ratings',

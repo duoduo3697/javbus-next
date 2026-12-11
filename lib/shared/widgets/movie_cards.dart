@@ -129,6 +129,7 @@ class MovieCard extends StatelessWidget {
     this.tags = const [],
     this.history,
     this.trailing,
+    this.trimPosterBorder = true,
   });
   final String id, title;
   final Widget poster;
@@ -136,6 +137,7 @@ class MovieCard extends StatelessWidget {
   final String? code, date, history;
   final List<String> tags;
   final Widget? trailing;
+  final bool trimPosterBorder;
 
   @override
   Widget build(BuildContext context) => Builder(
@@ -183,7 +185,7 @@ class MovieCard extends StatelessWidget {
                                 // Crop only the presentation; cache and viewer keep the original.
                                 ClipRect(
                                   child: Transform.scale(
-                                    scale: 1.05,
+                                    scale: trimPosterBorder ? 1.05 : 1,
                                     child: poster,
                                   ),
                                 ),

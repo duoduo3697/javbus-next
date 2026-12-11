@@ -1,0 +1,294 @@
+package io.github.jnext
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executor
+
+/** Read-only, user-selected trees. No broad storage permission or staging copies. */
+class LocalMediaDocuments(private val activity: Activity, private val worker: Executor) {
+    private val audio = activity.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+    private var initialBrightness: Float? = null
+    private var channel: MethodChannel? = null
+    private var receiving = false
+    private var focusRequest: android.media.AudioFocusRequest? = null
+    private val focusListener = android.media.AudioManager.OnAudioFocusChangeListener { change ->
+        if (change < 0) channel?.invokeMethod("pausePlayback", null)
+    }
+    private val noisy = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (intent?.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) channel?.invokeMethod("pausePlayback", null)
+        }
+    }
+    fun attach(value: MethodChannel) { channel = value }
+    private fun requestFocus(): Boolean {
+        if (shizukuPlaybackInvalidated) return false
+        if (shizukuFiles.isNotEmpty() && !shizuku.canRead()) {
+            interruptShizukuPlayback()
+            return false
+        }
+        if (!receiving) {
+            val filter = android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (android.os.Build.VERSION.SDK_INT >= 33) activity.registerReceiver(noisy, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            else activity.registerReceiver(noisy, filter)
+            receiving = true
+        }
+        val granted = if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val request = focusRequest ?: android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build())
+                .setOnAudioFocusChangeListener(focusListener).build().also { focusRequest = it }
+            audio.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            audio.requestAudioFocus(focusListener, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN)
+        }
+        return granted == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+    private fun releaseFocus() {
+        if (android.os.Build.VERSION.SDK_INT >= 26) focusRequest?.let { audio.abandonAudioFocusRequest(it) }
+        else {
+            @Suppress("DEPRECATION")
+            audio.abandonAudioFocus(focusListener)
+        }
+        if (receiving) { activity.unregisterReceiver(noisy); receiving = false }
+    }
+    private var pending: Pair<Int, MethodChannel.Result>? = null
+    private val subtitles = java.util.concurrent.ConcurrentHashMap<String, android.os.ParcelFileDescriptor>()
+    private val shizukuFiles = java.util.concurrent.ConcurrentHashMap<String, android.os.ParcelFileDescriptor>()
+    @Volatile private var shizukuPlaybackInvalidated = false
+    private val shizukuClient = lazy {
+        ShizukuMediaClient(activity) { interruptShizukuPlayback() }
+    }
+    private val shizuku by shizukuClient
+    private fun interruptShizukuPlayback() {
+        if (shizukuFiles.isEmpty()) return
+        shizukuPlaybackInvalidated = true
+        channel?.invokeMethod("pausePlayback", "Shizuku 访问已中断，请恢复服务和授权后重新打开视频")
+        shizukuFiles.values.forEach { runCatching { it.close() } }
+        shizukuFiles.clear()
+    }
+    private val extensions = setOf("mp4", "mkv", "avi", "mov", "m4v", "wmv", "ts", "m2ts", "webm")
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "shizukuStatus" -> result.success(shizuku.status())
+            "requestShizuku" -> shizuku.request(result)
+            "openShizuku" -> {
+                val intent = activity.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                if (intent == null) result.error("shizuku_missing", "请先安装 Shizuku，再返回连接", null)
+                else try { activity.startActivity(intent); result.success(null) }
+                catch (_: Exception) { result.error("shizuku_missing", "无法打开 Shizuku，请手动启动后重试", null) }
+            }
+            "getBrightness" -> {
+                val current = activity.window.attributes.screenBrightness
+                if (initialBrightness == null) initialBrightness = current
+                result.success(if (current >= 0) current.toDouble() else android.provider.Settings.System.getInt(activity.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255.0)
+            }
+            "setBrightness" -> {
+                if (initialBrightness == null) initialBrightness = activity.window.attributes.screenBrightness
+                val value = (call.arguments as Number).toFloat().coerceIn(0f, 1f)
+                activity.window.attributes = activity.window.attributes.apply { screenBrightness = value }
+                result.success(null)
+            }
+            "resetBrightness" -> {
+                initialBrightness?.let { value -> activity.window.attributes = activity.window.attributes.apply { screenBrightness = value } }
+                initialBrightness = null
+                result.success(null)
+            }
+            "requestPlaybackFocus" -> result.success(requestFocus())
+            "releasePlaybackFocus" -> { releaseFocus(); result.success(null) }
+            "pickDirectory", "pickSubtitle" -> {
+                if (pending != null) { result.error("busy", "文件选择器已打开", null); return }
+                val code = if (call.method == "pickDirectory") 8030 else 8031
+                val intent = if (code == 8030) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) else
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        type = "*/*"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    }
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                try {
+                    pending = code to result
+                    activity.startActivityForResult(intent, code)
+                } catch (_: Exception) {
+                    pending = null
+                    result.error("picker_failed", "无法打开文件选择器", null)
+                }
+            }
+            "closeFile" -> {
+                (call.arguments as? String)?.let { lease ->
+                    runCatching { subtitles.remove(lease)?.close() }
+                    runCatching { shizukuFiles.remove(lease)?.close() }
+                    if (shizukuFiles.isEmpty()) shizukuPlaybackInvalidated = false
+                }
+                result.success(null)
+            }
+            else -> worker.execute {
+                try {
+                    val value: Any? = when (call.method) {
+                        "shizukuFolders" -> {
+                            val args = call.arguments as Map<*, *>
+                            shizuku.folders(args["path"] as String, (args["offset"] as Number).toInt())
+                        }
+                        "authorizeShizukuDirectory" -> shizuku.authorize(call.arguments as String)
+                        "scanDirectory" -> {
+                            val token = call.arguments as String
+                            if (token.startsWith(ShizukuMediaClient.PREFIX)) shizuku.scan(token) else scan(tree(token))
+                        }
+                        "forgetDirectory" -> {
+                            val token = call.arguments as String
+                            if (token.startsWith(ShizukuMediaClient.PREFIX)) shizuku.forget(token)
+                            else activity.contentResolver.releasePersistableUriPermission(tree(token), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            null
+                        }
+                        "openFile" -> {
+                            val args = call.arguments as Map<*, *>
+                            if ((args["directory"] as String).startsWith(ShizukuMediaClient.PREFIX)) {
+                                val descriptor = shizuku.open(args["directory"] as String, args["file"] as String)
+                                val lease = java.util.UUID.randomUUID().toString()
+                                shizukuFiles[lease] = descriptor
+                                shizukuPlaybackInvalidated = false
+                                mapOf("uri" to "fd://${descriptor.fd}", "lease" to lease)
+                            } else {
+                                val uri = file(args)
+                                activity.contentResolver.openFileDescriptor(uri, "r")?.use { } ?: error("文件无法读取")
+                                shizukuPlaybackInvalidated = false
+                                mapOf("uri" to uri.toString(), "lease" to "")
+                            }
+                        }
+                        "thumbnail" -> {
+                            val args = call.arguments as Map<*, *>
+                            val descriptor = if ((args["directory"] as String).startsWith(ShizukuMediaClient.PREFIX))
+                                shizuku.open(args["directory"] as String, args["file"] as String) else null
+                            val retriever = android.media.MediaMetadataRetriever()
+                            try {
+                                if (descriptor != null) retriever.setDataSource(descriptor.fileDescriptor)
+                                else retriever.setDataSource(activity, file(args))
+                                val bitmap = if (android.os.Build.VERSION.SDK_INT >= 27) {
+                                    retriever.getScaledFrameAtTime(-1, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 512, 512)
+                                } else retriever.getFrameAtTime(-1)
+                                bitmap?.let { original ->
+                                    val scale = minOf(1.0, 512.0 / maxOf(original.width, original.height))
+                                    val preview = if (scale < 1) android.graphics.Bitmap.createScaledBitmap(original,
+                                        maxOf(1, (original.width * scale).toInt()), maxOf(1, (original.height * scale).toInt()), true) else original
+                                    try {
+                                        java.io.ByteArrayOutputStream().use { output ->
+                                            preview.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, output)
+                                            output.toByteArray()
+                                        }
+                                    } finally {
+                                        if (preview !== original) preview.recycle()
+                                        original.recycle()
+                                    }
+                                }
+                            } finally { try { retriever.release() } finally { descriptor?.close() } }
+                        }
+                        else -> { activity.runOnUiThread { result.notImplemented() }; return@execute }
+                    }
+                    activity.runOnUiThread { result.success(value) }
+                } catch (e: Exception) {
+                    val enhanced = call.method.contains("Shizuku", ignoreCase = true) || call.arguments.toString().contains(ShizukuMediaClient.PREFIX)
+                    val message = if (enhanced) when (e) {
+                        is SecurityException -> "目录超出授权范围，请选择具体的共享存储目录"
+                        is android.os.RemoteException -> "Shizuku 文件服务已断开，请重试"
+                        else -> e.message?.takeIf { it.contains(Regex("[\\u4e00-\\u9fff]")) }
+                            ?: "无法读取 Shizuku 目录，请确认服务和授权有效后重试"
+                    } else "无法读取目录或文件，请确认文件存在并重新授权"
+                    activity.runOnUiThread { result.error("media_access_failed", message, null) }
+                }
+            }
+        }
+    }
+    private fun tree(value: String): Uri = Uri.parse(value).also {
+        require(it.scheme == "content" && DocumentsContract.isTreeUri(it))
+    }
+    private fun file(args: Map<*, *>): Uri {
+        val root = tree(args["directory"] as String)
+        val uri = Uri.parse(args["file"] as String)
+        require(uri.scheme == "content" && uri.authority == root.authority)
+        val document = DocumentsContract.buildDocumentUriUsingTree(root, DocumentsContract.getTreeDocumentId(root))
+        require(DocumentsContract.isChildDocument(activity.contentResolver, document, uri))
+        return uri
+    }
+    private fun scan(root: Uri): List<Map<String, Any>> {
+        val resolver = activity.contentResolver
+        val files = mutableListOf<Map<String, Any>>()
+        val seen = mutableSetOf<String>()
+        val queue = java.util.ArrayDeque<Pair<String, String>>()
+        queue.add(DocumentsContract.getTreeDocumentId(root) to "")
+        var count = 0
+        while (!queue.isEmpty()) {
+            val (parent, relative) = queue.removeFirst()
+            if (!seen.add(parent)) continue
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(root, parent)
+            resolver.query(children, arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            ), null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    require(++count <= 20000) { "目录过大，请选择更小的目录" }
+                    val id = cursor.getString(0)
+                    val name = cursor.getString(1) ?: continue
+                    if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        queue.add(id to if (relative.isEmpty()) name else "$relative/$name")
+                    } else if (name.substringAfterLast('.', "").lowercase() in extensions) {
+                        files.add(mapOf("file" to DocumentsContract.buildDocumentUriUsingTree(root, id).toString(),
+                            "name" to name, "parent" to relative.substringAfterLast('/'),
+                            "bytes" to if (cursor.isNull(3)) 0L else cursor.getLong(3),
+                            "modified" to if (cursor.isNull(4)) 0L else cursor.getLong(4)))
+                    }
+                }
+            } ?: error("目录不可读")
+        }
+        return files
+    }
+    fun onResult(code: Int, resultCode: Int, data: Intent?): Boolean {
+        if (code != 8030 && code != 8031) return false
+        val request = pending ?: return true
+        pending = null
+        val result = request.second
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) { result.success(null); return true }
+        worker.execute {
+            try {
+                val value = if (code == 8030) {
+                    val root = tree(uri.toString())
+                    activity.contentResolver.takePersistableUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val doc = DocumentsContract.buildDocumentUriUsingTree(root, DocumentsContract.getTreeDocumentId(root))
+                    val name = activity.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "影片目录"
+                    mapOf("token" to root.toString(), "name" to name)
+                } else {
+                    val name = activity.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: ""
+                    require(name.substringAfterLast('.', "").lowercase() in setOf("srt", "ass", "ssa", "vtt", "sub"))
+                    val descriptor = activity.contentResolver.openFileDescriptor(uri, "r") ?: error("字幕无法读取")
+                    val lease = java.util.UUID.randomUUID().toString()
+                    subtitles[lease] = descriptor
+                    mapOf("uri" to "fd://${descriptor.fd}", "lease" to lease)
+                }
+                activity.runOnUiThread { result.success(value) }
+            } catch (_: Exception) {
+                activity.runOnUiThread { result.error("permission_failed", if (code == 8030) "无法保存目录授权，请重新选择" else "无法读取字幕，请选择 SRT、ASS、SSA、VTT 或 SUB 文件", null) }
+            }
+        }
+        return true
+    }
+    fun dispose() {
+        if (shizukuClient.isInitialized()) shizuku.dispose()
+        shizukuFiles.values.forEach { runCatching { it.close() } }
+        shizukuFiles.clear()
+        releaseFocus()
+        channel = null
+        pending?.second?.error("cancelled", "文件选择已中断", null)
+        pending = null
+        subtitles.values.forEach { try { it.close() } catch (_: Exception) { } }
+        subtitles.clear()
+    }
+    fun onResume() { if (shizukuClient.isInitialized()) shizuku.checkHealth() }
+}

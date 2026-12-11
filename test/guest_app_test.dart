@@ -38,6 +38,29 @@ Future<void> launchGuest(
 }
 
 void main() {
+  testWidgets(
+    'guest My keeps its album and offers local films without site metadata',
+    (tester) async {
+      await launchGuest(tester, MemoryStore());
+      await tester.tap(find.text('我的').last);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(Tab, '影册'), findsOneWidget);
+      await tester.tap(find.widgetWithText(Tab, '影片'));
+      await tester.pumpAndSettle();
+      expect(find.text('已匹配 · 0 部影片'), findsOneWidget);
+      await tester.tap(find.widgetWithText(Tab, '影片'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('未匹配'));
+      await tester.pumpAndSettle();
+      expect(find.text('未匹配 · 0 个文件'), findsOneWidget);
+      await tester.tap(find.widgetWithText(Tab, '影册'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(Tab, '影片'));
+      await tester.pumpAndSettle();
+      expect(find.text('已匹配 · 0 部影片'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final size in [
     const Size(412, 892),
     const Size(892, 412),

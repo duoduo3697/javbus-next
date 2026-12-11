@@ -64,6 +64,7 @@ private fun validDownloadLink(link: String, magnetOnly: Boolean): Boolean {
 class MainActivity : FlutterActivity() {
     private val writer by lazy { Executors.newSingleThreadExecutor() }
     private val zipDocuments by lazy { ZipDocuments(this, writer) }
+    private val localMedia by lazy { LocalMediaDocuments(this, writer) }
     private var pendingSave: Pair<ByteArray, MethodChannel.Result>? = null
     private var pendingPicker: MethodChannel.Result? = null
     private var activityVisible = false
@@ -119,6 +120,7 @@ class MainActivity : FlutterActivity() {
     override fun onStart() {
         super.onStart()
         activityVisible = true
+        localMedia.onResume()
     }
 
     override fun onStop() {
@@ -134,6 +136,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        localMedia.dispose()
         finishLaunchTransition()
         super.onDestroy()
     }
@@ -189,6 +192,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        val mediaChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.jnext/local-media")
+        localMedia.attach(mediaChannel)
+        mediaChannel.setMethodCallHandler { call, result -> localMedia.handle(call, result) }
         MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.jnext/actions")
             .setMethodCallHandler { call, result ->
                 if (zipDocuments.handle(call, result)) return@setMethodCallHandler
@@ -392,6 +398,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (localMedia.onResult(requestCode, resultCode, data)) return
         if (zipDocuments.onResult(requestCode, resultCode, data)) return
         if (requestCode != 8002) return
         val result = pendingPicker ?: return
