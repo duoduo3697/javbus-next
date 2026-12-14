@@ -1,13 +1,14 @@
 name: jnext
 description: JNext — a lightweight Flutter community client.
 publish_to: none
-version: 0.1.66+67
+version: 0.1.83+84
 
 environment:
   sdk: '>=3.14.0 <4.0.0'
   flutter: '>=3.50.0'
 
 dependencies:
+  audio_service: 0.18.19
   flutter:
     sdk: flutter
   material_ui: ^1.11.1
@@ -18,6 +19,7 @@ dependencies:
   sqflite: ^2.4.6
   cupertino_icons: ^1.0.8
   dio: ^5.11.1
+  crypto: 3.0.8
   html: ^0.15.7
   cookie_jar: ^4.0.9
   flutter_secure_storage: ^11.2.0
@@ -39,3 +41,4 @@ flutter:
     - assets/guest/catalog.json
     - assets/guest/posters/
     - assets/licenses/shizuku-api-LICENSE.txt
+    - assets/licenses/javdb-cli-LICENSE.txt

@@ -1,3 +1,5 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -59,6 +61,7 @@ Future<void> mount(
   addTearDown(tester.view.resetPhysicalSize);
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) => ProviderScope(child: child!),
       theme: AppTheme.material(AppTheme.light),
       home: FTheme(
         data: AppTheme.light,

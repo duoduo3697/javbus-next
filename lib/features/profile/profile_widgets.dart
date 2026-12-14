@@ -43,15 +43,22 @@ class PageFrame extends StatelessWidget {
     this.actions = const [],
     this.bottom,
     this.maxWidth = 960,
+    this.leading,
   });
   final String title;
   final Widget child;
   final List<Widget> actions;
   final PreferredSizeWidget? bottom;
   final double maxWidth;
+  final Widget? leading;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title), actions: actions, bottom: bottom),
+    appBar: AppBar(
+      title: Text(title),
+      leading: leading,
+      actions: actions,
+      bottom: bottom,
+    ),
     body: SafeArea(
       top: false,
       child: Align(

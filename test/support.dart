@@ -11,11 +11,8 @@ class MemoryStore implements LocalStore {
     required String owner,
   }) async {
     if (failWrites) throw StateError('unavailable');
-    final prefix = kind == ContentKind.movie
-        ? 'javbus:movie:'
-        : kind == ContentKind.actress
-        ? 'javbus:actress:'
-        : 'javbus:post:';
+    final prefix =
+        '${owner.startsWith('javdb:user:') ? 'javdb' : 'javbus'}:${kind.name}:';
     final timePrefix = 'favorite-time/$owner/$prefix';
     values.removeWhere((key, _) => key.startsWith(timePrefix));
     final saved = savedFor(owner);
@@ -94,6 +91,7 @@ class MemoryStore implements LocalStore {
       'subtitle': item.subtitle,
       'releaseDate': item.releaseDate,
       'movieCode': item.movieCode,
+      'movieSource': item.movieSource?.name,
       'resourceTags': item.resourceTags,
       'page': item.pageUrl,
       'cover': item.coverUrl,

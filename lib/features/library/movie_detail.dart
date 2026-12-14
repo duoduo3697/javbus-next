@@ -7,6 +7,8 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/catalog_source.dart';
+import '../javdb/supplement_state.dart';
 import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/catalog_image_provider.dart';
 import '../../shared/widgets/content_widgets.dart';
@@ -54,35 +56,32 @@ class _MovieDetailState extends State<MovieDetail> {
           onExpand: () => setState(() => expanded = !expanded),
         );
         final related = widget.item.movieInfo?.relatedMovies ?? <CatalogItem>[];
-        final media = CustomScrollView(
-          key: scrollKey,
-          slivers: [
-            if (!split) SliverToBoxAdapter(child: summary),
-            ..._previews(widget.item),
-            MovieResourcesSliver(key: resourcesKey, movie: widget.item),
-            if (related.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: _detailWidth(
-                  const Padding(
-                    padding: EdgeInsets.only(top: 24, bottom: 8),
+        final media = NotificationListener<OverscrollIndicatorNotification>(
+          onNotification: (notification) {
+            // Stretching the poster grid can expose bright clipped image edges.
+            if (notification.depth == 0 && !notification.leading) {
+              notification.disallowIndicator();
+            }
+            return false;
+          },
+          child: CustomScrollView(
+            key: scrollKey,
+            slivers: [
+              if (!split) SliverToBoxAdapter(child: summary),
+              ..._previews(widget.item),
+              MovieResourcesSliver(key: resourcesKey, movie: widget.item),
+              if (related.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 24, 16, 8),
                     child: _Heading('相关影片'),
                   ),
                 ),
-              ),
-              SliverLayoutBuilder(
-                builder: (context, constraints) => SliverPadding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: math.max(
-                      0,
-                      (constraints.crossAxisExtent - 720) / 2,
-                    ),
-                  ),
-                  sliver: ItemGrid(items: related),
-                ),
-              ),
+                ItemGrid(items: related),
+              ],
+              const SliverToBoxAdapter(child: SizedBox(height: 24)),
             ],
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
-          ],
+          ),
         );
         if (!split) return media;
         return Center(
@@ -217,6 +216,7 @@ class _MovieCover extends ConsumerWidget {
                 ),
                 child: CatalogImage(
                   url: url,
+                  fallbackUrl: item.coverUrl,
                   referer: item.pageUrl!,
                   aspectRatio: null,
                   fit: BoxFit.contain,
@@ -232,7 +232,7 @@ class _MovieCover extends ConsumerWidget {
   }
 }
 
-class _MovieSummary extends StatelessWidget {
+class _MovieSummary extends ConsumerWidget {
   const _MovieSummary({
     super.key,
     required this.item,
@@ -245,9 +245,12 @@ class _MovieSummary extends StatelessWidget {
   final VoidCallback onExpand;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final info = item.movieInfo;
-    final fields = info?.fields ?? <String, String>{};
+    final source = ref.watch(supplementAvailableProvider)
+        ? catalogSource(item.id, full: true)
+        : null;
+    final fields = {...?info?.fields, '来源': ?source};
     final code = fields['识别码'];
     final title = code == null
         ? item.displayTitle
@@ -291,6 +294,8 @@ class _MovieSummary extends StatelessWidget {
                   link: info?.vendors[field.key],
                   trailing:
                       {'制作商', '发行商', '系列'}.contains(field.key) &&
+                          info?.vendors[field.key]?.id.startsWith('javbus:') ==
+                              true &&
                           info?.vendors[field.key] != null
                       ? MakerFollowButton(
                           maker: info!.vendors[field.key]!,

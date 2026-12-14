@@ -1,3 +1,5 @@
+import '../javdb/supplement_state.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -6,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import '../search/movie_search_controller.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/catalog_image.dart';
@@ -27,8 +30,10 @@ class LocalMediaPage extends ConsumerStatefulWidget {
     this.pendingOnly = false,
     this.nested = false,
     this.onShowPending,
+    this.source,
   });
   final bool management, pendingOnly, nested;
+  final MovieSource? source;
   final VoidCallback? onShowPending;
   @override
   ConsumerState<LocalMediaPage> createState() => _LocalMediaPageState();
@@ -124,19 +129,27 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       setState(
         () => message = failures > 0
             ? '$failures 个目录无法完整读取，旧记录已保留。请检查目录授权；Shizuku 目录还需确认服务正在运行并已授权。'
-            : message ?? '扫描完成${owner == null ? '，登录后可在线匹配资料' : ''}',
+            : message,
       );
     }
   });
   Future<void> _match() async {
     final account = owner;
     if (account == null) return;
+    final session = ref.read(supplementSessionProvider);
+    final revision = session?.revision;
+    final available = ref.read(supplementAvailableProvider);
     try {
       await matchLocalVideos(
         media: repository,
         catalog: ref.read(catalogProvider),
         owner: account,
-        isCurrent: () => mounted && owner == account,
+        includeSupplement: available,
+        isCurrent: () =>
+            mounted &&
+            owner == account &&
+            session?.revision == revision &&
+            ref.read(supplementAvailableProvider) == available,
       );
     } catch (_) {
       if (mounted) setState(() => message = '扫描记录已保存，在线匹配未完成，请稍后重新扫描或手动匹配');
@@ -176,6 +189,21 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
     }
   }
 
+  Future<void> _removeMissing(List<LocalVideo> files) async {
+    if (await confirm(
+      context,
+      '移除失效记录？',
+      '仅移除已确认失效的本地记录，不会删除视频文件；仍可用的文件会保留。',
+      action: '移除',
+    )) {
+      if (mounted) {
+        await _run(
+          () => repository.removeMissing(files.map((v) => v.id).toSet()),
+        );
+      }
+    }
+  }
+
   Future<void> _fileMenu(LocalVideo video) async {
     final account = owner;
     final binding = account == null ? null : video.bindings[account];
@@ -212,13 +240,15 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
     );
     if (!mounted) return;
     if (action == 'play') {
-      await playLocalVideo(context, video);
+      await playLocalVideo(context, video, playlist: _playbackFiles());
       return;
     }
     if (owner != account || account == null) return;
     if (action == 'detail' && binding != null) {
       context.push('/item/$binding');
     } else if (action == 'bind') {
+      final session = ref.read(supplementSessionProvider);
+      final revision = session?.revision;
       final item = await Navigator.of(context).push<CatalogItem>(
         MaterialPageRoute(
           builder: (_) => LocalMovieMatchPage(
@@ -233,7 +263,13 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
             video.id,
             account,
             item.id,
-            isCurrent: () => mounted && owner == account,
+            summary: item,
+            isCurrent: () =>
+                mounted &&
+                owner == account &&
+                (!item.id.startsWith('javdb:') ||
+                    (session?.revision == revision &&
+                        ref.read(supplementAvailableProvider))),
           ),
         );
       }
@@ -262,10 +298,62 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       inform(context, '文件已移走或删除，请重新扫描目录');
       return;
     }
-    await playLocalVideo(context, file);
+    await playLocalVideo(
+      context,
+      file,
+      playlist: _playbackFiles(selected: file),
+    );
+  }
+
+  MovieSource? get source =>
+      ref.read(supplementAvailableProvider) ? widget.source : null;
+  final _metadata = <String, CatalogItem>{};
+  bool _visible(LocalVideo file, String? account) {
+    final binding = account == null ? null : file.bindings[account];
+    if (widget.pendingOnly != (binding == null)) return false;
+    if (binding == null || source == null) return true;
+    final item = _metadata[binding] ?? repository.matches[account]?[binding];
+    final category = item == null
+        ? (binding.startsWith('javbus:') ? MovieSource.regular : null)
+        : localMovieSource(item);
+    return (category ?? MovieSource.regular) == source;
+  }
+
+  List<LocalVideo> _playbackFiles({LocalVideo? selected}) {
+    final account = owner;
+    final seen = <String>{};
+    return [
+      for (final file in repository.videos)
+        if (file.available &&
+            _visible(file, account) &&
+            (widget.pendingOnly || seen.add(file.bindings[account] ?? file.id)))
+          selected != null &&
+                  account != null &&
+                  file.bindings[account] != null &&
+                  file.bindings[account] == selected.bindings[account]
+              ? selected
+              : file,
+    ];
   }
 
   Future<void> _groupMenu(List<LocalVideo> files) async {
+    if (files.any((v) => !v.available)) {
+      final action = await chooseAppMenu<String>(
+        context,
+        label: '管理本地文件',
+        items: const [
+          AppMenuItem(value: 'files', label: '查看文件', icon: FLucideIcons.files),
+          AppMenuItem(
+            value: 'remove',
+            label: '移除失效记录',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+          ),
+        ],
+      );
+      if (!mounted || action == null) return;
+      if (action == 'remove') return _removeMissing(files);
+    }
     if (files.length == 1) return _fileMenu(files.single);
     final file = await chooseAppMenu<LocalVideo>(
       context,
@@ -358,9 +446,21 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
         return FutureBuilder<List<CatalogItem>>(
           key: ValueKey(key),
           future: summaries,
-          builder: (context, snapshot) => _library(entries, {
-            for (final item in snapshot.data ?? <CatalogItem>[]) item.id: item,
-          }),
+          builder: (context, snapshot) {
+            _metadata
+              ..clear()
+              ..addAll({
+                ...?repository.matches[account],
+                for (final item in snapshot.data ?? <CatalogItem>[])
+                  if (localMovieSource(item) != null ||
+                      repository.matches[account]?[item.id] == null)
+                    item.id: item,
+              });
+            return _library(
+              entries.where((g) => _visible(g.first, account)).toList(),
+              _metadata,
+            );
+          },
         );
       },
     );
@@ -379,7 +479,9 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
           child: RefreshIndicator(
             onRefresh: busy ? () async {} : _scan,
             child: CustomScrollView(
-              key: PageStorageKey('local-films:$account:$pending'),
+              key: PageStorageKey(
+                'local-films:$account:$pending:${source?.name}',
+              ),
               primary: widget.nested ? true : null,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -389,14 +491,30 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        const LocalPlaybackBanner(),
                         if (busy) const LinearProgressIndicator(),
                         Text(
-                          '${pending ? '未匹配' : '已匹配'} · ${groups.length} ${pending ? '个文件' : '部影片'}',
+                          '${pending ? '未匹配' : switch (source) {
+                                  MovieSource.regular => '有码',
+                                  MovieSource.fc2 => 'FC2',
+                                  MovieSource.anime => '动漫',
+                                  null => '已匹配',
+                                }} · ${groups.length} ${pending ? '个文件' : '部影片'}',
                           style: TextStyle(
                             color: context.theme.colors.mutedForeground,
                             fontSize: 13,
                           ),
                         ),
+                        if (!pending &&
+                            source == MovieSource.regular &&
+                            groups.any((g) {
+                              final id = g.first.bindings[account];
+                              return id != null &&
+                                  id.startsWith('javdb:') &&
+                                  (metadata[id] == null ||
+                                      localMovieSource(metadata[id]!) == null);
+                            }))
+                          const Text('部分影片分类待确认，扫描匹配后更新'),
                         if (message != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
@@ -454,6 +572,16 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                           movieTablet(context)
                               ? ref.watch(movieCardSizeProvider)
                               : MovieCardSize.medium,
+                          hasTags:
+                              !pending &&
+                              ref.watch(supplementAvailableProvider),
+                          hasCode: !pending,
+                          hasDate: !pending,
+                          hasHistory: groups.any(
+                            (files) =>
+                                files.length > 1 ||
+                                files.every((v) => !v.available),
+                          ),
                         ).delegate,
                         delegate: SliverChildBuilderDelegate((context, index) {
                           final files = groups[index];
@@ -555,54 +683,48 @@ class LocalMovieMatchPage extends ConsumerStatefulWidget {
 
 class _LocalMovieMatchPageState extends ConsumerState<LocalMovieMatchPage> {
   late final input = TextEditingController(text: widget.keyword);
-  final results = <CatalogItem>[];
-  bool busy = false;
-  String? error;
-  String submitted = '';
-  int? next;
-  Uri? nextUrl;
-  bool get valid => ref.read(localMediaOwnerProvider) == widget.owner;
-  Future<void> search({bool more = false}) async {
-    if (busy || !valid) return;
-    final keyword = more ? submitted : input.text.trim();
+  MovieSearchController? searcher;
+  late final session = ref.read(supplementSessionProvider);
+  late final revision = session?.revision;
+  late final supplemental = ref.read(supplementAvailableProvider);
+  bool get valid =>
+      ref.read(localMediaOwnerProvider) == widget.owner &&
+      session?.revision == revision &&
+      ref.read(supplementAvailableProvider) == supplemental;
+  @override
+  void initState() {
+    super.initState();
+    // Capture the session before the first request, including logged-out state.
+    final _ = valid;
+  }
+
+  Future<void> search() async {
+    if (!valid || searcher?.loading == true) return;
+    final keyword = input.text.trim();
     if (keyword.isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      busy = true;
-      error = null;
-      if (!more) {
-        results.clear();
-        next = null;
-        nextUrl = null;
-        submitted = keyword;
-      }
-    });
-    try {
-      final page = await ref
-          .read(catalogProvider)
-          .fetch(
-            FeedQuery(ContentKind.movie, keyword: keyword),
-            more ? next! : 0,
-            pageUrl: more ? nextUrl : null,
-          );
-      if (!mounted || !valid) return;
-      setState(() {
-        final seen = results.map((e) => e.id).toSet();
-        results.addAll(
-          page.items.where((e) => e.isRemoteMovie && seen.add(e.id)),
-        );
-        next = page.nextPage;
-        nextUrl = page.nextUrl;
-      });
-    } catch (_) {
-      if (mounted) setState(() => error = '查询失败，请重试');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+    searcher?.removeListener(changed);
+    searcher?.dispose();
+    final controller = MovieSearchController(
+      ref.read(catalogProvider),
+      keyword,
+      MovieSearchType.all,
+      MovieRange.all,
+      includeBus: widget.owner.startsWith('javbus:'),
+      includeSupplement: supplemental,
+    )..addListener(changed);
+    setState(() => searcher = controller);
+    await controller.start();
+  }
+
+  void changed() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    searcher?.removeListener(changed);
+    searcher?.dispose();
     input.dispose();
     super.dispose();
   }
@@ -610,6 +732,11 @@ class _LocalMovieMatchPageState extends ConsumerState<LocalMovieMatchPage> {
   @override
   Widget build(BuildContext context) {
     ref.watch(localMediaOwnerProvider);
+    ref.watch(supplementAvailableProvider);
+    ref.watch(supplementStatusProvider);
+    final controller = searcher;
+    final busy = controller?.loading == true;
+    final matches = controller?.matches ?? <MovieSearchMatch>[];
     return Scaffold(
       appBar: AppBar(title: const Text('匹配影片')),
       body: !valid
@@ -640,19 +767,20 @@ class _LocalMovieMatchPageState extends ConsumerState<LocalMovieMatchPage> {
                                 padding: EdgeInsets.only(top: 12),
                                 child: LinearProgressIndicator(),
                               ),
-                            if (error != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 12),
-                                child: Text(error!),
+                            if (controller?.hasErrors == true)
+                              StatusView(
+                                message: '部分查询未完成，已有结果保留。',
+                                action: '重试',
+                                onAction: busy ? null : controller!.retry,
                               ),
                           ],
                         ),
                       ),
                     ),
                     SliverList.builder(
-                      itemCount: results.length,
+                      itemCount: matches.length,
                       itemBuilder: (context, index) {
-                        final item = results[index];
+                        final item = matches[index].preferred;
                         return ListTile(
                           title: Text(item.displayTitle),
                           subtitle: Text(
@@ -670,20 +798,20 @@ class _LocalMovieMatchPageState extends ConsumerState<LocalMovieMatchPage> {
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
-                        child: next != null
+                        child: controller?.hasMore == true
                             ? FButton(
                                 variant: .outline,
-                                onPress: busy ? null : () => search(more: true),
+                                onPress: busy ? null : controller!.loadMore,
                                 child: const Text('加载更多'),
                               )
                             : Text(
-                                submitted.isEmpty
+                                controller == null
                                     ? '输入关键词搜索，再选择要关联的影片。'
                                     : busy
                                     ? '正在查询…'
-                                    : error != null
+                                    : controller.hasErrors
                                     ? '查询未完成，已有结果保留。'
-                                    : results.isEmpty
+                                    : matches.isEmpty
                                     ? '没有找到影片，请调整关键词。'
                                     : '已显示全部结果',
                               ),

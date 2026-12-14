@@ -357,6 +357,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   final viewport = GlobalKey();
   final keys = <String, GlobalKey>{};
+  // Keep geometry with the reader, without retaining offscreen image bytes.
+  final imageSizes = <String, Size>{};
   Timer? timer;
   Timer? timeTimer;
   final timeTicks = ValueNotifier(0);
@@ -1087,6 +1089,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                         child: ForumImageView(
                           image: image,
                           referer: floor.pageUri!.toString(),
+                          initialSize: imageSizes[image.url],
+                          onSize: (size) => imageSizes[image.url] = size,
                         ),
                       ),
                     ),

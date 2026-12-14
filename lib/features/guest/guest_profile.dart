@@ -172,7 +172,12 @@ class _GuestMe extends ConsumerStatefulWidget {
 class _GuestMeState extends ConsumerState<_GuestMe>
     with SingleTickerProviderStateMixin {
   late final tabs = TabController(length: 2, vsync: this);
-  late final films = LocalFilmFilter(tabs, index: 1);
+  late final films = LocalFilmFilter(
+    tabs,
+    index: 1,
+    preferences: ref.read(preferencesProvider),
+    expanded: () => ref.read(supplementAvailableProvider),
+  );
   GuestLibrary get library => widget.library;
   AuthRepository? auth;
   void changed() {
@@ -198,6 +203,31 @@ class _GuestMeState extends ConsumerState<_GuestMe>
   @override
   Widget build(BuildContext context) => PageFrame(
     title: '我的',
+    leading: Builder(
+      builder: (anchor) => IconButton(
+        tooltip: '账号与设置',
+        icon: const Icon(FLucideIcons.menu),
+        onPressed: () async {
+          final value = await showAppMenu<String>(
+            context,
+            anchor: anchor,
+            label: '账号与设置',
+            builder: (_) => AppMenuList<String>(
+              onSelected: (value) => Navigator.pop(context, value),
+              items: const [
+                AppMenuItem(
+                  value: '/me/supplement',
+                  label: '补充资源',
+                  icon: FLucideIcons.layers,
+                  trailing: FLucideIcons.chevronRight,
+                ),
+              ],
+            ),
+          );
+          if (context.mounted && value != null) context.push(value);
+        },
+      ),
+    ),
     bottom: TabBar(
       controller: tabs,
       isScrollable: true,
@@ -383,6 +413,7 @@ class _GuestMeState extends ConsumerState<_GuestMe>
         }),
         LocalMediaPage(
           pendingOnly: films.pending,
+          source: ref.watch(supplementAvailableProvider) ? films.source : null,
           onShowPending: () => films.select(true),
         ),
       ],

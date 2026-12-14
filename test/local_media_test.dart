@@ -83,6 +83,27 @@ const movie = CatalogItem(
 );
 
 void main() {
+  test('removing missing records preserves available files, roots and unrelated data', () async {
+    final store = MemoryStore();
+    final platform = MediaPlatformFixture()..files = [video, other];
+    final media = LocalMediaRepository(store, platform);
+    await media.add(root);
+    await media.scan(root);
+    await media.bind(video.id, 'javbus:user:one', movie.id);
+    platform.files = [other];
+    await media.scan(root);
+    await media.removeMissing({video.id, other.id});
+    expect(media.videos.map((v) => v.id), [other.id]);
+    expect(media.directories, [root]);
+    expect(platform.forgotten, isEmpty);
+    final reloaded = LocalMediaRepository(store, platform);
+    await reloaded.load();
+    expect(reloaded.videos.map((v) => v.id), [other.id]);
+    platform.files = [video, other];
+    await media.scan(root);
+    expect(media.videos, hasLength(2));
+  });
+
   test('local media observes a cached account without starting guest login verification', () {
     final auth = ExistingSessionFixture()
       ..user = const SiteUser(uid: '101', name: '虚构用户');

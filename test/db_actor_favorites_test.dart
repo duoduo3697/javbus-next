@@ -1,0 +1,237 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jnext/features/javdb/javdb_models.dart';
+import 'package:jnext/features/javdb/supplement_catalog.dart';
+import 'package:jnext/features/javdb/supplement_favorites.dart';
+import 'package:jnext/features/javdb/supplement_state.dart';
+import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/state/app_state.dart';
+
+import 'db_actor_profile_test.dart' show ActorProfileSite, actorData;
+import 'javdb_test.dart' show jsonBody;
+import 'supplement_test.dart';
+import 'support.dart';
+
+class ActorCollectionSite extends ActorProfileSite {
+  bool selected = false, omitStatus = false, wrongId = false;
+  bool loseReply = false, ignoreWrite = false, failPage = false;
+  Completer<ResponseBody>? pendingWrite;
+  @override
+  FutureOr<ResponseBody> respond(RequestOptions r) {
+    if (r.uri.path == '/api/v1/actors/person/collect_actions') {
+      expect(r.method, 'POST');
+      expect(r.data, isA<FormData>());
+      final name = (r.data as FormData).fields
+          .singleWhere((f) => f.key == 'name')
+          .value;
+      expect(name, anyOf('collect', 'uncollect'));
+      if (!ignoreWrite) selected = name == 'collect';
+      if (pendingWrite != null) return pendingWrite!.future;
+      if (loseReply) {
+        throw DioException(
+          requestOptions: r,
+          type: DioExceptionType.receiveTimeout,
+        );
+      }
+      return jsonBody({});
+    }
+    if (r.uri.path == '/api/v1/actors/person') {
+      return jsonBody({
+        'actor': {...actorData(), if (wrongId) 'id': 'someoneelse'},
+        if (!omitStatus) 'has_collected': selected,
+      });
+    }
+    if (r.uri.path == '/api/v1/users/collected_actors') {
+      final page = r.uri.queryParameters['page'];
+      if (failPage && page == '2') {
+        throw DioException(
+          requestOptions: r,
+          type: DioExceptionType.connectionError,
+        );
+      }
+      return jsonBody({
+        'actors': selected && page == '1' ? [actorData(), actorData()] : [],
+      });
+    }
+    return super.respond(r);
+  }
+
+  int get writes => adapter.calls
+      .where(
+        (r) => r.method == 'POST' && r.uri.path.endsWith('/collect_actions'),
+      )
+      .length;
+}
+
+void main() {
+  test('sync and edits serialize; logout hides but retains the original actor cache', () async {
+    final site = ActorCollectionSite(), store = MemoryStore();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+    addTearDown(repo.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        supplementSessionProvider.overrideWithValue(f.session),
+        catalogProvider.overrideWithValue(repo),
+        localStoreProvider.overrideWithValue(store),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(supplementActorsProvider.future);
+    final controller = container.read(supplementActorsProvider.notifier);
+    await Future.wait([
+      controller.refresh(),
+      controller.setActor(SupplementCatalog.actor(actorData(), zone: 4), true),
+    ]);
+    expect(container.read(supplementActorsProvider).requireValue, hasLength(1));
+    expect(site.writes, 1);
+    final owner = f.session.owner!;
+    await f.session.logout();
+    expect(await container.read(supplementActorsProvider.future), isEmpty);
+    expect(await store.favorites(owner: owner), {'javdb:actress:person:0'});
+    expect(await store.favorites(), isEmpty);
+  });
+  test('explicit actor add/remove is read back and shares one identity across zones', () async {
+    final site = ActorCollectionSite(), store = MemoryStore();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+    addTearDown(repo.dispose);
+    await repo.setActorFavorite(
+      SupplementCatalog.actor(actorData(), zone: 4),
+      true,
+    );
+    expect(site.writes, 1);
+    expect(await store.favorites(owner: f.session.owner!), {
+      'javdb:actress:person:0',
+    });
+    await repo.setActorFavorite(
+      SupplementCatalog.actor(actorData(), zone: 3),
+      true,
+    );
+    expect(site.writes, 1);
+    final restored = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      store,
+    );
+    addTearDown(restored.dispose);
+    final item = (await restored.summaries(['javdb:actress:person:0'])).single;
+    expect(item.kind, ContentKind.actress);
+    expect(item.title, '虚构演员');
+    await repo.setActorFavorite(item, false);
+    expect(site.writes, 2);
+    expect(await store.favorites(owner: f.session.owner!), isEmpty);
+  });
+
+  test(
+    'unknown write response is read once, never replayed or falsely saved',
+    () async {
+      final site = ActorCollectionSite()..loseReply = true;
+      final f = await supplement(fixture: site), store = MemoryStore();
+      final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+      addTearDown(repo.dispose);
+      final item = SupplementCatalog.actor(actorData());
+      await repo.setActorFavorite(item, true);
+      expect(site.writes, 1);
+      expect(await store.favorites(owner: f.session.owner!), hasLength(1));
+      site.ignoreWrite = true;
+      await expectLater(
+        repo.setActorFavorite(item, false),
+        throwsA(isA<CatalogFailure>()),
+      );
+      expect(site.writes, 2);
+      expect(await store.favorites(owner: f.session.owner!), hasLength(1));
+    },
+  );
+
+  test('unknown status or wrong identity prevents writes', () async {
+    final site = ActorCollectionSite()..omitStatus = true;
+    final f = await supplement(fixture: site), store = MemoryStore();
+    final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+    addTearDown(repo.dispose);
+    final item = SupplementCatalog.actor(actorData());
+    await expectLater(
+      repo.setActorFavorite(item, true),
+      throwsA(isA<CatalogFailure>()),
+    );
+    site.omitStatus = false;
+    site.wrongId = true;
+    await expectLater(
+      repo.setActorFavorite(item, true),
+      throwsA(isA<CatalogAccessFailure>()),
+    );
+    expect(site.writes, 0);
+  });
+
+  test('actor sync de-duplicates, preserves movie favorites, and keeps old data on partial failure', () async {
+    final site = ActorCollectionSite()..selected = true;
+    final f = await supplement(fixture: site), store = MemoryStore();
+    final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+    addTearDown(repo.dispose);
+    final owner = f.session.owner!;
+    await store.setFavorite(
+      'javdb:movie:sample',
+      true,
+      owner: owner,
+      summary: SupplementCatalog.movie(site.movie()),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        supplementSessionProvider.overrideWithValue(f.session),
+        catalogProvider.overrideWithValue(repo),
+        localStoreProvider.overrideWithValue(store),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(supplementActorsProvider.future);
+    await container.read(supplementActorsProvider.notifier).refresh();
+    expect(
+      container.read(supplementActorsProvider).requireValue.map((a) => a.id),
+      ['javdb:actress:person:0'],
+    );
+    expect(await store.favorites(owner: owner), hasLength(2));
+    site.failPage = true;
+    await expectLater(
+      container.read(supplementActorsProvider.notifier).refresh(),
+      throwsA(isA<CatalogFailure>()),
+    );
+    expect(await store.favorites(owner: owner), hasLength(2));
+    expect(container.read(supplementActorsProvider).requireValue, hasLength(1));
+    site.failPage = false;
+    await container
+        .read(supplementActorsProvider.notifier)
+        .setActor(SupplementCatalog.actor(actorData(), zone: 4), false);
+    expect(container.read(supplementActorsProvider).requireValue, isEmpty);
+    expect(await store.favorites(owner: owner), {'javdb:movie:sample'});
+  });
+
+  test('session change during a write cannot persist it into another account or guest', () async {
+    final site = ActorCollectionSite()
+      ..pendingWrite = Completer<ResponseBody>();
+    final f = await supplement(fixture: site), store = MemoryStore();
+    final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+    addTearDown(repo.dispose);
+    final owner = f.session.owner!;
+    final future = repo.setActorFavorite(
+      SupplementCatalog.actor(actorData()),
+      true,
+    );
+    final rejected = expectLater(future, throwsA(isA<CatalogAccessFailure>()));
+    for (var i = 0; i < 50 && site.writes == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    expect(site.writes, 1);
+    await f.session.logout();
+    site.pendingWrite!.complete(jsonBody({}));
+    await rejected;
+    expect(await store.favorites(owner: owner), isEmpty);
+    expect(await store.favorites(), isEmpty);
+    expect(
+      javdbActorCollectionId('javdb:actress:person:4'),
+      'javdb:actress:person:0',
+    );
+  });
+}

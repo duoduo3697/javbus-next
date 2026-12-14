@@ -222,12 +222,11 @@ class SqliteLocalStore implements LocalStore {
     List<CatalogItem> items, {
     required String owner,
   }) async {
-    final prefix = kind == ContentKind.movie
-        ? 'javbus:movie:'
-        : kind == ContentKind.actress
-        ? 'javbus:actress:'
-        : 'javbus:post:';
-    if (!owner.startsWith('javbus:user:') ||
+    final supplementary = owner.startsWith('javdb:user:');
+    final prefix = '${supplementary ? 'javdb' : 'javbus'}:${kind.name}:';
+    if ((!owner.startsWith('javbus:user:') && !supplementary) ||
+        (supplementary &&
+            !{ContentKind.movie, ContentKind.actress}.contains(kind)) ||
         items.any((i) => i.kind != kind || !i.id.startsWith(prefix))) {
       throw ArgumentError('Invalid favorite ownership');
     }
@@ -290,6 +289,7 @@ class SqliteLocalStore implements LocalStore {
         'subtitle': item.subtitle,
         'releaseDate': item.releaseDate,
         'movieCode': item.movieCode,
+        'movieSource': item.movieSource?.name,
         'resourceTags': item.resourceTags,
         'page': item.pageUrl,
         'cover': item.coverUrl,

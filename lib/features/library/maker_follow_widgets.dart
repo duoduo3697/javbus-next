@@ -86,7 +86,8 @@ class _MakerFollowButtonState extends ConsumerState<MakerFollowButton> {
 }
 
 class MakerLibraryFeed extends ConsumerWidget {
-  const MakerLibraryFeed({super.key});
+  const MakerLibraryFeed({super.key, this.onlyRegular = false});
+  final bool onlyRegular;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profileState = ref.watch(profileProvider);
@@ -123,7 +124,10 @@ class MakerLibraryFeed extends ConsumerWidget {
                   .rememberPrefixes(selected, items)
                   .catchError((Object _) {});
             },
-      movieControls: const LibraryFilterSummary(),
+      movieControls: LibraryFilterSummary(
+        source: onlyRegular ? MovieSource.regular : null,
+        onlyRegular: onlyRegular,
+      ),
     );
   }
 }

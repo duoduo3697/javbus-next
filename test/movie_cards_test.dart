@@ -15,6 +15,7 @@ void main() {
     Size size, {
     double textScale = 1,
     bool dark = false,
+    bool numberAsTitle = false,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -50,7 +51,9 @@ void main() {
                           CatalogItem(
                             id: 'movie-$i',
                             kind: ContentKind.movie,
-                            title: '长片名在超过一行后渐隐并保持完整无障碍名称 $i',
+                            title: numberAsTitle
+                                ? 'TEST-$i'
+                                : '长片名在超过一行后渐隐并保持完整无障碍名称 $i',
                             subtitle: '',
                             body: '',
                             movieCode: 'TEST-$i',
@@ -75,6 +78,25 @@ void main() {
       (tester.widget<SliverGrid>(find.byType(SliverGrid)).gridDelegate
               as SliverGridDelegateWithFixedCrossAxisCount)
           .crossAxisCount;
+
+  testWidgets('number-only summaries show and announce their number once', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await mount(tester, const Size(390, 844), numberAsTitle: true);
+    final first = find.byType(MovieCard).first;
+    expect(
+      find.descendant(of: first, matching: find.text('TEST-0')),
+      findsOneWidget,
+    );
+    expect(tester.getSemantics(first).label, 'TEST-0，2026-12-10，高清，字幕');
+    expect(
+      find.descendant(of: first, matching: find.text('2026-12-10')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
   Future<void> pinch(WidgetTester tester, {bool expand = true}) async {
     final box = tester.getRect(find.byType(MovieCard).first);
     final center = box.center;

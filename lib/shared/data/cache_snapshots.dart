@@ -14,6 +14,7 @@ class CacheSnapshots {
     'images': value.images.map(image).toList(),
     'avatar': value.authorAvatarUrl, 'release': value.releaseDate,
     'code': value.movieCode, 'resourceTags': value.resourceTags,
+    'movieSource': value.movieSource?.name,
     if (value.movieInfo case final info?)
       'movie': {
         'cover': info.fullCoverUrl,
@@ -58,6 +59,9 @@ class CacheSnapshots {
       authorAvatarUrl: j['avatar'] as String?,
       releaseDate: j['release'] as String?,
       movieCode: j['code'] as String?,
+      movieSource: MovieSource.values
+          .where((value) => value.name == j['movieSource'])
+          .firstOrNull,
       resourceTags: List<String>.from(j['resourceTags'] as List),
       movieInfo: movie == null
           ? null
@@ -292,4 +296,4 @@ abstract interface class ForumSnapshots {
 }
 
 String feedCacheKey(String owner, FeedQuery q, int page, Uri? url) =>
-    'v1/feed/$owner/${Uri(queryParameters: {'kind': q.kind.name, 'keyword': q.keyword.trim(), 'filter': q.filter ?? '', 'board': q.board?.name ?? '', 'order': q.order.name, 'pins': '${q.pinnedOnly}', 'range': q.movieRange.name, 'activity': q.activity.name, 'digest': '${q.digestOnly}', 'polls': '${q.pollsOnly}', 'page': '$page', 'url': url?.toString() ?? ''}).query}';
+    'v1/feed/$owner/${Uri(queryParameters: {'kind': q.kind.name, 'keyword': q.keyword.trim(), 'filter': q.filter ?? '', 'board': q.board?.name ?? '', 'order': q.order.name, 'pins': '${q.pinnedOnly}', 'range': q.movieRange.name, if (q.movieSource != MovieSource.regular) 'source': q.movieSource.name, 'activity': q.activity.name, 'digest': '${q.digestOnly}', 'polls': '${q.pollsOnly}', 'page': '$page', 'url': url?.toString() ?? ''}).query}';

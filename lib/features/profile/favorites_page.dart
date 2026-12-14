@@ -1,3 +1,5 @@
+import '../javdb/supplement_favorites.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,51 +10,122 @@ import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_time.dart';
 import 'profile_repository.dart';
 import 'saved_images_page.dart';
+import 'favorite_filters.dart';
+import '../javdb/supplement_state.dart';
 
-class FavoritesPage extends StatelessWidget {
+class FavoritesPage extends ConsumerStatefulWidget {
   const FavoritesPage({super.key});
   @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: 4,
-    child: Column(
+  ConsumerState<FavoritesPage> createState() => _FavoritesPageState();
+}
+
+enum _FavoriteTab { movies, fc2, anime, actors, posts, images }
+
+class _FavoritesPageState extends ConsumerState<FavoritesPage>
+    with TickerProviderStateMixin {
+  TabController? controller;
+  List<_FavoriteTab> visible = [];
+  final visited = <_FavoriteTab>{};
+  _FavoriteTab get selected => visible[controller!.index];
+  void changed() {
+    if (mounted) setState(() => visited.add(selected));
+  }
+
+  @override
+  void dispose() {
+    controller?.removeListener(changed);
+    controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final available = ref.watch(supplementAvailableProvider);
+    final next = available
+        ? _FavoriteTab.values
+        : [
+            _FavoriteTab.movies,
+            _FavoriteTab.actors,
+            _FavoriteTab.posts,
+            _FavoriteTab.images,
+          ];
+    if (controller == null || visible.length != next.length) {
+      final previous = controller == null ? null : selected;
+      controller?.removeListener(changed);
+      controller?.dispose();
+      visible = next;
+      controller = TabController(
+        length: next.length,
+        vsync: this,
+        initialIndex: previous != null && next.contains(previous)
+            ? next.indexOf(previous)
+            : 0,
+      )..addListener(changed);
+      visited.add(selected);
+      visited.removeWhere((tab) => !next.contains(tab));
+    }
+    return Column(
       children: [
-        SizedBox(
-          height:
-              60 *
-              (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
-                1,
-                double.infinity,
-              ),
-          child: const TabBar(
-            key: ValueKey('favorite-categories'),
-            isScrollable: true,
-            tabAlignment: TabAlignment.center,
-            tabs: [
-              Tab(text: '影片'),
-              Tab(text: '演员'),
-              Tab(text: '帖子'),
-              Tab(text: '图片'),
-            ],
-          ),
+        ModuleHeader(
+          tabsKey: const ValueKey('favorite-categories'),
+          controller: controller,
+          scrollHints: true,
+          showSearch: false,
+          tabs: [
+            for (final tab in visible)
+              switch (tab) {
+                _FavoriteTab.movies => available ? '有码' : '影片',
+                _FavoriteTab.fc2 => 'FC2',
+                _FavoriteTab.anime => '动漫',
+                _FavoriteTab.actors => '演员',
+                _FavoriteTab.posts => '帖子',
+                _FavoriteTab.images => '图片',
+              },
+          ],
         ),
-        const Expanded(
+        Expanded(
           child: TabBarView(
+            controller: controller,
             children: [
-              _FavoriteList(kind: ContentKind.movie),
-              _FavoriteList(kind: ContentKind.actress),
-              _FavoriteList(kind: ContentKind.post),
-              SavedImagesPage(),
+              for (final tab in visible)
+                KeyedSubtree(
+                  key: ValueKey(tab),
+                  child: !visited.contains(tab)
+                      ? const SizedBox.shrink()
+                      : switch (tab) {
+                          _FavoriteTab.movies => const _FavoriteList(
+                            kind: ContentKind.movie,
+                            source: MovieSource.regular,
+                          ),
+                          _FavoriteTab.fc2 => const _FavoriteList(
+                            kind: ContentKind.movie,
+                            source: MovieSource.fc2,
+                          ),
+                          _FavoriteTab.anime => const _FavoriteList(
+                            kind: ContentKind.movie,
+                            source: MovieSource.anime,
+                          ),
+                          _FavoriteTab.actors => const _FavoriteList(
+                            kind: ContentKind.actress,
+                          ),
+                          _FavoriteTab.posts => const _FavoriteList(
+                            kind: ContentKind.post,
+                          ),
+                          _FavoriteTab.images => const SavedImagesPage(),
+                        },
+                ),
             ],
           ),
         ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class _FavoriteList extends ConsumerStatefulWidget {
-  const _FavoriteList({required this.kind});
+  const _FavoriteList({required this.kind, this.source});
   final ContentKind kind;
+  final MovieSource? source;
   @override
   ConsumerState<_FavoriteList> createState() => _FavoriteListState();
 }
@@ -101,10 +174,35 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
       final time = first == null ? 0 : second!.compareTo(first);
       return time != 0 ? time : a.item.id.compareTo(b.item.id);
     });
-    final items = entries.map((entry) => entry.item).toList();
+    final visible = entries
+        .map((entry) => entry.item)
+        .where(
+          (item) =>
+              kind != ContentKind.movie ||
+              item.resolvedMovieSource == widget.source,
+        )
+        .toList();
+    final needsClassification =
+        kind == ContentKind.movie &&
+        visible.any(
+          (item) =>
+              item.id.startsWith('javdb:movie:') &&
+              item.movieSource == null &&
+              item.resolvedMovieSource == MovieSource.regular,
+        );
+    final groups = kind == ContentKind.movie
+        ? groupFavoriteMovies(visible)
+        : null;
+    final items =
+        groups?.values.map((rows) => rows.first).toList() ?? visible.toList();
     Future<void> refresh() async {
       try {
-        await ref.read(favoritesProvider.notifier).refresh(kind: kind);
+        await Future.wait([
+          ref.read(favoritesProvider.notifier).refresh(kind: kind),
+          if (kind == ContentKind.actress &&
+              ref.read(supplementAvailableProvider))
+            ref.read(supplementActorsProvider.notifier).refresh(),
+        ]);
         if (mounted) setState(() => syncErrorHandled = true);
       } catch (e) {
         if (context.mounted) {
@@ -121,9 +219,20 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
       child: RefreshIndicator(
         onRefresh: refresh,
         child: CustomScrollView(
-          key: PageStorageKey('favorites-${kind.name}'),
+          key: PageStorageKey(
+            widget.source == null || widget.source == MovieSource.regular
+                ? 'favorites-${kind.name}'
+                : 'favorites-${widget.source!.name}',
+          ),
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
+            if (needsClassification)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('部分旧收藏待归类，下拉同步更新', textAlign: TextAlign.center),
+                ),
+              ),
             if (sync.isLoading)
               const SliverToBoxAdapter(
                 child: Padding(
@@ -172,7 +281,27 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
                 ),
               )
             else
-              ItemGrid(items: items),
+              ItemGrid(
+                items: items,
+                onOpen: groups == null
+                    ? null
+                    : (item) {
+                        final records = groups.values.firstWhere(
+                          (rows) => rows.first.id == item.id,
+                        );
+                        if (records.length == 1) {
+                          openItem(context, item);
+                        } else {
+                          _showFavoriteRecords(context, records);
+                        }
+                      },
+                badges: {
+                  if (groups != null)
+                    for (final records in groups.values)
+                      if (records.length > 1)
+                        records.first.id: '${records.length} 条收藏',
+                },
+              ),
             if (items.isNotEmpty)
               const SliverToBoxAdapter(child: SizedBox(height: 80)),
           ],
@@ -181,4 +310,43 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     );
     return kind == ContentKind.post ? PostListSurface(child: list) : list;
   }
+}
+
+void _showFavoriteRecords(BuildContext context, List<CatalogItem> records) {
+  showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (sheet) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '收藏记录',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            const Text('各条记录独立保存与取消。'),
+            for (final item in records)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(item.id.startsWith('javdb:') ? '想看' : '片源库收藏'),
+                subtitle: Text(item.movieCode ?? ''),
+                trailing: FavoriteButton(id: item.id, item: item),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  openItem(context, item);
+                },
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

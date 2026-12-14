@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,6 +50,7 @@ void main() {
         final theme = dark ? AppTheme.dark : AppTheme.light;
         await tester.pumpWidget(
           MaterialApp(
+            builder: (context, child) => ProviderScope(child: child!),
             theme: AppTheme.material(theme),
             home: FTheme(
               data: theme,
@@ -89,6 +91,7 @@ void main() {
     var opened = false;
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) => ProviderScope(child: child!),
         theme: AppTheme.material(AppTheme.light),
         home: FTheme(
           data: AppTheme.light,

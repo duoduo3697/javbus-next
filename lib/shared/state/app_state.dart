@@ -10,6 +10,8 @@ import '../data/local_store.dart';
 import '../data/platform_actions.dart';
 import '../../features/auth/auth_repository.dart';
 import '../../features/auth/site_favorites.dart';
+import '../../features/javdb/supplement_state.dart';
+import '../../features/javdb/supplement_favorites.dart';
 
 final preferencesProvider = Provider<SharedPreferences>(
   (ref) => throw StateError('preferencesProvider must be initialized'),
@@ -25,9 +27,10 @@ final movieRangeProvider = NotifierProvider<MovieRangeController, MovieRange>(
 );
 
 class MovieRangeController extends Notifier<MovieRange> {
+  String get preferenceKey => 'library.movieRange';
   @override
   MovieRange build() =>
-      ref.read(preferencesProvider).getString('library.movieRange') == 'magnet'
+      ref.read(preferencesProvider).getString(preferenceKey) == 'magnet'
       ? MovieRange.magnet
       : MovieRange.all;
 
@@ -39,7 +42,7 @@ class MovieRangeController extends Notifier<MovieRange> {
     final operation = _pending.then((_) async {
       if (!await ref
           .read(preferencesProvider)
-          .setString('library.movieRange', value.name)) {
+          .setString(preferenceKey, value.name)) {
         throw StateError('Movie range was not saved');
       }
       try {
@@ -47,7 +50,7 @@ class MovieRangeController extends Notifier<MovieRange> {
       } catch (_) {
         await ref
             .read(preferencesProvider)
-            .setString('library.movieRange', state.name);
+            .setString(preferenceKey, state.name);
         rethrow;
       }
       state = value;
@@ -59,6 +62,7 @@ class MovieRangeController extends Notifier<MovieRange> {
 
 final catalogDetailProvider = FutureProvider.autoDispose
     .family<CatalogItem?, String>((ref, id) {
+      if (isSupplementCatalogId(id)) ref.watch(supplementStatusProvider);
       if (ref.watch(authRepositoryProvider) != null) {
         ref.watch(
           profileProvider.select(
@@ -90,6 +94,8 @@ final favoriteItemsProvider =
       final repository = ref.watch(catalogProvider);
       final store = ref.watch(localStoreProvider);
       final items = await repository.summaries(ids);
+      final extra = await ref.watch(supplementSavedProvider.future);
+      final actors = await ref.watch(supplementActorsProvider.future);
       final prefix = 'favorite-time/$owner/';
       final times = items.any((item) => item.isRemotePost)
           ? await store.records(prefix)
@@ -106,6 +112,8 @@ final favoriteItemsProvider =
             collectedAt: times['$prefix${item.id}'],
             recentOrder: recentOrder[item.id],
           ),
+        for (final item in [...extra, ...actors])
+          (item: item, collectedAt: null, recentOrder: null),
       ];
     });
 final themeProvider = NotifierProvider<ThemeController, ThemeMode>(
@@ -215,6 +223,9 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
       final saved = {...await store.favorites(owner: requestedOwner)};
       if (owner == requestedOwner && auth?.revision == ticket) {
         state = AsyncData(saved);
+        if (kind == ContentKind.movie) {
+          await ref.read(supplementSavedProvider.notifier).refresh();
+        }
       }
     });
   }

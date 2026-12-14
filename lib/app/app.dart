@@ -34,6 +34,7 @@ import '../features/search/search_page.dart';
 import '../shared/state/app_state.dart';
 import '../shared/widgets/content_widgets.dart';
 import 'theme.dart';
+import '../features/javdb/supplement_page.dart';
 
 class JNextApp extends ConsumerStatefulWidget {
   const JNextApp({super.key, this.initialLocation});
@@ -88,6 +89,10 @@ class _JNextAppState extends ConsumerState<JNextApp> {
         builder: (_, _) => const LocalMediaPage(management: true),
       ),
       GoRoute(path: '/me/login', builder: (_, _) => const SiteLoginPage()),
+      GoRoute(
+        path: '/me/supplement',
+        builder: (_, _) => const SupplementPage(),
+      ),
       GoRoute(path: '/me/account', builder: (_, _) => const AccountPage()),
       GoRoute(path: '/me/avatar', builder: (_, _) => const SiteAvatarPage()),
       GoRoute(
@@ -206,6 +211,12 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       GoRoute(
         path: '/search',
         builder: (_, state) => SearchPage(
+          initialMovieSource: switch (state.uri.queryParameters['source']) {
+            'fc2' => MovieSource.fc2,
+            'anime' => MovieSource.anime,
+            'regular' => MovieSource.regular,
+            _ => null,
+          },
           initialQuery: state.uri.queryParameters['q'],
           initialKind: state.uri.queryParameters['kind'] == 'actress'
               ? ContentKind.actress

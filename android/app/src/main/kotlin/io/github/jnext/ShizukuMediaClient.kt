@@ -1,6 +1,6 @@
 package io.github.jnext
 
-import android.app.Activity
+import android.content.Context
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -17,11 +17,11 @@ import org.json.JSONObject
 import rikka.shizuku.Shizuku
 
 /** Owns client permission, selected roots and the lifetime of a non-daemon UserService. */
-class ShizukuMediaClient(private val activity: Activity, private val interrupted: () -> Unit) {
+class ShizukuMediaClient(private val context: Context, private val interrupted: () -> Unit) {
     companion object { const val PREFIX = "shizuku:" }
     private val main = Handler(Looper.getMainLooper())
-    private val prefs = activity.getSharedPreferences("local-media-shizuku", 0)
-    private val args = Shizuku.UserServiceArgs(ComponentName(activity, ShizukuMediaService::class.java))
+    private val prefs = context.getSharedPreferences("local-media-shizuku", 0)
+    private val args = Shizuku.UserServiceArgs(ComponentName(context, ShizukuMediaService::class.java))
         .daemon(false).processNameSuffix("local_media").tag("local-media").version(2)
     @Volatile private var remote: IShizukuMediaService? = null
     @Volatile private var initializedBinder: IBinder? = null

@@ -24,8 +24,8 @@ First-time use starts with ZIP activation. After activation, the offline guest c
 
 - **Browse and search**: Movies, categories and profiles.
 - **Community**: Browse, search and interact with posts.
-- **Favorites**: Separate categories, synchronization after each login, and manual refresh.
-- **Local films**: The Films tab in My groups matched posters and unmatched video thumbnails from user-selected folders, with local playback controls; sample playback, matching and subtitles have been checked on an OPPO Android tablet; other devices and iOS remain unverified. Android optionally supports Shizuku for selected Android/data folders; this enhanced path has emulator coverage, while the physical Thunder folder remains unverified. See [local media](docs/local-media.md).
+- **Favorites**: Separate film, FC2, anime, actor, post and image tabs, with supplemental categories available after sign-in; existing account synchronization and manual refresh.
+- **Local films**: The Films tab in My groups matched posters and unmatched video thumbnails from user-selected folders, with media-kit playback controls. Local queues, repeat modes, optional audio_service background controls, player locking and frame capture are implemented; device verification boundaries are recorded in the linked guide. Sample playback, matching and subtitles have been checked on an OPPO Android tablet; other devices and iOS remain unverified. Android optionally supports Shizuku for selected Android/data folders; selected Thunder folders, read-only playback, repeat modes, screenshots and background media controls have also been checked on the OPPO tablet. See [local media](docs/local-media.md).
 - **Personal center**: Account, messages, history and settings.
 
 Light, dark and system appearance, with layouts for phones and tablets. Resource links can be copied or opened in external apps.

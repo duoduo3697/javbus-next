@@ -1,0 +1,175 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../shared/data/catalog.dart';
+import '../../shared/data/movie_identity.dart';
+import '../../shared/state/feed_controller.dart';
+
+enum MovieSearchType { all, censored, fc2, anime }
+
+const movieSearchLabels = {
+  MovieSearchType.all: '全部',
+  MovieSearchType.censored: '有码',
+  MovieSearchType.fc2: 'FC2',
+  MovieSearchType.anime: '动漫',
+};
+
+class MovieSearchMatch {
+  MovieSearchMatch(this.display, this.records);
+  final CatalogItem display;
+  final List<CatalogItem> records;
+  CatalogItem get preferred =>
+      records.where((i) => i.isRemoteMovie).firstOrNull ?? records.first;
+}
+
+List<FeedQuery> movieSearchQueries(
+  String keyword,
+  MovieSearchType type,
+  MovieRange range, {
+  bool includeBus = true,
+  bool includeSupplement = true,
+}) => [
+  if (includeBus &&
+      (type == MovieSearchType.all || type == MovieSearchType.censored))
+    FeedQuery(ContentKind.movie, keyword: keyword, movieRange: range),
+  if (includeSupplement)
+    for (final zone in switch (type) {
+      MovieSearchType.all => [0, 3, 4],
+      MovieSearchType.censored => [0],
+      MovieSearchType.fc2 => [3],
+      MovieSearchType.anime => [4],
+    })
+      FeedQuery(
+        ContentKind.movie,
+        keyword: keyword,
+        movieRange: range,
+        filter: 'javdb:search:$zone',
+        movieSource: zone == 3
+            ? MovieSource.fc2
+            : zone == 4
+            ? MovieSource.anime
+            : MovieSource.regular,
+      ),
+];
+
+String movieSearchIdentity(CatalogItem item, {String? code}) {
+  final number = normalizeMovieCode(code ?? item.movieCode ?? '');
+  return number.isEmpty ? item.id : '${item.resolvedMovieSource.name}:$number';
+}
+
+/// Each lane retains its own cursor, snapshots, failure and retry via FeedController.
+class MovieSearchController extends ChangeNotifier {
+  MovieSearchController(
+    CatalogRepository repository,
+    this.keyword,
+    MovieSearchType type,
+    MovieRange range, {
+    bool includeBus = true,
+    bool includeSupplement = true,
+  }) {
+    final queries = movieSearchQueries(
+      keyword,
+      type,
+      range,
+      includeBus: includeBus,
+      includeSupplement: includeSupplement,
+    );
+    feeds = [
+      for (final query in queries)
+        FeedController(repository, query)..addListener(_changed),
+    ];
+  }
+  final String keyword;
+  late final List<FeedController> feeds;
+  final _matches = <String, MovieSearchMatch>{};
+  bool _disposed = false, _scheduled = false, _refreshing = false;
+  bool get loading => feeds.any((f) => f.loading);
+  bool get hasErrors => feeds.any((f) => f.error != null);
+  bool get hasMore => feeds.any((f) => f.nextPage != null && f.error == null);
+  String _key(CatalogItem item) => movieSearchIdentity(item);
+
+  List<MovieSearchMatch> get matches {
+    final exact = normalizeMovieCode(keyword);
+    return [
+      ..._matches.values.where(
+        (r) => normalizeMovieCode(r.display.movieCode ?? '') == exact,
+      ),
+      ..._matches.values.where(
+        (r) => normalizeMovieCode(r.display.movieCode ?? '') != exact,
+      ),
+    ];
+  }
+
+  CatalogItem preferred(CatalogItem item) =>
+      _matches[_key(item)]?.preferred ?? item;
+  void _changed() {
+    if (_disposed || _scheduled) return;
+    _scheduled = true;
+    scheduleMicrotask(() {
+      _scheduled = false;
+      if (_disposed) return;
+      if (!_refreshing) _merge();
+      notifyListeners();
+    });
+  }
+
+  void _merge() {
+    final incoming = <String, List<CatalogItem>>{};
+    // Interleave available source ranks; late batches append without reshuffling.
+    var index = 0;
+    while (feeds.any((f) => index < f.items.length)) {
+      for (final feed in feeds) {
+        if (index >= feed.items.length) continue;
+        final item = feed.items[index], key = _key(feed.items[index]);
+        final rows = incoming.putIfAbsent(key, () => []);
+        if (!rows.any((row) => row.id == item.id)) rows.add(item);
+      }
+      index++;
+    }
+    _matches.removeWhere((key, _) => !incoming.containsKey(key));
+    for (final entry in incoming.entries) {
+      final previous = _matches[entry.key]?.display;
+      _matches[entry.key] = MovieSearchMatch(
+        previous != null && entry.value.any((i) => i.id == previous.id)
+            ? previous
+            : entry.value.first,
+        entry.value,
+      );
+    }
+  }
+
+  Future<void> start() => Future.wait(feeds.map((f) => f.restore()));
+  Future<void> loadMore() => Future.wait(
+    feeds
+        .where((f) => f.error == null && !f.loading && f.nextPage != null)
+        .map((f) => f.loadMore()),
+  );
+  Future<void> retry() => Future.wait(
+    feeds.where((f) => f.error != null && !f.loading).map((f) => f.retry()),
+  );
+  Future<void> refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
+    try {
+      await Future.wait(feeds.map((f) => f.refresh()));
+    } finally {
+      if (!_disposed) {
+        _refreshing = false;
+        _matches.clear();
+        _merge();
+        notifyListeners();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    for (final feed in feeds) {
+      feed.removeListener(_changed);
+      feed.dispose();
+    }
+    super.dispose();
+  }
+}

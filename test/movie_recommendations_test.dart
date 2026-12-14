@@ -350,41 +350,109 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('detail uses the same three global tablet densities', (
-    tester,
-  ) async {
-    await mountMovie(tester, RelatedRepository(), const Size(640, 960), 1, []);
-    final scrollable = find
-        .descendant(
-          of: find.byType(MovieDetail),
-          matching: find.byType(Scrollable),
-        )
-        .last;
-    await tester.scrollUntilVisible(
-      find.text('相关影片'),
-      250,
-      scrollable: scrollable,
+  for (final window in [const Size(390, 844), const Size(1280, 800)]) {
+    testWidgets(
+      'holding an upward drag at the bottom keeps posters stable at $window',
+      (tester) async {
+        final repo = RelatedRepository();
+        await mountMovie(tester, repo, window, 1, []);
+        final scrollable = find
+            .descendant(
+              of: find.byType(MovieDetail),
+              matching: find.byType(Scrollable),
+            )
+            .last;
+        await tester.scrollUntilVisible(
+          find.text('相关影片'),
+          250,
+          scrollable: scrollable,
+        );
+        await tester.pumpAndSettle();
+        final position = tester.state<ScrollableState>(scrollable).position;
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        final card = find.byWidgetPredicate(
+          (w) => w is MovieCard && w.id == 'javbus:movie:DEMO-107',
+        );
+        final poster = find
+            .descendant(of: card, matching: find.byType(AspectRatio))
+            .first;
+        final before = tester.getRect(poster);
+        final finger = await tester.startGesture(tester.getCenter(card));
+        for (var i = 0; i < 5; i++) {
+          await finger.moveBy(const Offset(0, -30));
+          await tester.pump(const Duration(milliseconds: 32));
+          final during = tester.getRect(poster);
+          expect(during.height, closeTo(before.height, .1));
+          expect(during.bottom, closeTo(before.bottom, .1));
+        }
+        await finger.up();
+        await tester.pumpAndSettle();
+        await tester.drag(scrollable, const Offset(0, 200));
+        await tester.pumpAndSettle();
+        expect(position.pixels, lessThan(position.maxScrollExtent));
+        expect(repo.resourceReads, 1);
+        expect(tester.takeException(), isNull);
+        await tester.pump(const Duration(seconds: 3));
+      },
     );
-    await tester.pumpAndSettle();
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(ItemGrid)),
+  }
+
+  for (final (window, expectedColumns) in [
+    (const Size(640, 960), [4, 3, 2]),
+    (const Size(800, 1280), [5, 4, 3]),
+    (const Size(1280, 800), [4, 3, 2]),
+    (const Size(844, 390), [2, 2, 2]),
+  ]) {
+    testWidgets(
+      'related cards use full content width and global sizes at $window',
+      (tester) async {
+        await mountMovie(tester, RelatedRepository(), window, 1, []);
+        final scrollable = find
+            .descendant(
+              of: find.byType(MovieDetail),
+              matching: find.byType(Scrollable),
+            )
+            .last;
+        await tester.scrollUntilVisible(
+          find.text('相关影片'),
+          250,
+          scrollable: scrollable,
+        );
+        await tester.pumpAndSettle();
+        final headingLeft = tester.getTopLeft(find.text('相关影片')).dx;
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ItemGrid)),
+        );
+        final columns = <int>[];
+        for (final size in MovieCardSize.values) {
+          await container.read(movieCardSizeProvider.notifier).select(size);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('虚构推荐1'));
+          await tester.pumpAndSettle();
+          final grid = tester.widget<SliverGrid>(
+            find.descendant(
+              of: find.byType(ItemGrid),
+              matching: find.byType(SliverGrid),
+            ),
+          );
+          final count =
+              (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+                  .crossAxisCount;
+          columns.add(count);
+          final viewport = tester.getRect(scrollable);
+          final card = tester.getRect(find.byType(MovieCard).first);
+          expect(
+            card.width,
+            closeTo((viewport.width - 32 - 12 * (count - 1)) / count, .1),
+          );
+          expect(card.left, closeTo(viewport.left + 16, .1));
+          expect(headingLeft, closeTo(card.left, .1));
+          expect(tester.takeException(), isNull);
+        }
+        expect(columns, expectedColumns);
+        await tester.pump(const Duration(seconds: 3));
+      },
     );
-    final columns = <int>[];
-    for (final size in MovieCardSize.values) {
-      await container.read(movieCardSizeProvider.notifier).select(size);
-      await tester.pumpAndSettle();
-      final grid = tester.widget<SliverGrid>(
-        find.descendant(
-          of: find.byType(ItemGrid),
-          matching: find.byType(SliverGrid),
-        ),
-      );
-      columns.add(
-        (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
-            .crossAxisCount,
-      );
-    }
-    expect(columns, [4, 3, 2]);
-    await tester.pump(const Duration(seconds: 3));
-  });
+  }
 }

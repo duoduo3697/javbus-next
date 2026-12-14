@@ -1,41 +1,114 @@
 import '../../shared/data/catalog.dart';
+import '../../shared/data/cache_snapshots.dart';
+import '../../shared/data/movie_identity.dart';
+import '../search/movie_search_controller.dart';
 import 'local_media_repository.dart';
 
-/// Runs only after an explicit scan, against the currently verified account.
+/// Runs only after an explicit scan; incomplete or ambiguous lanes never bind.
 Future<void> matchLocalVideos({
   required LocalMediaRepository media,
   required CatalogRepository catalog,
   required String owner,
   required bool Function() isCurrent,
+  bool includeSupplement = false,
 }) async {
-  final checked = <String, String?>{};
+  final checked = <String, CatalogItem?>{}, restored = <String>{};
+  var failed = false;
   for (final video in [...media.videos]) {
     if (!isCurrent()) return;
-    if (!video.available ||
-        video.bindings[owner] != null ||
-        video.codes.length != 1) {
+    final binding = video.bindings[owner];
+    if (binding != null) {
+      if (includeSupplement &&
+          binding.startsWith('javdb:movie:') &&
+          media.matches[owner]?[binding]?.movieSource == null &&
+          restored.add(binding)) {
+        try {
+          var item = (await catalog.summaries([binding])).firstOrNull;
+          if (item == null || localMovieSource(item) == null) {
+            item = catalog is CatalogSnapshots
+                ? await (catalog as CatalogSnapshots).refreshDetail(binding)
+                : await catalog.load(binding);
+          }
+          if (!isCurrent()) return;
+          if (item != null &&
+              item.id == binding &&
+              localMovieSource(item) != null) {
+            await media.bind(
+              video.id,
+              owner,
+              binding,
+              summary: item,
+              isCurrent: isCurrent,
+            );
+          }
+        } on CatalogFailure {
+          failed = true;
+        }
+      }
       continue;
     }
+    if (!video.available || video.codes.length != 1) continue;
     final code = video.codes.single;
     if (!checked.containsKey(code)) {
-      final page = await catalog.fetch(
-        FeedQuery(ContentKind.movie, keyword: code),
-        0,
-      );
-      if (!isCurrent()) return;
-      final exact = page.items
-          .where((item) => item.isRemoteMovie && catalogMovieCode(item) == code)
-          .map((item) => item.id)
-          .toSet();
-      // A partial page cannot prove uniqueness; leave it for manual selection.
-      checked[code] =
-          page.nextPage == null && page.nextUrl == null && exact.length == 1
-          ? exact.single
-          : null;
+      checked[code] = null;
+      try {
+        final queries = movieSearchQueries(
+          code,
+          includeSupplement && normalizeMovieCode(code).startsWith('FC2-')
+              ? MovieSearchType.fc2
+              : MovieSearchType.all,
+          MovieRange.all,
+          includeBus: owner.startsWith('javbus:'),
+          includeSupplement: includeSupplement,
+        );
+        final pages = await Future.wait([
+          for (final q in queries) catalog.fetch(q, 0),
+        ]);
+        if (!isCurrent()) return;
+        if (pages.any((p) => p.nextPage != null || p.nextUrl != null)) continue;
+        final matches = <String, Map<String, CatalogItem>>{};
+        for (final item in pages.expand((p) => p.items)) {
+          if (item.kind != ContentKind.movie ||
+              (!item.isRemoteMovie && !item.id.startsWith('javdb:movie:'))) {
+            continue;
+          }
+          if (normalizeMovieCode(catalogMovieCode(item) ?? '') !=
+              normalizeMovieCode(code)) {
+            continue;
+          }
+          if (localMovieSource(item) == null) {
+            // An exact code without a known category still needs manual review.
+            matches.putIfAbsent(item.id, () => {})[item.id] = item;
+            continue;
+          }
+          matches.putIfAbsent(
+            movieSearchIdentity(item, code: catalogMovieCode(item)),
+            () => {},
+          )[item.id] = item;
+        }
+        if (matches.length == 1) {
+          final records = matches.values.single.values.toList();
+          final bus = records.where((i) => i.isRemoteMovie).length;
+          if (bus <= 1 &&
+              records.length - bus <= 1 &&
+              records.every((i) => localMovieSource(i) != null)) {
+            checked[code] = MovieSearchMatch(records.first, records).preferred;
+          }
+        }
+      } on CatalogFailure {
+        failed = true;
+      }
     }
-    if (checked[code] case final String id) {
+    if (checked[code] case final CatalogItem item?) {
       if (!isCurrent()) return;
-      await media.bind(video.id, owner, id, isCurrent: isCurrent);
+      await media.bind(
+        video.id,
+        owner,
+        item.id,
+        summary: item,
+        isCurrent: isCurrent,
+      );
     }
   }
+  if (failed) throw const CatalogFailure('部分影片匹配未完成，请重试或手动确认');
 }

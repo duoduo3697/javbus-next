@@ -1,3 +1,6 @@
+import '../../shared/state/app_state.dart';
+import '../javdb/supplement_state.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -24,7 +27,12 @@ class ProfilePage extends ConsumerStatefulWidget {
 class _ProfilePageState extends ConsumerState<ProfilePage>
     with SingleTickerProviderStateMixin {
   late final content = TabController(length: 4, vsync: this);
-  late final films = LocalFilmFilter(content, index: 3);
+  late final films = LocalFilmFilter(
+    content,
+    index: 3,
+    preferences: ref.read(preferencesProvider),
+    expanded: () => ref.read(supplementAvailableProvider),
+  );
   void _filmsChanged() {
     if (mounted) setState(() {});
   }
@@ -79,6 +87,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(supplementAvailableProvider);
     final person = ref.watch(profileProvider).asData?.value;
     final signedIn = person?.signedIn ?? false;
     final title = signedIn ? person!.name : '你好，访客';
@@ -268,6 +277,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
         nested: true,
         localFilms: LocalMediaPage(
           pendingOnly: films.pending,
+          source: films.source,
           nested: true,
           onShowPending: () => films.select(true),
         ),
@@ -360,6 +370,12 @@ class _ProfileMenuState extends State<_ProfileMenu> {
                 icon: FLucideIcons.sunMoon,
                 trailing: FLucideIcons.chevronRight,
                 dividerBefore: true,
+              ),
+              const AppMenuItem(
+                value: '/me/supplement',
+                label: '补充资源',
+                icon: FLucideIcons.layers,
+                trailing: FLucideIcons.chevronRight,
               ),
               const AppMenuItem(
                 value: '/me/cache',

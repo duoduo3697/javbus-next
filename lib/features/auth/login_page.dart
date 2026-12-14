@@ -9,6 +9,7 @@ import '../../shared/widgets/app_menu.dart';
 import '../../shared/data/catalog.dart';
 import '../profile/profile_widgets.dart';
 import 'auth_models.dart';
+import 'login_decoration.dart';
 import 'auth_repository.dart';
 
 class SiteLoginPage extends ConsumerStatefulWidget {
@@ -141,27 +142,8 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
     super.dispose();
   }
 
-  InputDecoration decoration(String hint, {Widget? suffix}) {
-    final colors = context.theme.colors;
-    OutlineInputBorder border(Color color, [double width = 1]) =>
-        OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: color, width: width),
-        );
-    return InputDecoration(
-      hintText: hint,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      constraints: const BoxConstraints(minHeight: 56),
-      border: border(colors.border),
-      enabledBorder: border(colors.border),
-      disabledBorder: border(colors.border),
-      focusedBorder: border(colors.primary, 1.5),
-      errorBorder: border(colors.destructive),
-      focusedErrorBorder: border(colors.destructive, 1.5),
-      suffixIcon: suffix,
-      suffixIconConstraints: const BoxConstraints(minHeight: 56),
-    );
-  }
+  InputDecoration decoration(String hint, {Widget? suffix}) =>
+      loginDecoration(context, hint, suffix: suffix);
 
   Widget field(String label, Widget child) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,

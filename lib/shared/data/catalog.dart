@@ -4,11 +4,18 @@ enum ContentKind { movie, actress, post }
 
 enum MovieRange { all, magnet }
 
+enum MovieSource { regular, fc2, anime }
+
+bool isSupplementCatalogId(String id) =>
+    id.startsWith('javdb:movie:') || id.startsWith('javdb:actress:');
+
 bool isRemoteCatalogId(String id) =>
     id.startsWith('javbus:movie:') || id.startsWith('javbus:actress:');
 
 bool isRemoteContentId(String id) =>
-    isRemoteCatalogId(id) || id.startsWith('javbus:post:');
+    isRemoteCatalogId(id) ||
+    isSupplementCatalogId(id) ||
+    id.startsWith('javbus:post:');
 
 class CatalogGenre {
   const CatalogGenre({required this.id, required this.name, this.group});
@@ -43,6 +50,7 @@ class CatalogItem {
     this.collectedAt,
     this.releaseDate,
     this.movieCode,
+    this.movieSource,
     this.resourceTags = const [],
   });
   final String id;
@@ -64,6 +72,15 @@ class CatalogItem {
   final String? authorAvatarUrl;
   final String? collectedAt;
   final String? releaseDate, movieCode;
+  final MovieSource? movieSource;
+  MovieSource get resolvedMovieSource =>
+      movieSource ??
+      (RegExp(
+            r'^FC2[-_\s]*(?:PPV[-_\s]*)?\d',
+            caseSensitive: false,
+          ).hasMatch(movieCode ?? '')
+          ? MovieSource.fc2
+          : MovieSource.regular);
   final List<String> resourceTags;
   String get displayTitle => kind == ContentKind.actress
       ? title.replaceFirst(RegExp(r'\s*[（(]?[有無无][碼码][）)]?\s*$'), '').trim()
@@ -160,6 +177,7 @@ class FeedQuery {
     this.order = ForumOrder.published,
     this.pinnedOnly = false,
     this.movieRange = MovieRange.all,
+    this.movieSource = MovieSource.regular,
     this.activity = ForumActivity.all,
     this.digestOnly = false,
     this.pollsOnly = false,
@@ -171,6 +189,7 @@ class FeedQuery {
   final ForumOrder order;
   final bool pinnedOnly;
   final MovieRange movieRange;
+  final MovieSource movieSource;
   final ForumActivity activity;
   final bool digestOnly, pollsOnly;
 }

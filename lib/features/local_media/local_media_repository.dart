@@ -8,8 +8,10 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/disk_cache.dart';
 import '../../shared/data/local_store.dart';
 import '../../shared/data/movie_code.dart';
+import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
 import '../auth/auth_repository.dart';
+import '../javdb/supplement_state.dart';
 
 const videoExtensions = {
   'mp4',
@@ -28,10 +30,32 @@ bool isLocalVideo(String name) =>
 
 /// Keep the post recognizer conservative; underscores in file names are separators.
 Set<String> localMovieCodes(String name, String parent) {
-  Set<String> codes(String text) =>
-      movieCodeRanges(text.replaceAll('_', ' '))
-          .map((match) => match.query)
-          .toSet();
+  Set<String> codes(String text) {
+    final clean = text.replaceAll('_', ' ');
+    return {
+      ...movieCodeRanges(clean).map((match) => match.query),
+      for (final match in RegExp(
+        r'(?<![A-Za-z0-9])[A-Z]{2,6}[-－–— ][A-Z][0-9]{2,5}(?![A-Za-z0-9])',
+        caseSensitive: false,
+      ).allMatches(clean))
+        if (!const {
+          'AVC',
+          'HEVC',
+          'AAC',
+          'DTS',
+          'XVID',
+          'WEB',
+          'SHA',
+          'UTF',
+          'ISO',
+          'HTTP',
+          'HTTPS',
+          'API',
+        }.contains(RegExp(r'^[A-Za-z]+').stringMatch(match[0]!)!.toUpperCase()))
+          match[0]!.toUpperCase().replaceAll(RegExp(r'[-－–— ]'), '-'),
+    };
+  }
+
   final dot = name.lastIndexOf('.');
   final file = codes(dot < 0 ? name : name.substring(0, dot));
   final folder = codes(parent);
@@ -41,9 +65,7 @@ Set<String> localMovieCodes(String name, String parent) {
 
 String? catalogMovieCode(CatalogItem item) {
   final explicit = item.movieCode ?? item.movieInfo?.fields['识别码'];
-  final values = movieCodeRanges(explicit ?? item.subtitle)
-      .map((e) => e.query)
-      .toSet();
+  final values = localMovieCodes(explicit ?? item.subtitle, '');
   return values.length == 1 ? values.single : null;
 }
 
@@ -110,11 +132,16 @@ class LocalVideo {
 /// Observe the established session without starting login verification in guest mode.
 final localMediaOwnerProvider = Provider<String?>((ref) {
   final auth = ref.watch(authRepositoryProvider);
-  if (auth == null) return null;
   void changed() => ref.invalidateSelf();
-  auth.addListener(changed);
-  ref.onDispose(() => auth.removeListener(changed));
-  return auth.verified ? auth.user?.owner : null;
+  auth?.addListener(changed);
+  ref.onDispose(() => auth?.removeListener(changed));
+  final supplement = ref.watch(supplementSessionProvider);
+  ref.watch(supplementStatusProvider);
+  return auth?.verified == true
+      ? auth!.user?.owner
+      : supplement?.available == true
+      ? supplement?.owner
+      : null;
 });
 
 final localMediaPlatformProvider = Provider(
@@ -181,6 +208,12 @@ class LocalMediaPlatform {
   );
   Future<double> brightness() async =>
       (await channel.invokeMethod<num>('getBrightness'))?.toDouble() ?? .5;
+  bool get supportsSystemVolume =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  Future<double> volume() async =>
+      (await channel.invokeMethod<num>('getSystemVolume'))!.toDouble();
+  Future<double> setVolume(double value) async =>
+      (await channel.invokeMethod<num>('setSystemVolume', value))!.toDouble();
   Future<void> setBrightness(double value) =>
       channel.invokeMethod('setBrightness', value);
   Future<void> resetBrightness() => channel.invokeMethod('resetBrightness');
@@ -282,6 +315,7 @@ class LocalMediaRepository extends ChangeNotifier {
   final LocalMediaPlatform platform;
   List<MediaDirectory> directories = const [];
   List<LocalVideo> videos = const [];
+  Map<String, Map<String, CatalogItem>> matches = const {};
   bool loaded = false, _disposed = false;
   Future<void>? _loading;
   Future<void> _pending = Future.value();
@@ -304,6 +338,31 @@ class LocalMediaRepository extends ChangeNotifier {
       videos = (map['videos'] as List)
           .map((e) => LocalVideo.fromJson(e))
           .toList();
+      final restored = <String, Map<String, CatalogItem>>{};
+      for (final owner
+          in (map['matches'] is Map ? map['matches'] as Map : const {})
+              .entries) {
+        if (owner.key is! String ||
+            !_validOwner(owner.key) ||
+            owner.value is! Map) {
+          continue;
+        }
+        final items = <String, CatalogItem>{};
+        for (final entry in (owner.value as Map).entries) {
+          try {
+            final item = CacheSnapshots.decodeItem(entry.value);
+            if (item.id == entry.key &&
+                item.kind == ContentKind.movie &&
+                _validBinding(owner.key, item.id)) {
+              items[item.id] = _summary(item);
+            }
+          } on Object {
+            // A bad optional summary must not discard files or bindings.
+          }
+        }
+        restored[owner.key] = Map.unmodifiable(items);
+      }
+      matches = Map.unmodifiable(restored);
     }
     loaded = true;
     _changed();
@@ -315,16 +374,42 @@ class LocalMediaRepository extends ChangeNotifier {
     return next;
   }
 
-  Future<void> _save(List<MediaDirectory> roots, List<LocalVideo> files) async {
+  Future<void> _save(
+    List<MediaDirectory> roots,
+    List<LocalVideo> files, {
+    Map<String, Map<String, CatalogItem>>? profiles,
+  }) async {
+    final used = <String, Set<String>>{};
+    for (final file in files) {
+      for (final entry in file.bindings.entries) {
+        used.putIfAbsent(entry.key, () => <String>{}).add(entry.value);
+      }
+    }
+    final kept = {
+      for (final owner in (profiles ?? matches).entries)
+        if (used.containsKey(owner.key))
+          owner.key: Map<String, CatalogItem>.unmodifiable({
+            for (final entry in owner.value.entries)
+              if (used[owner.key]!.contains(entry.key)) entry.key: entry.value,
+          }),
+    };
     await store.writeRecord(
       _key,
       jsonEncode({
         'directories': roots.map((e) => e.toJson()).toList(),
         'videos': files.map((e) => e.toJson()).toList(),
+        'matches': {
+          for (final owner in kept.entries)
+            owner.key: {
+              for (final entry in owner.value.entries)
+                entry.key: CacheSnapshots.item(entry.value),
+            },
+        },
       }),
     );
     directories = List.unmodifiable(roots);
     videos = List.unmodifiable(files);
+    matches = Map.unmodifiable(kept);
     _changed();
   }
 
@@ -364,17 +449,32 @@ class LocalMediaRepository extends ChangeNotifier {
     // Forget only the permission; never delete the user's files.
     await platform.forget(directory);
   });
+  Future<void> removeMissing(Set<String> ids) => _write(() async {
+    await load();
+    await _save(directories, [
+      for (final video in videos)
+        if (!ids.contains(video.id) || video.available) video,
+    ]);
+  });
+
   Future<void> bind(
     String id,
     String owner,
     String? movie, {
     bool Function()? isCurrent,
+    CatalogItem? summary,
   }) => _write(() async {
     await load();
     if (isCurrent != null && !isCurrent()) return;
-    if (!owner.startsWith('javbus:user:') ||
-        (movie != null && !movie.startsWith('javbus:movie:'))) {
+    if (!_validOwner(owner) ||
+        (movie != null && !_validBinding(owner, movie)) ||
+        (summary != null &&
+            (summary.id != movie || summary.kind != ContentKind.movie))) {
       throw ArgumentError('无效的影片关联');
+    }
+    final profiles = {...matches};
+    if (summary != null) {
+      profiles[owner] = {...?profiles[owner], summary.id: _summary(summary)};
     }
     await _save(directories, [
       for (final video in videos)
@@ -387,8 +487,28 @@ class LocalMediaRepository extends ChangeNotifier {
               owner: ?movie,
             },
           ),
-    ]);
+    ], profiles: profiles);
   });
+  static bool _validOwner(String owner) =>
+      RegExp(r'^(?:javbus|javdb):user:[A-Za-z0-9_-]+$').hasMatch(owner);
+  static bool _validBinding(String owner, String id) => RegExp(
+    owner.startsWith('javdb:')
+        ? r'^javdb:movie:[A-Za-z0-9_-]+$'
+        : r'^(?:javbus|javdb):movie:[A-Za-z0-9_-]+$',
+  ).hasMatch(id);
+  static CatalogItem _summary(CatalogItem item) => CatalogItem(
+    id: item.id,
+    kind: ContentKind.movie,
+    title: item.title,
+    subtitle: item.subtitle,
+    body: '',
+    pageUrl: item.pageUrl,
+    coverUrl: item.coverUrl,
+    movieCode: catalogMovieCode(item) ?? item.movieCode,
+    movieSource: localMovieSource(item),
+    releaseDate: item.releaseDate,
+    resourceTags: item.resourceTags,
+  );
   List<LocalVideo> forMovie(String owner, String movie) =>
       videos.where((v) => v.bindings[owner] == movie).toList();
   Future<Duration> position(LocalVideo video) async {
@@ -410,3 +530,12 @@ class LocalMediaRepository extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Only station metadata proves classification; file names are not consulted.
+MovieSource? localMovieSource(CatalogItem item) =>
+    item.movieSource ??
+    (RegExp(r'^FC2[-_ ]', caseSensitive: false).hasMatch(item.movieCode ?? '')
+        ? MovieSource.fc2
+        : item.isRemoteMovie
+        ? MovieSource.regular
+        : null);
