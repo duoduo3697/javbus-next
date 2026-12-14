@@ -131,6 +131,14 @@ class _GuestHomeState extends State<_GuestHome>
   Widget build(BuildContext context) => PageFrame(
     title: '影视',
     actions: [
+      Consumer(
+        builder: (context, ref, _) => ref.watch(supplementAvailableProvider)
+            ? TextButton(
+                onPressed: () => context.push('/fc2'),
+                child: const Text('FC2'),
+              )
+            : const SizedBox.shrink(),
+      ),
       if (MediaQuery.sizeOf(context).height <= 500)
         IconButton(
           tooltip: '搜索电影、演员',

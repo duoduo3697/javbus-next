@@ -3,245 +3,195 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../shared/data/platform_actions.dart';
+import '../profile/profile_widgets.dart' show inform;
 import 'local_player_controls.dart';
 import 'local_media_repository.dart';
+import 'local_playback_session.dart';
 
-Future<void> playLocalVideo(BuildContext context, LocalVideo video) =>
-    Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(builder: (_) => LocalPlayerPage(video: video)),
-    );
+Future<void> playLocalVideo(
+  BuildContext context,
+  LocalVideo video, {
+  List<LocalVideo>? playlist,
+}) => Navigator.of(context, rootNavigator: true).push(
+  MaterialPageRoute<void>(
+    builder: (_) => LocalPlayerPage(video: video, playlist: playlist),
+  ),
+);
 
 class LocalPlayerPage extends ConsumerStatefulWidget {
-  const LocalPlayerPage({super.key, required this.video});
+  const LocalPlayerPage({super.key, required this.video, this.playlist});
   final LocalVideo video;
+  final List<LocalVideo>? playlist;
   @override
   ConsumerState<LocalPlayerPage> createState() => _LocalPlayerPageState();
 }
 
-class _LocalPlayerPageState extends ConsumerState<LocalPlayerPage>
-    with WidgetsBindingObserver {
-  Player? player;
-  VideoController? controller;
-  late final repository = ref.read(localMediaProvider);
-  late final platform = ref.read(localMediaPlatformProvider);
-  final subscriptions = <StreamSubscription<dynamic>>[];
-  final leases = <String>[];
-  String? error;
-  bool ready = false;
-  DateTime? lastSave;
-  double initialBrightness = .5;
-
+class _LocalPlayerPageState extends ConsumerState<LocalPlayerPage> {
+  late final session = ref.read(localPlaybackProvider);
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_open());
-  }
-
-  Future<void> _open() async {
-    try {
-      final access = await platform.open(widget.video);
-      if (!mounted) {
-        await platform.close(access.lease);
-        return;
-      }
-      leases.add(access.lease);
-      final position = await repository.position(widget.video);
-      if (!mounted) return;
-      initialBrightness = await platform.brightness();
-      if (!mounted) return;
-      MediaKit.ensureInitialized();
-      final value = player = Player();
-      platform.onPlaybackPause(
-        () => unawaited(value.pause()),
-        onUnavailable: (message) {
-          if (mounted) setState(() => error = message);
-        },
-      );
-      subscriptions.add(
-        value.stream.playing.listen((playing) async {
-          try {
-            if (playing) {
-              final granted = await platform.requestPlaybackFocus();
-              if (!mounted) return;
-              if (!granted) await value.pause();
-            } else {
-              await platform.releasePlaybackFocus();
-            }
-          } catch (_) {
-            if (mounted) unawaited(value.pause());
-          }
-        }),
-      );
-      controller = VideoController(value);
-      subscriptions.add(
-        value.stream.error.listen((_) {
-          if (mounted) setState(() => error = '播放失败，文件可能不可读或格式不受支持');
-        }),
-      );
-      subscriptions.add(
-        value.stream.position.listen((position) {
-          if (!ready || position <= Duration.zero) return;
-          final now = DateTime.now();
-          if (lastSave == null || now.difference(lastSave!).inSeconds >= 5) {
-            lastSave = now;
-            unawaited(
-              repository.savePosition(widget.video, position).catchError((
-                Object _,
-              ) {
-                if (mounted) setState(() => error = '播放进度未保存，请检查本机存储空间');
-              }),
-            );
-          }
-        }),
-      );
-      await value.open(Media(access.uri, start: position));
-      if (mounted) setState(() => ready = true);
-    } catch (e) {
-      if (mounted) {
-        setState(
-          () => error = e is PlatformException
-              ? e.message ?? '无法读取文件，请重新授权目录'
-              : '无法启动播放器，请确认文件仍存在且已下载到本机',
-        );
-      }
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
-      unawaited(player?.pause());
-      unawaited(platform.resetBrightness().catchError((Object _) {}));
-    }
+    unawaited(session.start(widget.video, widget.playlist));
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    for (final subscription in subscriptions) {
-      unawaited(subscription.cancel());
-    }
-    platform.onPlaybackPause(null);
-    final value = player;
-    final position = value?.state.completed == true
-        ? Duration.zero
-        : value?.state.position;
-    unawaited(() async {
-      try {
-        if (ready && position != null) {
-          await repository.savePosition(widget.video, position);
-        }
-      } catch (_) {
-        /* Earlier periodic saves remain available. */
-      }
-      try {
-        await value?.dispose();
-      } finally {
-        try {
-          await platform.resetBrightness();
-        } catch (_) {
-          /* Host may be closing. */
-        }
-        try {
-          await platform.releasePlaybackFocus();
-        } catch (_) {
-          /* Host may be closing. */
-        }
-        for (final lease in leases) {
-          try {
-            await platform.close(lease);
-          } catch (_) {
-            /* Host may be closing. */
-          }
-        }
-      }
-    }());
+    if (!session.background) unawaited(session.stop());
+    unawaited(session.platform.resetBrightness().catchError((Object _) {}));
     super.dispose();
   }
 
-  Future<void> _externalSubtitle() async {
-    final subtitle = await platform.pickSubtitle();
-    if (subtitle == null) return;
-    if (!mounted) {
-      await platform.close(subtitle.lease);
-      return;
+  Future<void> _capture() async {
+    try {
+      final actions = ref.read(platformActionsProvider);
+      final bytes = await session.capture();
+      await actions.saveImage(bytes);
+      if (mounted) inform(context, '画面已保存到相册');
+    } catch (_) {
+      if (mounted) inform(context, '截图未保存，请检查当前画面或相册权限后重试');
     }
-    leases.add(subtitle.lease);
-    await player!.setSubtitleTrack(SubtitleTrack.uri(subtitle.uri));
   }
 
   @override
-  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.light.copyWith(
-      statusBarColor: Colors.transparent,
-      systemNavigationBarColor: Colors.black,
-    ),
-    child: Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (controller != null)
-              Video(
-                controller: controller!,
-                resumeUponEnteringForegroundMode: false,
-                controls: (state) => LocalPlayerControls(
-                  video: state,
-                  player: player!,
-                  name: widget.video.name,
-                  initialBrightness: initialBrightness,
-                  onBrightness: (value) => unawaited(
-                    platform.setBrightness(value).catchError((Object _) {}),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) => AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.black,
+      ),
+      child: PopScope(
+        canPop: !session.locked,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: SafeArea(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (session.controller != null && session.current != null)
+                  Video(
+                    controller: session.controller!,
+                    onExitFullscreen: () async {
+                      if (!session.locked) await defaultExitNativeFullscreen();
+                    },
+                    pauseUponEnteringBackgroundMode: false,
+                    resumeUponEnteringForegroundMode: false,
+                    controls: (state) => LocalPlayerControls(
+                      video: state,
+                      player: session.player!,
+                      name: session.current!.name,
+                      initialBrightness: session.initialBrightness,
+                      readVolume: session.platform.supportsSystemVolume
+                          ? session.platform.volume
+                          : null,
+                      writeVolume: session.platform.setVolume,
+                      onBrightness: (v) => unawaited(
+                        session.platform
+                            .setBrightness(v)
+                            .catchError((Object _) {}),
+                      ),
+                      onBrightnessReset: () => unawaited(
+                        session.platform.resetBrightness().catchError(
+                          (Object _) {},
+                        ),
+                      ),
+                      onExternalSubtitle: session.externalSubtitle,
+                      onError: () {
+                        if (mounted) inform(context, '播放操作未完成，请重试');
+                      },
+                      session: session,
+                      onScreenshot: _capture,
+                    ),
+                  )
+                else if (session.loading)
+                  const Center(
+                    child: CircularProgressIndicator(color: Colors.white),
+                  )
+                else if (session.error == null)
+                  const Center(
+                    child: Text('播放已停止', style: TextStyle(color: Colors.white)),
                   ),
-                  onBrightnessReset: () => unawaited(
-                    platform.resetBrightness().catchError((Object _) {}),
+                if (session.controller == null)
+                  Align(
+                    alignment: Alignment.topLeft,
+                    child: IconButton(
+                      tooltip: '返回',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                    ),
                   ),
-                  onExternalSubtitle: _externalSubtitle,
-                  onError: () {
-                    if (mounted) setState(() => error = '播放设置未完成，请重试');
-                  },
-                ),
-              )
-            else if (error == null)
-              const Center(
-                child: CircularProgressIndicator(color: Colors.white),
-              ),
-            if (controller == null)
-              Align(
-                alignment: Alignment.topLeft,
-                child: IconButton(
-                  tooltip: '返回',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.arrow_back, color: Colors.white),
-                ),
-              ),
-            if (error != null)
-              Align(
-                alignment: controller == null
-                    ? Alignment.center
-                    : Alignment.topCenter,
-                child: Padding(
-                  padding: const EdgeInsets.all(56),
-                  child: ColoredBox(
-                    color: Colors.black54,
+                if (session.error != null && !session.locked)
+                  Align(
+                    alignment: session.controller == null
+                        ? Alignment.center
+                        : Alignment.topCenter,
                     child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        error!,
-                        style: const TextStyle(color: Colors.white),
+                      padding: const EdgeInsets.all(56),
+                      child: ColoredBox(
+                        color: Colors.black54,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Text(
+                            session.error!,
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     ),
   );
+}
+
+/// Return to a session that remains alive after its player route is closed.
+class LocalPlaybackBanner extends ConsumerWidget {
+  const LocalPlaybackBanner({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(localPlaybackProvider);
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final file = session.current;
+        if (!session.background || file == null) return const SizedBox.shrink();
+        return ListTile(
+          leading: const Icon(Icons.headphones),
+          title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: const Text('后台播放 · 点击返回播放器'),
+          onTap: () => unawaited(playLocalVideo(context, file)),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: session.player?.state.playing == true ? '暂停' : '继续播放',
+                onPressed: () => unawaited(
+                  session.player?.state.playing == true
+                      ? session.pause()
+                      : session.play(),
+                ),
+                icon: Icon(
+                  session.player?.state.playing == true
+                      ? Icons.pause
+                      : Icons.play_arrow,
+                ),
+              ),
+              IconButton(
+                tooltip: '停止播放',
+                onPressed: () => unawaited(session.stop()),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }

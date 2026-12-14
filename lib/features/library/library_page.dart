@@ -10,48 +10,119 @@ import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import 'genre_controller.dart';
-import 'maker_follow_widgets.dart';
+import '../javdb/browse_page.dart';
+import '../javdb/supplement_state.dart';
 import 'library_filter_sheet.dart';
+import '../javdb/discovery_page.dart';
+import 'maker_follow_widgets.dart';
 
-class LibraryPage extends StatelessWidget {
+class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key});
   @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: 3,
-    child: Builder(
-      builder: (context) => Column(
-        children: [
-          AnimatedBuilder(
-            animation: DefaultTabController.of(context),
-            builder: (context, _) => ModuleHeader(
-              tabs: const ['影片', '类型', '演员'],
-              leading: DefaultTabController.of(context).index == 0
-                  ? const LibraryFilterButton()
-                  : null,
-              onSearch: () => context.push(
-                DefaultTabController.of(context).index == 2
-                    ? '/search?kind=actress'
-                    : '/search',
-              ),
+  ConsumerState<LibraryPage> createState() => _LibraryPageState();
+}
+
+enum _LibraryTab { discovery, censored, fc2, anime, genres, actors }
+
+class _LibraryPageState extends ConsumerState<LibraryPage>
+    with TickerProviderStateMixin {
+  TabController? controller;
+  List<_LibraryTab> visible = [];
+  final visited = <_LibraryTab>{};
+  static const labels = ['发现', '有码', 'FC2', '动漫', '类型', '演员'];
+  _LibraryTab get selected => visible[controller!.index];
+  void changed() {
+    if (mounted) setState(() => visited.add(selected));
+  }
+
+  @override
+  void dispose() {
+    controller?.removeListener(changed);
+    controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final available = ref.watch(supplementAvailableProvider);
+    final next = available
+        ? _LibraryTab.values
+        : [_LibraryTab.censored, _LibraryTab.genres, _LibraryTab.actors];
+    if (controller == null || next.length != visible.length) {
+      final previous = controller == null ? null : selected;
+      controller?.removeListener(changed);
+      controller?.dispose();
+      visible = next;
+      final index = previous == null
+          ? 0
+          : next.contains(previous)
+          ? next.indexOf(previous)
+          : next.indexOf(_LibraryTab.censored);
+      controller = TabController(
+        length: next.length,
+        vsync: this,
+        initialIndex: index,
+      )..addListener(changed);
+      visited.add(selected);
+      if (!available) visited.removeWhere((v) => !next.contains(v));
+    }
+    return Column(
+      children: [
+        ModuleHeader(
+          controller: controller,
+          scrollHints: true,
+          tabs: [for (final tab in visible) labels[tab.index]],
+          leading: switch (selected) {
+            _LibraryTab.censored => const LibraryFilterButton(
+              onlyRegular: true,
             ),
-          ),
-          Expanded(
-            child: TabBarView(
-              children: const [
-                MakerLibraryFeed(key: PageStorageKey('movies')),
-                _Genres(),
-                ContentFeed(
-                  key: PageStorageKey('actresses'),
-                  query: FeedQuery(ContentKind.actress),
-                  emptyMessage: '暂时没有演员资料',
+            _LibraryTab.discovery => const DiscoveryFilterButton(),
+            _LibraryTab.fc2 => const BrowseFilterButton(zone: 3),
+            _LibraryTab.anime => const BrowseFilterButton(zone: 4),
+            _ => null,
+          },
+          onSearch: () => context.push(switch (selected) {
+            _LibraryTab.actors => '/search?kind=actress',
+            _LibraryTab.fc2 => '/search?source=fc2',
+            _LibraryTab.anime => '/search?source=anime',
+            _ => '/search?source=regular',
+          }),
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: controller,
+            children: [
+              for (final tab in visible)
+                KeyedSubtree(
+                  key: ValueKey(tab),
+                  child: !visited.contains(tab)
+                      ? const SizedBox.shrink()
+                      : switch (tab) {
+                          _LibraryTab.discovery => const DiscoveryFeed(),
+                          _LibraryTab.censored => const MakerLibraryFeed(
+                            key: PageStorageKey('movies'),
+                            onlyRegular: true,
+                          ),
+                          _LibraryTab.fc2 => const SupplementBrowseFeed(
+                            zone: 3,
+                          ),
+                          _LibraryTab.anime => const SupplementBrowseFeed(
+                            zone: 4,
+                          ),
+                          _LibraryTab.genres => const _Genres(),
+                          _LibraryTab.actors => const ContentFeed(
+                            key: PageStorageKey('actresses'),
+                            query: FeedQuery(ContentKind.actress),
+                            emptyMessage: '暂时没有演员资料',
+                          ),
+                        },
                 ),
-              ],
-            ),
+            ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      ],
+    );
+  }
 }
 
 class _Genres extends ConsumerStatefulWidget {
@@ -183,7 +254,7 @@ class _GenresState extends ConsumerState<_Genres>
   }
 }
 
-class MovieCollectionPage extends StatelessWidget {
+class MovieCollectionPage extends ConsumerWidget {
   const MovieCollectionPage({
     super.key,
     required this.filter,
@@ -194,7 +265,7 @@ class MovieCollectionPage extends StatelessWidget {
   final String? title;
   final String emptyMessage;
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
     appBar: AppBar(
       title: Text(
         title ??
@@ -208,6 +279,12 @@ class MovieCollectionPage extends StatelessWidget {
     body: ContentFeed(
       key: ValueKey('collection:$filter'),
       query: FeedQuery(ContentKind.movie, filter: filter),
+      fixedMovieRange: filter.startsWith('javdb:')
+          ? ref.watch(fc2MovieRangeProvider)
+          : null,
+      movieControls: filter.startsWith('javdb:')
+          ? const MovieRangeSelect(source: MovieSource.fc2)
+          : null,
       groupMoviesByDate:
           filter.startsWith('javbus:studio:') ||
           filter.startsWith('javbus:label:') ||

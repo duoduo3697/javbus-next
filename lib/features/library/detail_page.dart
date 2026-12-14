@@ -10,6 +10,7 @@ import '../../shared/widgets/content_widgets.dart';
 import '../profile/profile_repository.dart';
 import 'movie_detail.dart';
 import 'actress_detail.dart';
+import '../javdb/supplement_favorite_button.dart';
 
 class DetailPage extends ConsumerStatefulWidget {
   const DetailPage({super.key, required this.id});
@@ -30,6 +31,9 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         await (repo as CatalogSnapshots).refreshDetail(id);
       }
       if (mounted && widget.id == id) ref.invalidate(catalogDetailProvider(id));
+      if (mounted && id.startsWith('javdb:movie:')) {
+        ref.invalidate(supplementFavoriteProvider(id));
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)

@@ -82,7 +82,7 @@ void main() {
           )
           .position
           .pixels;
-      for (final tab in ['类型', '演员', '影片', '演员', '类型', '影片']) {
+      for (final tab in ['类型', '演员', '有码', '演员', '类型', '有码']) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
       }
@@ -174,7 +174,7 @@ void main() {
       ); // Secondary route hides the bottom bar.
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('影片'));
+      await tester.tap(find.text('有码'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ItemCard).first);
       await tester.pumpAndSettle();

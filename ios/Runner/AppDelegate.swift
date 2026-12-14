@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import UniformTypeIdentifiers
 import AVFoundation
+import Photos
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -26,6 +27,25 @@ import AVFoundation
         }
       FlutterMethodChannel(name: "io.github.jnext/actions", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in
+          if call.method == "saveImage" {
+            guard let data = call.arguments as? FlutterStandardTypedData,
+                  data.data.count <= 16 * 1024 * 1024,
+                  let image = UIImage(data: data.data) else {
+              result(FlutterError(code: "invalid_image", message: "无法读取截图", details: nil)); return
+            }
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+              guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async { result(FlutterError(code: "photo_denied", message: "请允许保存图片到相册后重试", details: nil)) }; return
+              }
+              PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: image) }) { success, error in
+                DispatchQueue.main.async {
+                  if success { result(nil) }
+                  else { result(FlutterError(code: "save_failed", message: "截图未能保存，请检查相册权限和存储空间", details: nil)) }
+                }
+              }
+            }
+            return
+          }
           if call.method == "cacheBytes" { result(0); return }
           if call.method == "clearCache" { result(nil); return }
           guard call.method == "cacheDirectory" else {

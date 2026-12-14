@@ -23,7 +23,7 @@ import java.security.MessageDigest
 import android.media.ExifInterface
 import android.graphics.Matrix
 import java.io.ByteArrayInputStream
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -61,10 +61,18 @@ private fun validDownloadLink(link: String, magnetOnly: Boolean): Boolean {
     } catch (_: Exception) { false }
 }
 
-class MainActivity : FlutterActivity() {
+class MainActivity : AudioServiceActivity() {
+    companion object {
+        private var sharedLocalMedia: LocalMediaDocuments? = null
+        private var mediaEngine: FlutterEngine? = null
+        private var launchReadyEngine: FlutterEngine? = null
+    }
     private val writer by lazy { Executors.newSingleThreadExecutor() }
     private val zipDocuments by lazy { ZipDocuments(this, writer) }
-    private val localMedia by lazy { LocalMediaDocuments(this, writer) }
+    private val localMedia by lazy {
+        (sharedLocalMedia ?: LocalMediaDocuments(this, writer).also { sharedLocalMedia = it }).also { it.attach(this) }
+    }
+    private var actionsChannel: MethodChannel? = null
     private var pendingSave: Pair<ByteArray, MethodChannel.Result>? = null
     private var pendingPicker: MethodChannel.Result? = null
     private var activityVisible = false
@@ -73,6 +81,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (launchContentReady) {
+            if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
+            return
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             splashScreen.setOnExitAnimationListener { screen ->
                 if (!activityVisible) {
@@ -136,7 +148,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        localMedia.dispose()
+        localMedia.detach(this)
+        actionsChannel?.setMethodCallHandler(null)
         finishLaunchTransition()
         super.onDestroy()
     }
@@ -192,14 +205,30 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        launchContentReady = launchReadyEngine === engine
+        if (mediaEngine !== engine) {
+            mediaEngine = engine
+            engine.addEngineLifecycleListener(object : FlutterEngine.EngineLifecycleListener {
+                override fun onPreEngineRestart() { launchReadyEngine = null }
+                override fun onEngineWillDestroy() {
+                    sharedLocalMedia?.dispose()
+                    sharedLocalMedia = null
+                    mediaEngine = null
+                    launchReadyEngine = null
+                }
+            })
+        }
         val mediaChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.jnext/local-media")
-        localMedia.attach(mediaChannel)
-        mediaChannel.setMethodCallHandler { call, result -> localMedia.handle(call, result) }
-        MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.jnext/actions")
-            .setMethodCallHandler { call, result ->
+        val documents = localMedia
+        documents.attach(mediaChannel)
+        mediaChannel.setMethodCallHandler { call, result -> documents.handle(call, result) }
+        val actionChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.jnext/actions")
+        actionsChannel = actionChannel
+        actionChannel.setMethodCallHandler { call, result ->
                 if (zipDocuments.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "launchReady" -> {
+                        launchReadyEngine = engine
                         launchContentReady = true
                         launchTransition?.contentReady()
                         result.success(null)

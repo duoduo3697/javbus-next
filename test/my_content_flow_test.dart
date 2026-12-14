@@ -71,7 +71,7 @@ void main() {
   );
   for (final size in [const Size(412, 892), const Size(1280, 800)]) {
     testWidgets(
-      'My films opens its filter only on repeat and resets after other tabs at $size',
+      'My films opens its filter only on repeat and remembers its choice across tabs at $size',
       (tester) async {
         final f = MyContentFixture()..emptyLists = true;
         await f.initialize();
@@ -91,7 +91,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(films);
         await tester.pumpAndSettle();
-        expect(find.text('已匹配 · 0 部影片'), findsOneWidget);
+        expect(find.text('未匹配 · 0 个文件'), findsOneWidget);
         await tester.tap(find.text('目录管理'));
         await tester.pumpAndSettle();
         expect(find.byTooltip('添加目录'), findsOneWidget);

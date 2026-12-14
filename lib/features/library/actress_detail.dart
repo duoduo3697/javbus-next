@@ -1,21 +1,23 @@
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../javdb/supplement_state.dart';
 
-class ActressDetail extends StatefulWidget {
+class ActressDetail extends ConsumerStatefulWidget {
   const ActressDetail({super.key, required this.item, this.onRefresh});
   final CatalogItem item;
   final VoidCallback? onRefresh;
   @override
-  State<ActressDetail> createState() => _ActressDetailState();
+  ConsumerState<ActressDetail> createState() => _ActressDetailState();
 }
 
-class _ActressDetailState extends State<ActressDetail> {
+class _ActressDetailState extends ConsumerState<ActressDetail> {
   // Reparent the same feed when rotating, retaining loaded works and pagination.
   var worksKey = GlobalKey();
   @override
@@ -47,13 +49,15 @@ class _ActressDetailState extends State<ActressDetail> {
           final wide = constraints.maxWidth >= 840 * math.max(1, scale);
           final works = ContentFeed(
             key: worksKey,
-            groupMoviesByDate: true,
             query: FeedQuery(ContentKind.movie, filter: item.id),
+            fixedMovieRange: item.id.startsWith('javdb:')
+                ? ref.watch(fc2MovieRangeProvider)
+                : null,
             initialPage: item.actressInfo?.firstWorks,
             initialError: item.actressInfo?.worksError,
             initialMovieRange: item.actressInfo?.worksRange ?? MovieRange.all,
             emptyMessage: '暂时没有可见作品',
-            movieControls: const Padding(
+            movieControls: Padding(
               padding: EdgeInsets.fromLTRB(16, 20, 16, 8),
               child: OverflowBar(
                 alignment: MainAxisAlignment.spaceBetween,
@@ -65,7 +69,12 @@ class _ActressDetailState extends State<ActressDetail> {
                     key: ValueKey('actor-works-heading'),
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                   ),
-                  MovieRangeSelect(compact: true),
+                  MovieRangeSelect(
+                    compact: true,
+                    source: item.id.startsWith('javdb:')
+                        ? MovieSource.fc2
+                        : MovieSource.regular,
+                  ),
                 ],
               ),
             ),

@@ -16,6 +16,10 @@ import 'app_menu.dart';
 import '../../features/forum/forum_images.dart';
 import '../../features/profile/profile_repository.dart';
 import '../../features/library/movie_date_groups.dart';
+import '../../features/javdb/supplement_favorite_button.dart';
+import 'favorite_icon.dart';
+import '../data/catalog_source.dart';
+import '../../features/javdb/supplement_state.dart';
 
 abstract final class AppLayout {
   static const splitWidth = 840.0;
@@ -32,12 +36,18 @@ class ModuleHeader extends StatelessWidget {
     this.leading,
     this.onTabTap,
     this.onSearch,
+    this.scrollHints = false,
+    this.showSearch = true,
+    this.tabsKey,
   });
   final List<String> tabs;
   final TabController? controller;
   final Widget? leading;
   final ValueChanged<int>? onTabTap;
   final VoidCallback? onSearch;
+  final bool scrollHints;
+  final bool showSearch;
+  final Key? tabsKey;
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 60,
@@ -46,32 +56,89 @@ class ModuleHeader extends StatelessWidget {
         // Match the search slot so the tabs center on the whole header.
         SizedBox(width: 56, child: leading),
         Expanded(
-          child: TabBar(
-            controller: controller,
-            onTap: onTabTap,
-            isScrollable: true,
-            tabAlignment: TabAlignment.center,
-            tabs: [for (final tab in tabs) Tab(text: tab)],
+          child: _ModuleTabs(
+            scrollHints: scrollHints,
+            child: TabBar(
+              key: tabsKey,
+              controller: controller,
+              onTap: onTabTap,
+              isScrollable: true,
+              tabAlignment: TabAlignment.center,
+              tabs: [for (final tab in tabs) Tab(text: tab)],
+            ),
           ),
         ),
         SizedBox(
           width: 56,
-          child: Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: IconButton(
-              tooltip: '搜索',
-              onPressed: onSearch ?? () => context.push('/search'),
-              icon: const Icon(
-                FLucideIcons.search,
-                size: 24,
-                semanticLabel: '搜索',
-              ),
-            ),
-          ),
+          child: !showSearch
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: IconButton(
+                    tooltip: '搜索',
+                    onPressed: onSearch ?? () => context.push('/search'),
+                    icon: const Icon(
+                      FLucideIcons.search,
+                      size: 24,
+                      semanticLabel: '搜索',
+                    ),
+                  ),
+                ),
         ),
       ],
     ),
   );
+}
+
+class _ModuleTabs extends StatefulWidget {
+  const _ModuleTabs({required this.child, required this.scrollHints});
+  final Widget child;
+  final bool scrollHints;
+  @override
+  State<_ModuleTabs> createState() => _ModuleTabsState();
+}
+
+class _ModuleTabsState extends State<_ModuleTabs> {
+  bool before = false, after = false;
+  void update(ScrollMetrics metrics) {
+    if (metrics.axis != Axis.horizontal) return;
+    final left = metrics.extentBefore > 1, right = metrics.extentAfter > 1;
+    if (left != before || right != after) {
+      setState(() {
+        before = left;
+        after = right;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => !widget.scrollHints
+      ? widget.child
+      : NotificationListener<ScrollMetricsNotification>(
+          onNotification: (n) {
+            update(n.metrics);
+            return false;
+          },
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              update(n.metrics);
+              return false;
+            },
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => LinearGradient(
+                stops: const [0, .06, .94, 1],
+                colors: [
+                  before ? Colors.transparent : Colors.white,
+                  Colors.white,
+                  Colors.white,
+                  after ? Colors.transparent : Colors.white,
+                ],
+              ).createShader(r),
+              child: widget.child,
+            ),
+          ),
+        );
 }
 
 class StatusView extends StatelessWidget {
@@ -132,22 +199,28 @@ void openVendor(
   '/vendor/${Uri.encodeComponent(vendor.id)}?title=${Uri.encodeQueryComponent('$role · ${vendor.name}')}',
 );
 
-class ItemCard extends StatelessWidget {
+class ItemCard extends ConsumerWidget {
   const ItemCard({
     super.key,
     required this.item,
     this.onTap,
     this.showReleaseDate = true,
+    this.sourceId,
   });
   final CatalogItem item;
+  final String? sourceId;
   final VoidCallback? onTap;
   final bool showReleaseDate;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final actor = item.kind == ContentKind.actress;
+    final source = ref.watch(supplementAvailableProvider)
+        ? catalogSource(item.id)
+        : null;
     if (!actor) {
       return MovieCard(
         id: item.id,
+        sourceId: sourceId,
         title: item.displayTitle,
         code: item.movieCode,
         date: item.releaseDate,
@@ -223,6 +296,10 @@ class ItemCard extends StatelessWidget {
                 height: actor ? 1.3 : null,
               ),
             ),
+            if (actor && source != null) ...[
+              const SizedBox(height: 4),
+              ContentTag.resource(label: source, compact: true),
+            ],
             if (!actor) ...[
               const SizedBox(height: 4),
               Text(
@@ -255,13 +332,40 @@ class ItemCard extends StatelessWidget {
   }
 }
 
-class ItemGrid extends StatelessWidget {
-  const ItemGrid({super.key, required this.items, this.showReleaseDate = true});
+class ItemGrid extends ConsumerStatefulWidget {
+  const ItemGrid({
+    super.key,
+    required this.items,
+    this.showReleaseDate = true,
+    this.showRank = false,
+    this.onOpen,
+    this.badges = const {},
+    this.sourceIds = const {},
+  });
   final List<CatalogItem> items;
   final bool showReleaseDate;
+  final bool showRank;
+  final ValueChanged<CatalogItem>? onOpen;
+  final Map<String, String> badges;
+  final Map<String, String> sourceIds;
+  @override
+  ConsumerState<ItemGrid> createState() => _ItemGridState();
+}
+
+class _ItemGridState extends ConsumerState<ItemGrid> {
+  List<CatalogItem> get items => widget.items;
+  bool get showReleaseDate => widget.showReleaseDate;
+  bool get showRank => widget.showRank;
+  ValueChanged<CatalogItem>? get onOpen => widget.onOpen;
+  Map<String, String> get badges => widget.badges;
+  Object? metricsKey;
+  MovieGridMetrics? metrics;
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, constraints) {
+      final showSource =
+          ref.watch(supplementAvailableProvider) &&
+          items.any((item) => catalogSource(item.id) != null);
       final actors =
           items.isNotEmpty &&
           items.every((item) => item.kind == ContentKind.actress);
@@ -269,10 +373,63 @@ class ItemGrid extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         sliver: SliverGrid(
           delegate: SliverChildBuilderDelegate(
-            (context, index) => ItemCard(
-              key: ValueKey(items[index].id),
-              item: items[index],
-              showReleaseDate: showReleaseDate,
+            (context, index) => Stack(
+              children: [
+                ItemCard(
+                  key: ValueKey(items[index].id),
+                  item: items[index],
+                  sourceId: widget.sourceIds[items[index].id],
+                  showReleaseDate: showReleaseDate,
+                  onTap: onOpen == null ? null : () => onOpen!(items[index]),
+                ),
+                if (badges[items[index].id] case final label?)
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: context.theme.colors.background,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Text(
+                            label,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (showRank)
+                  Positioned(
+                    top: 4,
+                    left: 4,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: context.theme.colors.background,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            '${index + 1}',
+                            semanticsLabel: '第 ${index + 1} 名',
+                            style: TextStyle(
+                              color: context.theme.colors.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             childCount: items.length,
           ),
@@ -290,23 +447,43 @@ class ItemGrid extends StatelessWidget {
             crossAxisCount: columns,
             crossAxisSpacing: 16,
             mainAxisSpacing: 16,
-            mainAxisExtent: 90 + 44 * scale,
+            mainAxisExtent: 90 + (44 + (showSource ? 28 : 0)) * scale,
           ),
         );
       }
       return Consumer(
-        builder: (context, ref, _) => grid(
-          MovieGridMetrics(
-            context,
+        builder: (context, ref, _) {
+          final size = movieTablet(context)
+              ? ref.watch(movieCardSizeProvider)
+              : MovieCardSize.medium;
+          // One geometry result per data/layout revision, not per scroll offset.
+          final key = (
+            items,
+            items.length,
             constraints.crossAxisExtent,
-            movieTablet(context)
-                ? ref.watch(movieCardSizeProvider)
-                : MovieCardSize.medium,
-            hasCode: items.any((item) => item.movieCode?.isNotEmpty ?? false),
-            hasDate: items.any((item) => item.releaseDate?.isNotEmpty ?? false),
-            hasTags: items.any((item) => item.resourceTags.isNotEmpty),
-          ).delegate,
-        ),
+            MediaQuery.of(context),
+            Theme.of(context),
+            size,
+            showSource,
+          );
+          if (metricsKey != key) {
+            metricsKey = key;
+            metrics = MovieGridMetrics(
+              context,
+              constraints.crossAxisExtent,
+              size,
+              hasCode: items.any((item) => item.movieCode?.isNotEmpty ?? false),
+              hasDate: items.any(
+                (item) => item.releaseDate?.isNotEmpty ?? false,
+              ),
+              hasTags:
+                  showSource ||
+                  items.any((item) => item.resourceTags.isNotEmpty),
+              codes: items.map((item) => item.movieCode ?? ''),
+            );
+          }
+          return grid(metrics!.delegate);
+        },
       );
     },
   );
@@ -328,10 +505,14 @@ class ContentFeed extends ConsumerStatefulWidget {
     this.submission = 0,
     this.groupMoviesByDate = false,
     this.initialMovieRange = MovieRange.all,
+    this.fixedMovieRange,
+    this.showRank = false,
   });
   final FeedQuery query;
   final bool groupMoviesByDate;
   final MovieRange initialMovieRange;
+  final MovieRange? fixedMovieRange;
+  final bool showRank;
   final ValueChanged<CatalogItem>? onPost;
   final String? selectedId;
   final List<Widget> headerSlivers;
@@ -362,6 +543,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
           order: widget.query.order,
           pinnedOnly: widget.query.pinnedOnly,
           movieRange: movieRange,
+          movieSource: widget.query.movieSource,
         );
   @override
   void didUpdateWidget(ContentFeed oldWidget) {
@@ -383,7 +565,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   void initState() {
     super.initState();
     movieRange = widget.query.kind == ContentKind.movie
-        ? ref.read(movieRangeProvider)
+        ? widget.fixedMovieRange ?? ref.read(movieRangeProvider)
         : MovieRange.all;
     final useInitial =
         widget.query.kind != ContentKind.movie ||
@@ -413,7 +595,8 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   Widget build(BuildContext context) {
     super.build(context);
     if (widget.query.kind == ContentKind.movie) {
-      final selected = ref.watch(movieRangeProvider);
+      final MovieRange selected =
+          widget.fixedMovieRange ?? ref.watch<MovieRange>(movieRangeProvider);
       // Cached search tabs defer new requests until the tab becomes visible.
       if (TickerMode.valuesOf(context).enabled && movieRange != selected) {
         movieRange = selected;
@@ -478,7 +661,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
                   else if (widget.groupMoviesByDate)
                     MovieDateGroups(items: feed.items)
                   else
-                    ItemGrid(items: feed.items),
+                    ItemGrid(items: feed.items, showRank: widget.showRank),
                 SliverToBoxAdapter(
                   child: Center(
                     child: Padding(
@@ -531,8 +714,17 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
 }
 
 class MovieRangeSelect extends ConsumerWidget {
-  const MovieRangeSelect({super.key, this.compact = false});
+  const MovieRangeSelect({
+    super.key,
+    this.compact = false,
+    this.source = MovieSource.regular,
+    this.value,
+    this.onChanged,
+  });
   final bool compact;
+  final MovieSource source;
+  final MovieRange? value;
+  final ValueChanged<MovieRange>? onChanged;
   @override
   Widget build(BuildContext context, WidgetRef ref) => compact
       ? select(context, ref)
@@ -547,12 +739,28 @@ class MovieRangeSelect extends ConsumerWidget {
   Widget select(BuildContext context, WidgetRef ref) =>
       AppMenuSelect<MovieRange>(
         label: '影片资源范围',
-        value: ref.watch(movieRangeProvider),
+        value:
+            value ??
+            ref.watch<MovieRange>(
+              source == MovieSource.fc2
+                  ? fc2MovieRangeProvider
+                  : movieRangeProvider,
+            ),
         outlined: false,
         options: const [(MovieRange.all, '全部影片'), (MovieRange.magnet, '已有磁力')],
         onChanged: (value) async {
+          if (onChanged != null) {
+            onChanged!(value);
+            return;
+          }
           try {
-            await ref.read(movieRangeProvider.notifier).select(value);
+            await ref
+                .read(
+                  source == MovieSource.fc2
+                      ? fc2MovieRangeProvider.notifier
+                      : movieRangeProvider.notifier,
+                )
+                .select(value);
           } catch (_) {
             if (context.mounted) {
               ScaffoldMessenger.of(context)
@@ -813,6 +1021,9 @@ class _FavoriteButtonState extends ConsumerState<FavoriteButton> {
   bool busy = false;
   @override
   Widget build(BuildContext context) {
+    if (isSupplementCatalogId(widget.id) && widget.item != null) {
+      return SupplementFavoriteButton(item: widget.item!);
+    }
     final favorites = ref.watch(favoritesProvider);
     final selected =
         !favorites.isLoading &&
@@ -849,18 +1060,7 @@ class _FavoriteButtonState extends ConsumerState<FavoriteButton> {
                 if (mounted) setState(() => busy = false);
               }
             },
-      icon: busy
-          ? const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Icon(
-              selected ? Icons.favorite : Icons.favorite_border,
-              semanticLabel: selected ? '取消收藏' : '收藏',
-              color: selected ? context.theme.colors.primary : null,
-              size: 24,
-            ),
+      icon: FavoriteIcon(selected: selected, busy: busy),
     );
   }
 }

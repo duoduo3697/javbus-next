@@ -33,7 +33,7 @@ class _MovieGalleryState extends State<MovieGallery> {
     final images = widget.coverOnly
         ? [
             MovieImage(
-              '',
+              widget.item.coverUrl ?? '',
               widget.item.movieInfo?.fullCoverUrl ?? widget.item.coverUrl!,
             ),
           ]
@@ -54,7 +54,7 @@ class _MovieGalleryState extends State<MovieGallery> {
           onPageChanged: (value) => setState(() => index = value),
           itemBuilder: (_, page) => _ZoomMovieImage(
             url: images[page].fullSize,
-            fallbackUrl: widget.coverOnly ? null : images[page].thumbnail,
+            fallbackUrl: images[page].thumbnail,
             referer: widget.item.pageUrl!,
           ),
         ),

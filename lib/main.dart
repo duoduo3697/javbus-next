@@ -31,12 +31,19 @@ import 'features/forum/forum_write_repository.dart';
 import 'features/forum/javbus_forum_write_repository.dart';
 import 'features/profile/my_content_repository.dart';
 import 'features/profile/javbus_my_content_repository.dart';
+import 'features/javdb/supplement_session.dart';
+import 'features/javdb/supplement_state.dart';
+import 'features/javdb/supplement_catalog.dart';
+import 'shared/data/catalog.dart';
 
 Future<void> main() {
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
       'Shizuku API 13.1.5',
     ], await rootBundle.loadString('assets/licenses/shizuku-api-LICENSE.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'javdb-cli protocol (Dart port)',
+    ], await rootBundle.loadString('assets/licenses/javdb-cli-LICENSE.txt'));
   });
   return startJNext();
 }
@@ -82,6 +89,8 @@ Future<void> _startActivated(
     auth.status = '安全存储暂不可用，无法恢复会话';
   }
   final localStore = SqliteLocalStore();
+  final supplement = SupplementSession();
+  unawaited(supplement.initialize());
   final siteLinks = SiteLinks(preferences, auth.client);
   final cache = DiskCache(
     () async => Directory(await const PlatformActions().cacheDirectory()),
@@ -89,6 +98,20 @@ Future<void> _startActivated(
         (preferences.getInt('cache.limitGb') ?? 1).clamp(1, 10) * cacheGigabyte,
   );
   final restoringSession = auth.user != null;
+  CatalogRepository catalog(Ref ref, {bool forum = false}) {
+    final base = JavbusCatalogRepository(
+      localStore,
+      client: auth.client,
+      forum: forum ? ref.read(forumReadRepositoryProvider) : null,
+      selectedRange: () => ref.read(movieRangeProvider),
+      cache: cache,
+      observePage: siteLinks.observe,
+    );
+    final repo = SupplementCatalog(base, supplement, localStore, cache: cache);
+    ref.onDispose(repo.dispose);
+    return repo;
+  }
+
   runApp(
     SessionGate(
       auth: auth,
@@ -99,6 +122,8 @@ Future<void> _startActivated(
           localStoreProvider.overrideWithValue(localStore),
           diskCacheProvider.overrideWithValue(cache),
           authRepositoryProvider.overrideWithValue(auth),
+          supplementSessionProvider.overrideWithValue(supplement),
+          catalogProvider.overrideWith((ref) => catalog(ref)),
         ],
         child: const LaunchReady(child: GuestApp()),
       ),
@@ -114,6 +139,7 @@ Future<void> _startActivated(
           localStoreProvider.overrideWithValue(localStore),
           diskCacheProvider.overrideWithValue(cache),
           authRepositoryProvider.overrideWithValue(auth),
+          supplementSessionProvider.overrideWithValue(supplement),
           myContentRepositoryProvider.overrideWithValue(
             JavbusMyContentRepository(auth),
           ),
@@ -126,16 +152,7 @@ Future<void> _startActivated(
             (ref) =>
                 JavbusForumRepository(auth.client, auth: auth, cache: cache),
           ),
-          catalogProvider.overrideWith(
-            (ref) => JavbusCatalogRepository(
-              ref.read(localStoreProvider),
-              client: auth.client,
-              forum: ref.read(forumReadRepositoryProvider),
-              selectedRange: () => ref.read(movieRangeProvider),
-              cache: cache,
-              observePage: siteLinks.observe,
-            ),
-          ),
+          catalogProvider.overrideWith((ref) => catalog(ref, forum: true)),
         ],
         child: restoringSession && auth.loginRevision == null
             ? StartupProfileGate(

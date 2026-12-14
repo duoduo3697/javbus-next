@@ -21,6 +21,15 @@ import '../profile/settings_pages.dart';
 import '../profile/appearance_menu.dart';
 import '../update/update_about_page.dart';
 import 'guest_library.dart';
+import '../../shared/data/catalog.dart';
+import '../../shared/widgets/app_menu.dart';
+import '../javdb/supplement_page.dart';
+import '../javdb/supplement_state.dart';
+import '../javdb/supplement_widgets.dart';
+import '../javdb/supplement_access.dart';
+import '../library/detail_page.dart';
+import '../library/library_page.dart';
+import '../search/search_page.dart';
 
 part 'guest_browse.dart';
 part 'guest_detail.dart';
@@ -105,7 +114,14 @@ class _GuestAppState extends ConsumerState<GuestApp> {
       ),
       GoRoute(
         path: '/genre/:name',
-        builder: (_, s) => _GuestGenre(library, s.pathParameters['name']!),
+        builder: (_, s) => s.pathParameters['name']!.startsWith('javdb:')
+            ? SupplementAccess(
+                child: MovieCollectionPage(
+                  filter: s.pathParameters['name']!,
+                  title: s.uri.queryParameters['title'],
+                ),
+              )
+            : _GuestGenre(library, s.pathParameters['name']!),
       ),
       GoRoute(path: '/search', builder: (_, _) => _GuestSearch(library)),
       GoRoute(
@@ -113,6 +129,38 @@ class _GuestAppState extends ConsumerState<GuestApp> {
         builder: (_, _) => const LocalMediaPage(management: true),
       ),
       GoRoute(path: '/me/login', builder: (_, _) => const SiteLoginPage()),
+      GoRoute(
+        path: '/me/supplement',
+        builder: (_, _) => const SupplementPage(),
+      ),
+      GoRoute(
+        path: '/fc2',
+        builder: (_, _) => const SupplementAccess(child: Fc2Page()),
+      ),
+      GoRoute(
+        path: '/search/online',
+        builder: (_, _) => const SupplementAccess(
+          child: SearchPage(initialMovieSource: MovieSource.fc2, fc2Only: true),
+        ),
+      ),
+      GoRoute(
+        path: '/item/:id',
+        builder: (_, s) => SupplementAccess(
+          allowed: isSupplementCatalogId(s.pathParameters['id']!),
+          child: DetailPage(id: s.pathParameters['id']!),
+        ),
+      ),
+      GoRoute(
+        path: '/vendor/:id',
+        builder: (_, s) => SupplementAccess(
+          allowed: RegExp(r'^javdb:(maker|series):[A-Za-z0-9_-]+(?::[0-4])?$')
+              .hasMatch(s.pathParameters['id']!),
+          child: MovieCollectionPage(
+            filter: s.pathParameters['id']!,
+            title: s.uri.queryParameters['title'],
+          ),
+        ),
+      ),
       GoRoute(
         path: '/me/ratings',
         builder: (_, _) => _GuestSaved(library, kind: 'ratings'),

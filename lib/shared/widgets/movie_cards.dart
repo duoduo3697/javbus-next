@@ -8,10 +8,13 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/app_state.dart';
+import '../data/catalog_source.dart';
+import '../../features/javdb/supplement_state.dart';
 import 'content_tag.dart';
 
 const _titleStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
 const _codeStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w600);
+const _dateStyle = TextStyle(fontSize: 12);
 
 enum MovieCardSize { small, medium, large }
 
@@ -56,6 +59,8 @@ class MovieGridMetrics {
     bool hasCode = true,
     bool hasDate = true,
     bool hasTags = true,
+    bool hasHistory = false,
+    Iterable<String> codes = const [],
   }) {
     final scale = math.max(
       1.0,
@@ -76,7 +81,11 @@ class MovieGridMetrics {
           )
         : (width >= 300 * scale ? 2 : 1);
     final cell = math.max(0.0, (width - 32 - 12 * (columns - 1)) / columns);
-    double lineHeight(String text, TextStyle style) {
+    double lineHeight(
+      String text,
+      TextStyle style, {
+      double maxWidth = double.infinity,
+    }) {
       final painter = TextPainter(
         text: TextSpan(
           text: text,
@@ -84,14 +93,20 @@ class MovieGridMetrics {
         ),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
-        maxLines: 1,
-      )..layout();
+      )..layout(maxWidth: maxWidth);
       final height = painter.height;
       painter.dispose();
       return height;
     }
 
     final lines = hasCode && hasDate ? 2 : (hasCode || hasDate ? 1 : 0);
+    final codeHeight = !hasCode || history || hasTags
+        ? 0.0
+        : codes.fold<double>(
+            lineHeight('AB-1234', _codeStyle),
+            (height, code) =>
+                math.max(height, lineHeight(code, _codeStyle, maxWidth: cell)),
+          );
     final metadata = history
         ? 140 * scale
         : hasTags
@@ -101,10 +116,16 @@ class MovieGridMetrics {
               (lines == 0
                   ? 0
                   : 4 +
-                        lineHeight('AB-1234', _codeStyle) * lines +
+                        (hasCode ? codeHeight : 0) +
+                        (hasDate ? lineHeight('2026-01-01', _dateStyle) : 0) +
                         2 * (lines - 1)) +
               2;
-    extent = cell * 1.25 + metadata;
+    extent =
+        cell * 1.25 +
+        metadata +
+        (hasHistory && !history
+            ? 6 + lineHeight('本地文件 Ag', const TextStyle(fontSize: 12))
+            : 0);
   }
   late final int columns;
   late final double extent;
@@ -117,7 +138,7 @@ class MovieGridMetrics {
 }
 
 /// Shared by remote films, the offline catalog and browsing history.
-class MovieCard extends StatelessWidget {
+class MovieCard extends ConsumerWidget {
   const MovieCard({
     super.key,
     required this.id,
@@ -130,8 +151,10 @@ class MovieCard extends StatelessWidget {
     this.history,
     this.trailing,
     this.trimPosterBorder = true,
+    this.sourceId,
   });
   final String id, title;
+  final String? sourceId;
   final Widget poster;
   final VoidCallback? onTap;
   final String? code, date, history;
@@ -140,8 +163,16 @@ class MovieCard extends StatelessWidget {
   final bool trimPosterBorder;
 
   @override
-  Widget build(BuildContext context) => Builder(
+  Widget build(BuildContext context, WidgetRef ref) => Builder(
     builder: (context) {
+      final source = ref.watch(supplementAvailableProvider)
+          ? catalogSource(sourceId ?? id)
+          : null;
+      final displayTags = [...tags, ?source];
+      final displayCode =
+          code?.trim().toUpperCase() == title.trim().toUpperCase()
+          ? null
+          : code;
       final gestures = context
           .findAncestorStateOfType<_MovieCardGesturesState>();
       gestures?.hint();
@@ -150,9 +181,9 @@ class MovieCard extends StatelessWidget {
         child: Semantics(
           label: [
             title,
-            code,
+            displayCode,
             date,
-            ...tags,
+            ...displayTags,
             history,
           ].whereType<String>().where((v) => v.isNotEmpty).join('，'),
           button: true,
@@ -229,16 +260,16 @@ class MovieCard extends StatelessWidget {
                                   color: context.theme.colors.foreground,
                                 ),
                               ),
-                              if ((code?.isNotEmpty ?? false) ||
+                              if ((displayCode?.isNotEmpty ?? false) ||
                                   (date?.isNotEmpty ?? false)) ...[
                                 const SizedBox(height: 4),
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 2,
                                   children: [
-                                    if (code?.isNotEmpty ?? false)
+                                    if (displayCode?.isNotEmpty ?? false)
                                       Text(
-                                        code!,
+                                        displayCode!,
                                         style: _codeStyle.copyWith(
                                           color: context
                                               .theme
@@ -249,24 +280,23 @@ class MovieCard extends StatelessWidget {
                                     if (date?.isNotEmpty ?? false)
                                       Text(
                                         date!,
-                                        style: TextStyle(
+                                        style: _dateStyle.copyWith(
                                           color: context
                                               .theme
                                               .colors
                                               .mutedForeground,
-                                          fontSize: 12,
                                         ),
                                       ),
                                   ],
                                 ),
                               ],
-                              if (tags.isNotEmpty) ...[
+                              if (displayTags.isNotEmpty) ...[
                                 const SizedBox(height: 6),
                                 Wrap(
                                   spacing: 5,
                                   runSpacing: 4,
                                   children: [
-                                    for (final tag in tags)
+                                    for (final tag in displayTags)
                                       ContentTag.resource(
                                         label: tag,
                                         compact: true,

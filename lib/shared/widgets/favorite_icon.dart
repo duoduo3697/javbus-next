@@ -1,0 +1,19 @@
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+class FavoriteIcon extends StatelessWidget {
+  const FavoriteIcon({super.key, required this.selected, this.busy = false});
+  final bool selected, busy;
+  @override
+  Widget build(BuildContext context) => busy
+      ? const SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        )
+      : Icon(
+          selected ? Icons.favorite : Icons.favorite_border,
+          semanticLabel: selected ? '取消收藏' : '收藏',
+          color: selected ? context.theme.colors.primary : null,
+          size: 24,
+        );
+}

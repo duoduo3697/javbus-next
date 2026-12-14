@@ -9,9 +9,11 @@ import '../../shared/widgets/filter_summary.dart';
 import '../profile/profile_repository.dart';
 import 'maker_follow_widgets.dart';
 import 'maker_follows.dart';
+import '../javdb/supplement_state.dart';
 
 class LibraryFilterButton extends ConsumerWidget {
-  const LibraryFilterButton({super.key});
+  const LibraryFilterButton({super.key, this.onlyRegular = false});
+  final bool onlyRegular;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final signed =
@@ -19,12 +21,19 @@ class LibraryFilterButton extends ConsumerWidget {
     final selected = signed
         ? ref.watch(makerFollowsProvider).asData?.value.selected
         : null;
+    final source = onlyRegular
+        ? MovieSource.regular
+        : ref.watch(librarySourceProvider);
+    final range = source == MovieSource.fc2
+        ? ref.watch(fc2MovieRangeProvider)
+        : ref.watch(movieRangeProvider);
     final count =
-        (ref.watch(movieRangeProvider) == MovieRange.magnet ? 1 : 0) +
-        (selected == null ? 0 : 1);
+        (source == MovieSource.fc2 ? 1 : 0) +
+        (range == MovieRange.magnet ? 1 : 0) +
+        (source == MovieSource.regular && selected != null ? 1 : 0);
     return IconButton(
       tooltip: count == 0 ? '筛选影片' : '筛选影片，已启用$count项',
-      onPressed: () => showLibraryFilters(context),
+      onPressed: () => showLibraryFilters(context, onlyRegular: onlyRegular),
       icon: Semantics(
         label: '筛选影片',
         value: '$count 项条件',
@@ -51,6 +60,8 @@ enum LibraryFilterSection { range, maker, series }
 Future<void> showLibraryFilters(
   BuildContext context, {
   LibraryFilterSection? section,
+  bool onlyFc2 = false,
+  bool onlyRegular = false,
 }) => showModalBottomSheet<void>(
   context: context,
   useRootNavigator: true,
@@ -59,27 +70,55 @@ Future<void> showLibraryFilters(
   showDragHandle: true,
   backgroundColor: context.theme.colors.background,
   constraints: const BoxConstraints(maxWidth: 560),
-  builder: (_) => _LibraryFilters(section: section),
+  builder: (_) => _LibraryFilters(
+    section: section,
+    onlyFc2: onlyFc2,
+    onlyRegular: onlyRegular,
+  ),
 );
 
 class LibraryFilterSummary extends ConsumerWidget {
-  const LibraryFilterSummary({super.key});
+  const LibraryFilterSummary({
+    super.key,
+    this.onlyFc2 = false,
+    this.onlyRegular = false,
+    this.source,
+  });
+  final bool onlyRegular;
+  final bool onlyFc2;
+  final MovieSource? source;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(makerFollowsProvider).asData?.value;
     final signed =
         ref.watch(profileProvider).asData?.value.sessionValid == true;
-    final selected = signed ? state?.selected : null;
-    final range = ref.watch(movieRangeProvider);
+    final source = this.source ?? ref.watch(librarySourceProvider);
+    final selected = signed && source == MovieSource.regular
+        ? state?.selected
+        : null;
+    final range = source == MovieSource.fc2
+        ? ref.watch(fc2MovieRangeProvider)
+        : ref.watch(movieRangeProvider);
     final series = selected?.startsWith('javbus:series:') == true;
     return FilterSummary(
       conditions: [
+        if (source == MovieSource.fc2)
+          (
+            label: 'FC2',
+            onPressed: () => showLibraryFilters(
+              context,
+              onlyFc2: onlyFc2,
+              onlyRegular: onlyRegular,
+            ),
+          ),
         if (range == MovieRange.magnet)
           (
             label: '已有磁力',
             onPressed: () => showLibraryFilters(
               context,
               section: LibraryFilterSection.range,
+              onlyFc2: onlyFc2,
+              onlyRegular: onlyRegular,
             ),
           ),
         if (selected != null)
@@ -88,6 +127,8 @@ class LibraryFilterSummary extends ConsumerWidget {
                 '${series ? '系列' : '制作商'}：${state?.entries[selected]?.displayName ?? '收藏已变化'}',
             onPressed: () => showLibraryFilters(
               context,
+              onlyFc2: onlyFc2,
+              onlyRegular: onlyRegular,
               section: series
                   ? LibraryFilterSection.series
                   : LibraryFilterSection.maker,
@@ -97,10 +138,14 @@ class LibraryFilterSummary extends ConsumerWidget {
       onReset: () async {
         try {
           await ref
-              .read(movieRangeProvider.notifier)
+              .read(
+                source == MovieSource.fc2
+                    ? fc2MovieRangeProvider.notifier
+                    : movieRangeProvider.notifier,
+              )
               .select(
                 MovieRange.all,
-                beforePublish: signed
+                beforePublish: signed && source == MovieSource.regular
                     ? () => ref.read(makerFollowsProvider.notifier).select(null)
                     : null,
               );
@@ -116,14 +161,23 @@ class LibraryFilterSummary extends ConsumerWidget {
 }
 
 class _LibraryFilters extends ConsumerStatefulWidget {
-  const _LibraryFilters({this.section});
+  const _LibraryFilters({
+    this.section,
+    this.onlyFc2 = false,
+    this.onlyRegular = false,
+  });
+  final bool onlyRegular;
   final LibraryFilterSection? section;
+  final bool onlyFc2;
   @override
   ConsumerState<_LibraryFilters> createState() => _LibraryFiltersState();
 }
 
 class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
   late MovieRange range;
+  late MovieSource source;
+  late final Map<MovieSource, MovieRange> ranges;
+  int? supplementRevision;
   String? selected;
   late final String? owner;
   bool applying = false;
@@ -133,7 +187,17 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
   @override
   void initState() {
     super.initState();
-    range = ref.read(movieRangeProvider);
+    source = widget.onlyFc2
+        ? MovieSource.fc2
+        : widget.onlyRegular
+        ? MovieSource.regular
+        : ref.read(librarySourceProvider);
+    ranges = {
+      MovieSource.regular: ref.read(movieRangeProvider),
+      MovieSource.fc2: ref.read(fc2MovieRangeProvider),
+    };
+    range = ranges[source]!;
+    supplementRevision = ref.read(supplementSessionProvider)?.revision;
     final profile = ref.read(profileProvider).asData?.value;
     owner = profile?.owner;
     selected = profile?.sessionValid == true
@@ -152,13 +216,27 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
     try {
       final profile = ref.read(profileProvider).asData?.value;
       if (owner != profile?.owner) throw const CatalogFailure('账号已改变，请重新打开筛选');
+      if (source == MovieSource.fc2 &&
+          (!ref.read(supplementAvailableProvider) ||
+              ref.read(supplementSessionProvider)?.revision !=
+                  supplementRevision)) {
+        throw const CatalogFailure('账号状态已变化，请重新打开筛选');
+      }
       await ref
-          .read(movieRangeProvider.notifier)
+          .read(
+            source == MovieSource.fc2
+                ? fc2MovieRangeProvider.notifier
+                : movieRangeProvider.notifier,
+          )
           .select(
             range,
-            beforePublish: profile?.sessionValid == true
-                ? () => ref.read(makerFollowsProvider.notifier).select(selected)
-                : null,
+            beforePublish: () async {
+              if (source == MovieSource.regular &&
+                  profile?.sessionValid == true) {
+                await ref.read(makerFollowsProvider.notifier).select(selected);
+              }
+              await ref.read(librarySourceProvider.notifier).select(source);
+            },
           );
       if (mounted) Navigator.pop(context);
     } catch (error) {
@@ -183,7 +261,7 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
         ? MediaQuery.viewInsetsOf(context).bottom
         : 0.0;
     final available = profile?.sessionValid == true && profile?.owner == owner;
-    Widget source(bool series) => KeyedSubtree(
+    Widget picker(bool series) => KeyedSubtree(
       key:
           sections[series
               ? LibraryFilterSection.series
@@ -246,8 +324,45 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 16),
+                      if (ref.watch(supplementAvailableProvider) &&
+                          !widget.onlyFc2 &&
+                          !widget.onlyRegular) ...[
+                        const Text(
+                          '影片范围',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final value in const [
+                              MovieSource.regular,
+                              MovieSource.fc2,
+                            ])
+                              ContentTag(
+                                label: value == MovieSource.fc2
+                                    ? 'FC2'
+                                    : '普通影片',
+                                selected: source == value,
+                                onPressed: applying
+                                    ? null
+                                    : () => setState(() {
+                                        ranges[source] = range;
+                                        source = value;
+                                        range = ranges[value]!;
+                                      }),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 20),
+                      ],
                       Text(
-                        '影片范围',
+                        ref.watch(supplementAvailableProvider)
+                            ? '资源条件'
+                            : '影片范围',
                         key: sections[LibraryFilterSection.range],
                         style: TextStyle(
                           fontSize: 14,
@@ -268,17 +383,19 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
                             ),
                         ],
                       ),
-                      const SizedBox(height: 20),
-                      Text(
-                        '制作商与系列二选一，不选则显示全部',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: context.theme.colors.mutedForeground,
+                      if (source == MovieSource.regular) ...[
+                        const SizedBox(height: 20),
+                        Text(
+                          '制作商与系列二选一，不选则显示全部',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: context.theme.colors.mutedForeground,
+                          ),
                         ),
-                      ),
-                      source(false),
-                      Divider(color: context.theme.colors.border, height: 1),
-                      source(true),
+                        picker(false),
+                        Divider(color: context.theme.colors.border, height: 1),
+                        picker(true),
+                      ],
                     ],
                   ),
                 ),
@@ -292,7 +409,7 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
                         ? null
                         : () => setState(() {
                             range = MovieRange.all;
-                            selected = null;
+                            if (source == MovieSource.regular) selected = null;
                           }),
                     child: const Text('重置'),
                   ),

@@ -204,6 +204,8 @@ class ForumImageView extends ConsumerStatefulWidget {
     this.signature = false,
     this.onOpen,
     this.fit = BoxFit.contain,
+    this.initialSize,
+    this.onSize,
   });
   final ForumImage image;
   final String referer;
@@ -211,6 +213,8 @@ class ForumImageView extends ConsumerStatefulWidget {
   final bool signature;
   final VoidCallback? onOpen;
   final BoxFit fit;
+  final Size? initialSize;
+  final ValueChanged<Size>? onSize;
   @override
   ConsumerState<ForumImageView> createState() => _ForumImageViewState();
 }
@@ -409,7 +413,9 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
               owner: owner,
             )),
           );
-    final natural = dimensions?.asData?.value;
+    final measured = dimensions?.asData?.value;
+    if (measured != null) widget.onSize?.call(measured);
+    final natural = measured ?? widget.initialSize;
     final width =
         image.width ??
         (image.height != null && natural != null
@@ -423,7 +429,7 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
     final color = full ? const Color(0xff111113) : context.theme.colors.muted;
     Widget placeholder() => LayoutBuilder(
       builder: (context, bounds) {
-        final w = image.width, h = image.height;
+        final w = width, h = height;
         final factor = w == null ? 1.0 : (bounds.maxWidth / w).clamp(0.0, 1.0);
         return SizedBox(
           width: w == null ? null : w * factor,

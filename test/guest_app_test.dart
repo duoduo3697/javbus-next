@@ -57,7 +57,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(Tab, '影片'));
       await tester.pumpAndSettle();
-      expect(find.text('已匹配 · 0 部影片'), findsOneWidget);
+      expect(find.text('未匹配 · 0 个文件'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
