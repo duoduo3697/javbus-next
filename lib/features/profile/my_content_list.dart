@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -124,151 +126,153 @@ class _MyContentListState extends ConsumerState<MyContentList>
 
   Widget _list(BuildContext context, double height) {
     final first = items.isEmpty;
-    return ScrollToTop(
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (notification) {
-          if (widget.nested &&
-              notification.depth == 0 &&
-              notification is ScrollUpdateNotification &&
-              notification.metrics.extentAfter < 240 &&
-              !loading &&
-              error == null &&
-              next != null) {
-            load();
-          }
-          return false;
-        },
-        child: RefreshIndicator(
-          onRefresh: () => load(refresh: true),
-          child: ListView.builder(
-            key: PageStorageKey(
-              'my-content-${widget.owner}-${widget.kind.name}',
-            ),
-            controller: widget.nested ? null : scroll,
-            primary: widget.nested ? true : null,
-            physics: const AlwaysScrollableScrollPhysics(),
-            itemCount: items.length + 1,
-            itemBuilder: (context, index) {
-              if (index == items.length) {
-                if (loading) {
-                  return const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                if (error != null) {
-                  return Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: StatusView(
-                      message: error is CatalogFailure
-                          ? (error as CatalogFailure).message
-                          : '读取失败，已有内容已保留',
-                      action: '重试',
-                      onAction: () => load(refresh: first),
-                    ),
-                  );
-                }
-                if (first) {
-                  if (height < 240) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 16,
-                      ),
-                      child: Text(
-                        empty,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: context.theme.colors.mutedForeground,
-                          height: 1.7,
+    return ReadFailureBoundary(
+      error: loading ? null : error,
+      revision: generation,
+      message: readFailureMessage(error, pagination: !first),
+      child: ReadRetryScroll(
+        failedPage: error != null && !first,
+        loading: loading,
+        onRetry: () => load(refresh: first),
+        child: ScrollToTop(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (widget.nested &&
+                  notification.depth == 0 &&
+                  notification is ScrollUpdateNotification &&
+                  notification.metrics.extentAfter < 240 &&
+                  !loading &&
+                  error == null &&
+                  next != null) {
+                load();
+              }
+              return false;
+            },
+            child: RefreshIndicator(
+              onRefresh: () => load(refresh: error != null ? first : true),
+              child: ListView.builder(
+                key: PageStorageKey(
+                  'my-content-${widget.owner}-${widget.kind.name}',
+                ),
+                controller: widget.nested ? null : scroll,
+                primary: widget.nested ? true : null,
+                physics: const AlwaysScrollableScrollPhysics(),
+                itemCount: items.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == items.length) {
+                    if (loading) {
+                      return const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    if (error != null) {
+                      return const SizedBox.shrink();
+                    }
+                    if (first) {
+                      if (height < 240) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 16,
+                          ),
+                          child: Text(
+                            empty,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: context.theme.colors.mutedForeground,
+                              height: 1.7,
+                            ),
+                          ),
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(
+                          top: 60,
+                          left: 24,
+                          right: 24,
                         ),
+                        child: StatusView(message: empty),
+                      );
+                    }
+                    if (next != null) {
+                      return TextButton(
+                        onPressed: () => load(),
+                        child: const Text('加载更多'),
+                      );
+                    }
+                    return const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(
+                        child: Text('已显示全部', style: TextStyle(fontSize: 12)),
                       ),
                     );
                   }
-                  return Padding(
-                    padding: const EdgeInsets.only(
-                      top: 60,
-                      left: 24,
-                      right: 24,
-                    ),
-                    child: StatusView(message: empty),
-                  );
-                }
-                if (next != null) {
-                  return TextButton(
-                    onPressed: () => load(),
-                    child: const Text('加载更多'),
-                  );
-                }
-                return const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Center(
-                    child: Text('已显示全部', style: TextStyle(fontSize: 12)),
-                  ),
-                );
-              }
-              final e = items[index];
-              final activity =
-                  widget.kind == MyContentKind.reply ||
-                  widget.kind == MyContentKind.comment;
-              void open() {
-                if (widget.kind == MyContentKind.draft || e.editUri != null) {
-                  context
-                      .push('/forum/draft/${e.item.id.split(':').last}')
-                      .then((_) {
-                        if (mounted) load(refresh: true);
-                      });
-                  return;
-                }
-                context.push(
-                  Uri(
-                    path: '/post/${e.item.id}',
-                    queryParameters: {if (e.pid != null) 'reply': e.pid!},
-                  ).toString(),
-                );
-              }
+                  final e = items[index];
+                  final activity =
+                      widget.kind == MyContentKind.reply ||
+                      widget.kind == MyContentKind.comment;
+                  void open() {
+                    if (widget.kind == MyContentKind.draft ||
+                        e.editUri != null) {
+                      context
+                          .push('/forum/draft/${e.item.id.split(':').last}')
+                          .then((_) {
+                            if (mounted) load(refresh: true);
+                          });
+                      return;
+                    }
+                    context.push(
+                      Uri(
+                        path: '/post/${e.item.id}',
+                        queryParameters: {if (e.pid != null) 'reply': e.pid!},
+                      ).toString(),
+                    );
+                  }
 
-              if (widget.kind == MyContentKind.topic && e.editUri == null) {
-                return PostTile(
-                  item: e.item,
-                  metadata: e.time ?? '',
-                  onTap: open,
-                );
-              }
-              return ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 14,
-                ),
-                title: Text(
-                  activity && e.body.isNotEmpty ? e.body : e.item.title,
-                  maxLines: activity ? 3 : 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(height: 1.6),
-                ),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (activity)
-                        Text(
-                          '原帖 · ${e.item.title}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      if (e.item.board != null) Text(e.item.board!.label),
-                      if (activity && e.pid == null) const Text('原楼层暂不可定位'),
-                      if (e.editUri != null) const Text('站内草稿'),
-                      if (e.time != null)
-                        Text(e.time!, style: const TextStyle(fontSize: 12)),
-                    ],
-                  ),
-                ),
-                trailing: const Icon(Icons.chevron_right, size: 20),
-                onTap: open,
-              );
-            },
+                  if (widget.kind == MyContentKind.topic && e.editUri == null) {
+                    return PostTile(
+                      item: e.item,
+                      metadata: e.time ?? '',
+                      onTap: open,
+                    );
+                  }
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 14,
+                    ),
+                    title: Text(
+                      activity && e.body.isNotEmpty ? e.body : e.item.title,
+                      maxLines: activity ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(height: 1.6),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (activity)
+                            Text(
+                              '原帖 · ${e.item.title}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          if (e.item.board != null) Text(e.item.board!.label),
+                          if (activity && e.pid == null) const Text('原楼层暂不可定位'),
+                          if (e.editUri != null) const Text('站内草稿'),
+                          if (e.time != null)
+                            Text(e.time!, style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right, size: 20),
+                    onTap: open,
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),

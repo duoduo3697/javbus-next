@@ -284,11 +284,11 @@ void main() {
       await mount(tester, repo);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -1900));
       await tester.pumpAndSettle();
-      expect(find.text('资源测试失败'), findsOneWidget);
+      expect(find.text('资源加载失败，可在资源标题处重试'), findsOneWidget);
       repo.respond = () async => [];
-      await tester.ensureVisible(find.text('重试'));
+      await tester.ensureVisible(find.byTooltip('重试资源加载'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('重试'));
+      await tester.tap(find.byTooltip('重试资源加载'));
       await tester.pumpAndSettle();
       expect(find.text('暂时没有可用资源'), findsOneWidget);
       expect(repo.calls, 2);
@@ -315,7 +315,12 @@ void main() {
             ('仅字幕', ['字幕']),
             ('文件名含高清字幕但无标签', <String>[]),
           ])
-            MovieResource(name: name, magnet: '$magnet&name=$name', tags: tags),
+            MovieResource(
+              name: name,
+              magnet:
+                  'magnet:?xt=urn:btih:${name.codeUnits.fold<int>(0, (sum, c) => sum + c).toRadixString(16).padLeft(40, '0')}',
+              tags: tags,
+            ),
         ];
       await mount(tester, repo, scale: 1.6);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -1900));

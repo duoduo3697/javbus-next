@@ -6,15 +6,22 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
-import '../../shared/widgets/content_widgets.dart';
 import '../profile/profile_repository.dart';
 import 'movie_detail.dart';
+import '../../shared/data/movie_sources.dart';
+import '../javdb/supplement_state.dart';
+
+import 'package:go_router/go_router.dart';
+
+import '../../shared/widgets/app_feedback.dart';
+
 import 'actress_detail.dart';
 import '../javdb/supplement_favorite_button.dart';
 
 class DetailPage extends ConsumerStatefulWidget {
-  const DetailPage({super.key, required this.id});
+  const DetailPage({super.key, required this.id, this.sources});
   final String id;
+  final MovieSources? sources;
   @override
   ConsumerState<DetailPage> createState() => _DetailPageState();
 }
@@ -30,15 +37,15 @@ class _DetailPageState extends ConsumerState<DetailPage> {
       if (repo is CatalogSnapshots) {
         await (repo as CatalogSnapshots).refreshDetail(id);
       }
-      if (mounted && widget.id == id) ref.invalidate(catalogDetailProvider(id));
+      if (mounted && widget.id == id) {
+        ref.invalidate(catalogDetailProvider(id));
+        await ref.read(catalogDetailProvider(id).future);
+      }
       if (mounted && id.startsWith('javdb:movie:')) {
         ref.invalidate(supplementFavoriteProvider(id));
       }
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('资料刷新失败，已有内容已保留')));
-      }
+      if (mounted) showAppFeedback(context, '本次更新失败，请重试');
     } finally {
       refreshing = false;
     }
@@ -110,25 +117,51 @@ class _DetailPageState extends ConsumerState<DetailPage> {
             widget.id.startsWith('javbus:actress:') ? '演员资料' : '影片详情',
           ),
         ),
-        body: Center(
-          child: detail.isLoading
-              ? const CircularProgressIndicator()
-              : StatusView(
-                  message: detail.error is CatalogFailure
-                      ? (detail.error as CatalogFailure).message
-                      : detail.hasError
-                      ? '详情加载失败，请重试'
-                      : '内容已不可用',
-                  action: detail.hasError ? '重试' : null,
-                  onAction: () =>
-                      ref.invalidate(catalogDetailProvider(widget.id)),
+        body: ReadFailureBoundary(
+          error: !detail.isLoading && detail.hasError ? detail.error : null,
+          onLogin: () => context.push(
+            widget.id.startsWith('javdb:') ? '/me/supplement' : '/me/login',
+          ),
+          child: RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(catalogDetailProvider(widget.id));
+              try {
+                await ref.read(catalogDetailProvider(widget.id).future);
+              } on Object {
+                /* Rendered by the boundary. */
+              }
+            },
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: detail.isLoading
+                        ? const CircularProgressIndicator()
+                        : const SizedBox.shrink(),
+                  ),
                 ),
+              ],
+            ),
+          ),
         ),
       );
     }
     if (item.kind == ContentKind.actress) {
       return ActressDetail(item: item, onRefresh: refresh);
     }
-    return MovieDetail(key: ValueKey(item.id), item: item, onRefresh: refresh);
+    return MovieDetail(
+      key: ValueKey(item.id),
+      item: item,
+      sources:
+          widget.sources?.forItem(
+            item,
+            supplement: ref.watch(supplementAvailableProvider),
+          ) ??
+          const [],
+      onSource: (source) =>
+          context.push('/item/${source.id}', extra: widget.sources),
+    );
   }
 }

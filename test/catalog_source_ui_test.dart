@@ -116,7 +116,7 @@ void main() {
         catalog: repo,
         prefs: prefs,
         store: store,
-        location: '/item/javdb:actress:person:4',
+        location: '/item/javdb:actress:person:0',
       );
       await tap(tester, find.byTooltip('收藏'));
       expect(site.selected, true);

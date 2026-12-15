@@ -50,13 +50,24 @@ class _FilmGrid extends ConsumerWidget {
       return const Center(child: StatusView(message: '没有找到相关作品'));
     }
     final size = ref.watch(movieCardSizeProvider);
+    final contents = [
+      for (final film in films)
+        MovieCardContent(
+          title: film.title,
+          date: '${film.year}',
+          tags: film.genres.take(2).toList(),
+          history: history?.historyTimes[film.id] == null
+              ? null
+              : movieHistoryTime(history!.historyTimes[film.id]!),
+        ),
+    ];
     return LayoutBuilder(
       builder: (context, constraints) {
         final metrics = MovieGridMetrics(
           context,
           constraints.maxWidth,
           size,
-          history: history != null,
+          contents: contents,
         );
         final grid = GridView.builder(
           primary: scroll ? null : false,
@@ -70,12 +81,7 @@ class _FilmGrid extends ConsumerWidget {
             return MovieCard(
               key: ValueKey(film.id),
               id: film.id,
-              title: film.title,
-              history: history?.historyTimes[film.id] == null
-                  ? null
-                  : movieHistoryTime(history!.historyTimes[film.id]!),
-              date: '${film.year}',
-              tags: film.genres.take(2).toList(),
+              content: contents[index],
               onTap: () => context.push('/movie/${film.id}'),
               poster: Image.asset(
                 film.poster,

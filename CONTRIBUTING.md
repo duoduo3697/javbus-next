@@ -34,6 +34,8 @@ flutter build apk --debug
 
 ## 打包与分发
 
+Android APK 必须压缩全部原生 `.so` 库，CI 检查实际 APK 的 ZIP 压缩方式。配置、安装验证及下载体积与安装占用的区别见[原生库压缩约束](docs/releasing.md#原生库压缩约束)。
+
 ```sh
 flutter build apk -t lib/main.dart --release --target-platform android-arm64
 ```

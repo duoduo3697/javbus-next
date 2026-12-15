@@ -4,6 +4,15 @@ import 'package:material_ui/material_ui.dart';
 enum ContentTagTone { neutral, info, positive, accent }
 
 class ContentTag extends StatelessWidget {
+  static const compactTextStyle = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.w400,
+  );
+  static const compactPadding = EdgeInsets.symmetric(
+    horizontal: 6,
+    vertical: 2,
+  );
+
   const ContentTag({
     super.key,
     required this.label,
@@ -75,12 +84,14 @@ class ContentTag extends StatelessWidget {
       maxLines: maxLines,
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
       softWrap: maxLines != 1,
-      style: TextStyle(
-        fontSize: small ? 11 : 13,
-        height: small ? null : 20 / 13,
-        fontWeight: FontWeight.w400,
-        color: ink,
-      ),
+      style: small
+          ? compactTextStyle.copyWith(color: ink)
+          : TextStyle(
+              fontSize: 13,
+              height: 20 / 13,
+              fontWeight: FontWeight.w400,
+              color: ink,
+            ),
     );
     final decoration = BoxDecoration(
       color: soft
@@ -144,10 +155,9 @@ class ContentTag extends StatelessWidget {
       constraints: small
           ? null
           : const BoxConstraints(minWidth: 48, minHeight: 28),
-      padding: EdgeInsets.symmetric(
-        horizontal: small ? 6 : 10,
-        vertical: small ? 2 : 3,
-      ),
+      padding: small
+          ? compactPadding
+          : const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: decoration,
       child: trailingIcon == null
           ? text

@@ -4,6 +4,7 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/cache_snapshots.dart';
 import 'forum_read_repository.dart';
+import 'javbus_forum_parser.dart';
 
 class FloorComments {
   FloorComments(ForumReply floor)
@@ -33,7 +34,55 @@ class ForumThreadController extends ChangeNotifier {
   List<ForumReply> floors = [];
   final comments = <String, FloorComments>{};
   Uri? next, current, authorOnly;
+  final _pages = <int, ForumThreadPage>{};
+  int _pageNumber(Uri uri) => int.parse(
+    JavbusForumParser.canonicalThreadUri(uri).queryParameters['page']!,
+  );
+  Uri? get previous {
+    final first = current;
+    if (first == null || _pageNumber(first) <= 1) return null;
+    final canonical = JavbusForumParser.canonicalThreadUri(first);
+    return canonical.replace(
+      queryParameters: {
+        ...canonical.queryParameters,
+        'page': '${_pageNumber(first) - 1}',
+        'authorid': ?first.queryParameters['authorid'],
+      },
+    );
+  }
+
+  void _applyPage(ForumThreadPage page, {required bool replace}) {
+    if (replace) {
+      _pages.clear();
+      comments.clear();
+    }
+    _pages[_pageNumber(page.uri)] = page;
+    final numbers = _pages.keys.toList()..sort();
+    final merged = <String, ForumReply>{};
+    for (final number in numbers) {
+      for (final floor in _pages[number]!.floors) {
+        merged[floor.id] = _numbered(floor);
+      }
+    }
+    floors = merged.values.toList();
+    comments.removeWhere((id, _) => !merged.containsKey(id));
+    for (final floor in page.floors) {
+      comments[floor.id] = FloorComments(floor);
+    }
+    current = _pages[numbers.first]!.uri;
+    next = _pages[numbers.last]!.next;
+    item = page.item;
+    authorOnly = page.authorOnly ?? authorOnly;
+    authorId =
+        page.item.authorId ??
+        floors.where((floor) => floor.floor == 1).firstOrNull?.authorId ??
+        authorId;
+  }
+
   bool loading = false;
+  bool _loadingPrepend = false;
+  bool get loadingEarlier => loading && _loadingPrepend;
+  bool get failedEarlier => error != null && _failedPrepend;
   Object? error;
   int _generation = 0;
   bool _disposed = false;
@@ -52,14 +101,17 @@ class ForumThreadController extends ChangeNotifier {
 
   final _visited = <Uri>{};
   Uri? _failedUri;
-  bool _failedReplace = true;
+  bool _failedReplace = true, _failedUpdate = false, _failedPrepend = false;
   String? _failedPid;
   List<ForumReply>? _failedBase;
-  Future<void> retry() => _load(
+  Future<void> retry({VoidCallback? beforeFresh}) => _load(
     _failedUri,
     replace: _failedReplace,
     pid: _failedPid,
     baseFloors: _failedBase,
+    update: _failedUpdate,
+    prepend: _failedPrepend,
+    beforeFresh: beforeFresh,
   );
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -80,6 +132,13 @@ class ForumThreadController extends ChangeNotifier {
     onPreview: onPreview,
     beforeFresh: beforeFresh,
   );
+  Future<void> refreshPage(Uri pageUrl) => _load(pageUrl, update: true);
+
+  Future<void> earlier({VoidCallback? beforeFresh}) async {
+    if (loading || previous == null) return;
+    await _load(previous, prepend: true, beforeFresh: beforeFresh);
+  }
+
   Future<void> more() async {
     if (loading || next == null) return;
     await _load(next, preview: true);
@@ -88,21 +147,24 @@ class ForumThreadController extends ChangeNotifier {
   Future<void> _load(
     Uri? uri, {
     bool replace = false,
+    bool update = false,
+    bool prepend = false,
     String? pid,
     bool preview = false,
     Future<void> Function()? onPreview,
     VoidCallback? beforeFresh,
     List<ForumReply>? baseFloors,
   }) async {
-    if (_disposed || (!replace && loading)) return;
-    final ticket = replace ? ++_generation : _generation;
+    if (_disposed || (!replace && !update && loading)) return;
+    final ticket = replace || update ? ++_generation : _generation;
     loading = true;
+    _loadingPrepend = prepend;
     error = null;
     _notify();
     final previousFloors = List<ForumReply>.of(baseFloors ?? floors);
     final previousIds = previousFloors.map((f) => f.id).toSet();
     try {
-      if (!replace && _visited.contains(uri)) {
+      if (!replace && !update && _visited.contains(uri)) {
         throw const CatalogFailure('楼层分页重复，已有回复已保留');
       }
       if (preview && pid == null && repository is ForumSnapshots) {
@@ -112,20 +174,7 @@ class ForumThreadController extends ChangeNotifier {
         );
         if (_disposed || ticket != _generation) return;
         if (saved != null) {
-          item = saved.item;
-          floors = <String, ForumReply>{
-            if (!replace)
-              for (final f in floors) f.id: f,
-            for (final f in saved.floors) f.id: _numbered(f),
-          }.values.toList();
-          if (replace) comments.clear();
-          for (final f in saved.floors) {
-            comments[f.id] = FloorComments(f);
-          }
-          current = replace ? saved.uri : current;
-          next = saved.next;
-          authorOnly = saved.authorOnly;
-          authorId = saved.item.authorId;
+          _applyPage(saved, replace: replace);
           _notify();
           await onPreview?.call();
           if (_disposed || ticket != _generation) return;
@@ -134,40 +183,23 @@ class ForumThreadController extends ChangeNotifier {
       final page = await repository.thread(id, pageUrl: uri, pid: pid);
       if (_disposed || ticket != _generation) return;
       beforeFresh?.call();
-      if (!replace && _visited.contains(page.uri)) {
+      if (!replace &&
+          uri != null &&
+          _pageNumber(page.uri) != _pageNumber(uri)) {
+        throw const CatalogFailure('网站未返回请求的相邻楼层页，已有回复已保留');
+      }
+      if (!replace && !update && _visited.contains(page.uri)) {
         throw const CatalogFailure('网站返回了重复楼层页，已有回复已保留');
       }
       if (!replace &&
-          page.next != null &&
+          !update &&
+          (prepend || page.next != null) &&
           page.floors.every((f) => previousIds.contains(f.id))) {
         throw const CatalogFailure('楼层分页未推进，已有回复已保留');
       }
-      if (replace) {
-        _visited.clear();
-        comments.clear();
-      }
+      if (replace) _visited.clear();
       _visited.add(page.uri);
-      item = page.item;
-      // Later pages may omit the topic header and first floor.
-      authorId =
-          page.item.authorId ??
-          page.floors
-              .where((floor) => floor.floor == 1)
-              .firstOrNull
-              ?.authorId ??
-          authorId;
-      floors = <String, ForumReply>{
-        if (!replace)
-          for (final floor in previousFloors) floor.id: floor,
-        for (final floor in page.floors) floor.id: _numbered(floor),
-      }.values.toList();
-      comments.removeWhere((id, _) => !floors.any((floor) => floor.id == id));
-      for (final floor in page.floors) {
-        comments[floor.id] = FloorComments(floor);
-      }
-      current = replace ? page.uri : current;
-      next = page.next;
-      authorOnly = page.authorOnly ?? authorOnly;
+      _applyPage(page, replace: replace);
       _readClock(page);
     } catch (e) {
       if (!_disposed && ticket == _generation) {
@@ -176,10 +208,14 @@ class ForumThreadController extends ChangeNotifier {
           floors = [];
           comments.clear();
           next = null;
+          current = null;
+          _pages.clear();
         }
         error = e;
         _failedUri = uri;
         _failedReplace = replace;
+        _failedUpdate = update;
+        _failedPrepend = prepend;
         _failedPid = pid;
         _failedBase = previousFloors;
       }
@@ -241,6 +277,20 @@ class ForumThreadController extends ChangeNotifier {
       for (final f in floors)
         if (f.id == pid) _numbered(updated) else f,
     ];
+    final number = _pageNumber(page.uri);
+    final saved = _pages[number];
+    if (saved != null) {
+      _pages[number] = ForumThreadPage(
+        saved.item,
+        [
+          for (final floor in saved.floors)
+            if (floor.id == pid) updated else floor,
+        ],
+        uri: saved.uri,
+        next: saved.next,
+        authorOnly: saved.authorOnly,
+      );
+    }
     final previous = comments[pid];
     final state = FloorComments(updated);
     if (previous != null) {

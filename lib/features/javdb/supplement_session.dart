@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/platform_actions.dart';
 import '../auth/session_store.dart';
 import 'javdb_api.dart';
 import 'javdb_client.dart';
@@ -14,7 +15,13 @@ class SupplementSession extends ChangeNotifier {
   SupplementSession({
     this.store = const SecureJavdbSessionStore(),
     JavdbClient Function(String device)? createClient,
-  }) : _createClient = createClient ?? ((id) => JavdbClient(deviceUuid: id));
+  }) : _createClient =
+           createClient ??
+           ((id) => JavdbClient(
+             deviceUuid: id,
+             deviceStore: const SecureJavdbDeviceStore(),
+             authDeviceInfo: _readAuthDeviceInfo,
+           ));
 
   final SessionStore store;
   final JavdbClient Function(String) _createClient;
@@ -181,10 +188,39 @@ class SupplementSession extends ChangeNotifier {
       status = '登录已失效，请重新登录';
       _client?.replaceSession(null);
       _publish();
-      throw const CatalogAccessFailure('当前内容暂不可用');
-    } on JavdbFailure {
+      throw const CatalogAccessFailure(
+        '登录已失效，请重新登录',
+        kind: CatalogFailureKind.login,
+      );
+    } on JavdbFailure catch (failure) {
       _check(ticket);
-      throw const CatalogNetworkFailure('资料加载失败，请重试');
+      if (failure.kind == JavdbFailureKind.timeout) {
+        throw const CatalogNetworkFailure(
+          '资料请求超时，请重试',
+          kind: CatalogFailureKind.timeout,
+        );
+      }
+      if (failure.kind == JavdbFailureKind.connection) {
+        throw const CatalogNetworkFailure('资料加载失败，请重试');
+      }
+      if (failure.status == 429) {
+        throw const CatalogFailure(
+          '请求过于频繁，请稍后重试',
+          kind: CatalogFailureKind.rateLimited,
+        );
+      }
+      if (failure.status == 403) {
+        throw const CatalogAccessFailure(
+          '网站暂时拒绝访问',
+          kind: CatalogFailureKind.denied,
+        );
+      }
+      throw CatalogFailure(
+        '资料暂时无法读取，请重试',
+        kind: failure.kind == JavdbFailureKind.malformed
+            ? CatalogFailureKind.malformed
+            : CatalogFailureKind.unknown,
+      );
     }
   }
 
@@ -221,4 +257,13 @@ class SupplementSession extends ChangeNotifier {
     _client?.close();
     super.dispose();
   }
+}
+
+Future<Map<String, String>> _readAuthDeviceInfo() async {
+  final info = await const PlatformActions().systemInfo();
+  return {
+    'device_name': 'JNext',
+    'device_model': info['device'] ?? '',
+    'system_version': info['system'] ?? '',
+  };
 }

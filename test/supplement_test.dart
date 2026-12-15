@@ -1,3 +1,5 @@
+import 'support/javdb_device_store.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -211,6 +213,8 @@ supplement({bool restore = true, SupplementSite? fixture}) async {
     store: store,
     createClient: (id) => JavdbClient(
       deviceUuid: id,
+      deviceStore: FixtureJavdbDeviceStore(),
+      authDeviceInfo: fixtureAuthDeviceInfo,
       dio: Dio()..httpClientAdapter = site.adapter,
     ),
   );

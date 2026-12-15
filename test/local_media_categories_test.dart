@@ -124,7 +124,7 @@ void main() {
       expect(restored.matches, isEmpty);
     },
   );
-  test('four search lanes deduplicate same film, prefer Bus and reuse across segments', () async {
+  test('three search lanes deduplicate same film, prefer Bus and reuse across segments', () async {
     final media = await indexed([video, other]);
     final repo = SearchLanes(
       (q, p, u) async => q.filter == null
@@ -134,7 +134,7 @@ void main() {
           : const ContentPage([], null),
     );
     await match(media, repo);
-    expect(repo.calls, hasLength(4));
+    expect(repo.calls, hasLength(3));
     expect(media.forMovie(owner, movie.id), hasLength(2));
     expect(media.matches[owner]![movie.id]!.movieSource, MovieSource.regular);
   });
@@ -162,7 +162,7 @@ void main() {
             : const ContentPage([], null),
       );
       await match(media, repo, account: dbOwner);
-      expect(repo.calls, hasLength(3));
+      expect(repo.calls, hasLength(2));
       expect(repo.calls.every((c) => c.$1.filter != null), isTrue);
       expect(media.forMovie(dbOwner, db.id), hasLength(1));
       expect(media.forMovie(owner, db.id), isEmpty);
@@ -202,7 +202,11 @@ void main() {
       } else {
         await match(media, repo);
       }
-      expect(media.videos.single.bindings, isEmpty);
+      if (mode == 'category-conflict') {
+        expect(media.videos.single.bindings[owner], movie.id);
+      } else {
+        expect(media.videos.single.bindings, isEmpty);
+      }
     });
   }
   test('explicit scan restores metadata by original binding ID without rematching filenames', () async {

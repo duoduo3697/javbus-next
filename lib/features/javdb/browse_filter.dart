@@ -20,7 +20,7 @@ class BrowseFilter {
   final Map<String, String> tags;
   final int? year, month;
   final BrowseSort sort;
-  String get title => zone == 3 ? 'FC2' : '动漫';
+  String get title => 'FC2';
   String get sortLabel => sortLabels[sort]!;
   static const flagLabels = {'m': '已有磁力', 'c': '含字幕', 's': '单体影片', 'i': '含预览图'};
   static const sortLabels = {
@@ -30,7 +30,7 @@ class BrowseFilter {
     BrowseSort.score: '评分',
     BrowseSort.hit: '热度',
   };
-  JavdbZone get apiZone => zone == 3 ? JavdbZone.fc2 : JavdbZone.anime;
+  JavdbZone get apiZone => JavdbZone.fc2;
   String get apiSort => sort == BrowseSort.oldest ? 'release' : sort.name;
   bool get ascending => sort == BrowseSort.oldest;
   List<String> get conditions => [
@@ -76,7 +76,7 @@ class BrowseFilter {
     final flags = List<String>.from(j['flags'] as List);
     final tags = Map<String, String>.from(j['tags'] as Map);
     final year = j['year'] as int?, month = j['month'] as int?;
-    if (!const [3, 4].contains(zone) ||
+    if (zone != 3 ||
         flags.toSet().length != flags.length ||
         flags.any((f) => !flagLabels.containsKey(f)) ||
         tags.length > 200 ||

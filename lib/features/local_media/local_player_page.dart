@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -134,9 +135,42 @@ class _LocalPlayerPageState extends ConsumerState<LocalPlayerPage> {
                         color: Colors.black54,
                         child: Padding(
                           padding: const EdgeInsets.all(12),
-                          child: Text(
-                            session.error!,
-                            style: const TextStyle(color: Colors.white),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                session.error!,
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                              if (session.playbackFailed)
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    TextButton(
+                                      onPressed: session.loading
+                                          ? null
+                                          : session.retryPlayback,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      child: const Text('重试播放'),
+                                    ),
+                                    TextButton(
+                                      onPressed: () {
+                                        final router = GoRouter.maybeOf(
+                                          context,
+                                        );
+                                        Navigator.of(context).pop();
+                                        router?.push('/me/local-media');
+                                      },
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      child: const Text('目录管理'),
+                                    ),
+                                  ],
+                                ),
+                            ],
                           ),
                         ),
                       ),

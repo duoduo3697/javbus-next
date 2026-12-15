@@ -228,7 +228,15 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
                         else -> e.message?.takeIf { it.contains(Regex("[\\u4e00-\\u9fff]")) }
                             ?: "无法读取 Shizuku 目录，请确认服务和授权有效后重试"
                     } else "无法读取目录或文件，请确认文件存在并重新授权"
-                    main.post { result.error("media_access_failed", message, null) }
+                    val status = if (enhanced) runCatching { shizuku.status() }.getOrNull() else null
+                    val code = when {
+                        status?.get("running") == false -> "shizuku_stopped"
+                        status?.get("authorized") == false -> "shizuku_denied"
+                        e is SecurityException -> "media_permission"
+                        e is java.io.FileNotFoundException -> "media_missing"
+                        else -> "media_access_failed"
+                    }
+                    main.post { result.error(code, message, null) }
                 }
             }
         }

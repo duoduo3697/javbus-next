@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +16,7 @@ import '../javdb/browse_page.dart';
 import '../javdb/supplement_state.dart';
 import 'library_filter_sheet.dart';
 import '../javdb/discovery_page.dart';
+import '../javdb/actor_browse_page.dart';
 import 'maker_follow_widgets.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -22,14 +25,14 @@ class LibraryPage extends ConsumerStatefulWidget {
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-enum _LibraryTab { discovery, censored, fc2, anime, genres, actors }
+enum _LibraryTab { discovery, censored, fc2, genres, actors }
 
 class _LibraryPageState extends ConsumerState<LibraryPage>
     with TickerProviderStateMixin {
   TabController? controller;
   List<_LibraryTab> visible = [];
   final visited = <_LibraryTab>{};
-  static const labels = ['发现', '有码', 'FC2', '动漫', '类型', '演员'];
+  static const labels = ['发现', '有码', 'FC2', '类型', '演员'];
   _LibraryTab get selected => visible[controller!.index];
   void changed() {
     if (mounted) setState(() => visited.add(selected));
@@ -78,13 +81,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
             ),
             _LibraryTab.discovery => const DiscoveryFilterButton(),
             _LibraryTab.fc2 => const BrowseFilterButton(zone: 3),
-            _LibraryTab.anime => const BrowseFilterButton(zone: 4),
+            _LibraryTab.actors when available =>
+              const ActorBrowseFilterButton(),
             _ => null,
           },
           onSearch: () => context.push(switch (selected) {
             _LibraryTab.actors => '/search?kind=actress',
             _LibraryTab.fc2 => '/search?source=fc2',
-            _LibraryTab.anime => '/search?source=anime',
             _ => '/search?source=regular',
           }),
         ),
@@ -106,15 +109,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
                           _LibraryTab.fc2 => const SupplementBrowseFeed(
                             zone: 3,
                           ),
-                          _LibraryTab.anime => const SupplementBrowseFeed(
-                            zone: 4,
-                          ),
                           _LibraryTab.genres => const _Genres(),
-                          _LibraryTab.actors => const ContentFeed(
-                            key: PageStorageKey('actresses'),
-                            query: FeedQuery(ContentKind.actress),
-                            emptyMessage: '暂时没有演员资料',
-                          ),
+                          _LibraryTab.actors => const ActorBrowsePage(),
                         },
                 ),
             ],
@@ -150,10 +146,6 @@ class _GenresState extends ConsumerState<_Genres>
 
   Future<void> refresh() async {
     await genres.refresh(force: true);
-    if (mounted && genres.error != null && genres.items.isNotEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('类型刷新失败，已有内容已保留')));
-    }
   }
 
   @override
@@ -233,18 +225,10 @@ class _GenresState extends ConsumerState<_Genres>
                 )
               else if (genres.error != null)
                 SliverToBoxAdapter(
-                  child: StatusView(
-                    message: genres.error is CatalogFailure
-                        ? (genres.error as CatalogFailure).message
-                        : '类型目录加载失败',
-                    action: '重试',
-                    onAction: refresh,
+                  child: ReadFailureNotice(
+                    error: genres.error!,
+                    message: '类型目录加载失败，下拉重试',
                   ),
-                )
-              else if (genres.items.isEmpty)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(child: StatusView(message: '暂时没有类型')),
                 ),
             ],
           ),

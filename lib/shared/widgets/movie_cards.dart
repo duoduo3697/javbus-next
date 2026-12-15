@@ -8,8 +8,8 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/app_state.dart';
+import '../data/catalog.dart';
 import '../data/catalog_source.dart';
-import '../../features/javdb/supplement_state.dart';
 import 'content_tag.dart';
 
 const _titleStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
@@ -50,42 +50,81 @@ String movieHistoryTime(DateTime time) =>
 bool movieTablet(BuildContext context) =>
     MediaQuery.sizeOf(context).shortestSide >= 600;
 
-class MovieGridMetrics {
+/// The same visible fields drive both rendering and grid measurement.
+class MovieCardContent {
+  const MovieCardContent({
+    required this.title,
+    this.code,
+    this.date,
+    this.tags = const [],
+    this.history,
+  });
+
+  factory MovieCardContent.fromItem(
+    CatalogItem item, {
+    bool showReleaseDate = true,
+    String? source,
+    String? history,
+  }) => MovieCardContent(
+    title: item.displayTitle,
+    code: item.movieCode,
+    date: showReleaseDate ? item.releaseDate : null,
+    tags: [...item.resourceTags, ?source],
+    history: history,
+  );
+
+  final String title;
+  final String? code, date, history;
+  final List<String> tags;
+
+  String? get displayCode =>
+      code?.trim().toUpperCase() == title.trim().toUpperCase() ? null : code;
+}
+
+/// Shared spacing for online, guest, local, search and history film cards.
+abstract final class MovieCardLayout {
+  static const rowGap = 12.0;
+  static const posterGap = 6.0;
+  static const metadataGap = 4.0;
+  static const sectionGap = 6.0;
+  static const metadataSpacing = 8.0;
+  static const metadataRunSpacing = 2.0;
+  static const tagSpacing = 5.0;
+  static const tagRunSpacing = 4.0;
+}
+
+class MovieGridMetrics extends _CardGridMetrics {
   MovieGridMetrics(
     BuildContext context,
     double width,
     MovieCardSize size, {
-    bool history = false,
-    bool hasCode = true,
-    bool hasDate = true,
-    bool hasTags = true,
-    bool hasHistory = false,
-    Iterable<String> codes = const [],
+    required List<MovieCardContent> contents,
   }) {
     final scale = math.max(
       1.0,
       MediaQuery.textScalerOf(context).scale(14) / 14,
     );
+    final target =
+        (switch (size) {
+          MovieCardSize.small => 140.0,
+          MovieCardSize.medium => 180.0,
+          MovieCardSize.large => 240.0,
+        }) *
+        scale;
     columns = movieTablet(context)
-        ? math.max(
-            1,
-            ((width - 20) /
-                    ((switch (size) {
-                              MovieCardSize.small => 140,
-                              MovieCardSize.medium => 180,
-                              MovieCardSize.large => 240,
-                            }) *
-                            scale +
-                        12))
-                .floor(),
-          )
+        ? math.max(1, ((width - 20) / (target + 12)).floor())
         : (width >= 300 * scale ? 2 : 1);
-    final cell = math.max(0.0, (width - 32 - 12 * (columns - 1)) / columns);
-    double lineHeight(
-      String text,
-      TextStyle style, {
-      double maxWidth = double.infinity,
-    }) {
+    final available = math.max(0.0, width - 32);
+    final shared = math.max(0.0, (available - 12 * (columns - 1)) / columns);
+    cell = movieTablet(context) ? math.min(shared, target) : shared;
+    spacing = columns > 1 ? (available - cell * columns) / (columns - 1) : 12;
+
+    final measurements = <(String, TextStyle, double, int?), Size>{};
+    final tagSizes = <String, Size>{};
+    Size measure(String text, TextStyle style, {double? width, int? maxLines}) {
+      final key = (text, style, width ?? cell, maxLines);
+      final cached = measurements[key];
+      if (cached != null) return cached;
       final painter = TextPainter(
         text: TextSpan(
           text: text,
@@ -93,86 +132,253 @@ class MovieGridMetrics {
         ),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
-      )..layout(maxWidth: maxWidth);
-      final height = painter.height;
+        maxLines: maxLines,
+      )..layout(maxWidth: math.max(0, width ?? cell));
+      final result = painter.size;
       painter.dispose();
-      return height;
+      measurements[key] = result;
+      return result;
     }
 
-    final lines = hasCode && hasDate ? 2 : (hasCode || hasDate ? 1 : 0);
-    final codeHeight = !hasCode || history || hasTags
-        ? 0.0
-        : codes.fold<double>(
-            lineHeight('AB-1234', _codeStyle),
-            (height, code) =>
-                math.max(height, lineHeight(code, _codeStyle, maxWidth: cell)),
-          );
-    final metadata = history
-        ? 140 * scale
-        : hasTags
-        ? 100 * scale
-        : 6 +
-              lineHeight('影片 Ag', _titleStyle) +
-              (lines == 0
-                  ? 0
-                  : 4 +
-                        (hasCode ? codeHeight : 0) +
-                        (hasDate ? lineHeight('2026-01-01', _dateStyle) : 0) +
-                        2 * (lines - 1)) +
-              2;
-    extent =
-        cell * 1.25 +
-        metadata +
-        (hasHistory && !history
-            ? 6 + lineHeight('本地文件 Ag', const TextStyle(fontSize: 12))
-            : 0);
+    double wrapHeight(List<Size> children, double gap, double runGap) {
+      var x = 0.0, line = 0.0, height = 0.0;
+      for (final child in children) {
+        if (x > 0 && x + gap + child.width > cell + .001) {
+          height += line + runGap;
+          x = 0;
+          line = 0;
+        }
+        x += (x == 0 ? 0 : gap) + child.width;
+        line = math.max(line, child.height);
+      }
+      return height + line;
+    }
+
+    double contentHeight(MovieCardContent content) {
+      final metadata = [
+        if (content.displayCode?.isNotEmpty ?? false)
+          measure(content.displayCode!, _codeStyle),
+        if (content.date?.isNotEmpty ?? false)
+          measure(content.date!, _dateStyle),
+      ];
+      final tags = [
+        for (final tag in content.tags)
+          tagSizes.putIfAbsent(tag, () => _compactTagSize(context, tag, cell)),
+      ];
+      return cell * 1.25 +
+          MovieCardLayout.posterGap +
+          measure(content.title, _titleStyle, maxLines: 1).height +
+          (metadata.isEmpty
+              ? 0
+              : MovieCardLayout.metadataGap +
+                    wrapHeight(
+                      metadata,
+                      MovieCardLayout.metadataSpacing,
+                      MovieCardLayout.metadataRunSpacing,
+                    )) +
+          (tags.isEmpty
+              ? 0
+              : MovieCardLayout.sectionGap +
+                    wrapHeight(
+                      tags,
+                      MovieCardLayout.tagSpacing,
+                      MovieCardLayout.tagRunSpacing,
+                    )) +
+          (content.history?.isNotEmpty != true
+              ? 0
+              : MovieCardLayout.sectionGap +
+                    measure(content.history!, _dateStyle).height);
+    }
+
+    setRows(contents.map(contentHeight).toList());
   }
-  late final int columns;
-  late final double extent;
-  SliverGridDelegate get delegate => SliverGridDelegateWithFixedCrossAxisCount(
-    crossAxisCount: columns,
-    crossAxisSpacing: 12,
-    mainAxisSpacing: 12,
-    mainAxisExtent: extent,
+}
+
+/// Actor names and optional source tags share the same row geometry rules.
+class ActorGridMetrics extends _CardGridMetrics {
+  ActorGridMetrics(
+    BuildContext context,
+    double width,
+    List<CatalogItem> items, {
+    required bool showSource,
+  }) {
+    final scale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(14) / 14,
+    );
+    columns = ((width - 32) / (112 * scale)).floor().clamp(1, 10);
+    spacing = 16;
+    cell = math.max(0, (width - 32 - spacing * (columns - 1)) / columns);
+    setRows([
+      for (final item in items)
+        (() {
+          final painter = TextPainter(
+            text: TextSpan(
+              text: item.displayTitle,
+              style: Theme.of(context).textTheme.bodyMedium?.merge(
+                const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  height: 1.3,
+                ),
+              ),
+            ),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 2,
+            ellipsis: '…',
+          )..layout(maxWidth: cell);
+          final height = painter.height;
+          painter.dispose();
+          return 80 +
+              10 +
+              height +
+              (showSource && catalogSource(item.id) != null
+                  ? 4 +
+                        _compactTagSize(
+                          context,
+                          catalogSource(item.id)!,
+                          cell,
+                        ).height
+                  : 0);
+        })(),
+    ]);
+  }
+}
+
+Size _compactTagSize(BuildContext context, String text, double width) {
+  final painter =
+      TextPainter(
+        text: TextSpan(
+          text: text,
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.merge(ContentTag.compactTextStyle),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(
+        maxWidth: math.max(0, width - ContentTag.compactPadding.horizontal),
+      );
+  final size = Size(
+    painter.width + ContentTag.compactPadding.horizontal,
+    painter.height + ContentTag.compactPadding.vertical,
   );
+  painter.dispose();
+  return size;
+}
+
+abstract class _CardGridMetrics {
+  void setRows(List<double> heights) {
+    for (var i = 0; i < heights.length; i += columns) {
+      var height = 0.0;
+      for (var j = i; j < math.min(i + columns, heights.length); j++) {
+        height = math.max(height, heights[j]);
+      }
+      rowHeights.add(height.ceilToDouble());
+      rowOffsets.add(
+        rowOffsets.last + rowHeights.last + MovieCardLayout.rowGap,
+      );
+    }
+  }
+
+  late final int columns;
+  late final double cell, spacing;
+  final rowOffsets = <double>[0];
+  final rowHeights = <double>[];
+
+  int rowAt(double offset) {
+    var low = 0, high = rowHeights.length;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      if (rowOffsets[mid + 1] <= offset) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low.clamp(0, math.max(0, rowHeights.length - 1));
+  }
+
+  double offsetForIndex(int index) =>
+      rowOffsets[(index ~/ columns).clamp(0, rowHeights.length)];
+  SliverGridDelegate get delegate => _CardGridDelegate(this);
+}
+
+class _CardGridDelegate extends SliverGridDelegateWithFixedCrossAxisCount {
+  _CardGridDelegate(this.metrics)
+    : super(
+        crossAxisCount: metrics.columns,
+        crossAxisSpacing: metrics.spacing,
+        mainAxisSpacing: MovieCardLayout.rowGap,
+      );
+  final _CardGridMetrics metrics;
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) => _CardGridLayout(
+    metrics,
+    axisDirectionIsReversed(constraints.crossAxisDirection),
+  );
+  @override
+  bool shouldRelayout(SliverGridDelegateWithFixedCrossAxisCount oldDelegate) =>
+      oldDelegate is! _CardGridDelegate ||
+      !identical(metrics, oldDelegate.metrics);
+}
+
+class _CardGridLayout extends SliverGridLayout {
+  const _CardGridLayout(this.metrics, this.reverse);
+  final _CardGridMetrics metrics;
+  final bool reverse;
+  @override
+  int getMinChildIndexForScrollOffset(double scrollOffset) =>
+      metrics.rowAt(scrollOffset) * metrics.columns;
+  @override
+  int getMaxChildIndexForScrollOffset(double scrollOffset) =>
+      (metrics.rowAt(scrollOffset) + 1) * metrics.columns - 1;
+  @override
+  SliverGridGeometry getGeometryForChildIndex(int index) {
+    final column = reverse
+        ? metrics.columns - 1 - index % metrics.columns
+        : index % metrics.columns;
+    return SliverGridGeometry(
+      scrollOffset: metrics.offsetForIndex(index),
+      crossAxisOffset: column * (metrics.cell + metrics.spacing),
+      mainAxisExtent: metrics.rowHeights[index ~/ metrics.columns],
+      crossAxisExtent: metrics.cell,
+    );
+  }
+
+  @override
+  double computeMaxScrollOffset(int childCount) => childCount == 0
+      ? 0
+      : metrics.rowOffsets[(childCount - 1) ~/ metrics.columns + 1] -
+            MovieCardLayout.rowGap;
 }
 
 /// Shared by remote films, the offline catalog and browsing history.
-class MovieCard extends ConsumerWidget {
+class MovieCard extends StatelessWidget {
   const MovieCard({
     super.key,
     required this.id,
-    required this.title,
+    required this.content,
     required this.poster,
     required this.onTap,
-    this.code,
-    this.date,
-    this.tags = const [],
-    this.history,
     this.trailing,
     this.trimPosterBorder = true,
-    this.sourceId,
   });
-  final String id, title;
-  final String? sourceId;
+  final String id;
+  final MovieCardContent content;
   final Widget poster;
   final VoidCallback? onTap;
-  final String? code, date, history;
-  final List<String> tags;
   final Widget? trailing;
   final bool trimPosterBorder;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Builder(
+  Widget build(BuildContext context) => Builder(
     builder: (context) {
-      final source = ref.watch(supplementAvailableProvider)
-          ? catalogSource(sourceId ?? id)
-          : null;
-      final displayTags = [...tags, ?source];
-      final displayCode =
-          code?.trim().toUpperCase() == title.trim().toUpperCase()
-          ? null
-          : code;
+      final title = content.title,
+          date = content.date,
+          history = content.history;
+      final displayTags = content.tags;
+      final displayCode = content.displayCode;
       final gestures = context
           .findAncestorStateOfType<_MovieCardGesturesState>();
       gestures?.hint();
@@ -217,7 +423,7 @@ class MovieCard extends ConsumerWidget {
                                 ClipRect(
                                   child: Transform.scale(
                                     scale: trimPosterBorder ? 1.05 : 1,
-                                    child: poster,
+                                    child: IgnorePointer(child: poster),
                                   ),
                                 ),
                                 Positioned(
@@ -245,7 +451,7 @@ class MovieCard extends ConsumerWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: MovieCardLayout.posterGap),
                         ExcludeSemantics(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -262,10 +468,13 @@ class MovieCard extends ConsumerWidget {
                               ),
                               if ((displayCode?.isNotEmpty ?? false) ||
                                   (date?.isNotEmpty ?? false)) ...[
-                                const SizedBox(height: 4),
+                                const SizedBox(
+                                  height: MovieCardLayout.metadataGap,
+                                ),
                                 Wrap(
-                                  spacing: 8,
-                                  runSpacing: 2,
+                                  spacing: MovieCardLayout.metadataSpacing,
+                                  runSpacing:
+                                      MovieCardLayout.metadataRunSpacing,
                                   children: [
                                     if (displayCode?.isNotEmpty ?? false)
                                       Text(
@@ -291,10 +500,12 @@ class MovieCard extends ConsumerWidget {
                                 ),
                               ],
                               if (displayTags.isNotEmpty) ...[
-                                const SizedBox(height: 6),
+                                const SizedBox(
+                                  height: MovieCardLayout.sectionGap,
+                                ),
                                 Wrap(
-                                  spacing: 5,
-                                  runSpacing: 4,
+                                  spacing: MovieCardLayout.tagSpacing,
+                                  runSpacing: MovieCardLayout.tagRunSpacing,
                                   children: [
                                     for (final tag in displayTags)
                                       ContentTag.resource(
@@ -304,8 +515,10 @@ class MovieCard extends ConsumerWidget {
                                   ],
                                 ),
                               ],
-                              if (history != null) ...[
-                                const SizedBox(height: 6),
+                              if (history?.isNotEmpty ?? false) ...[
+                                const SizedBox(
+                                  height: MovieCardLayout.sectionGap,
+                                ),
                                 Text(
                                   history!,
                                   style: TextStyle(

@@ -74,7 +74,7 @@ void main() {
       MemoryStore(),
     );
     addTearDown(repo.dispose);
-    for (final zone in [3, 4]) {
+    for (final zone in [3]) {
       final filter = BrowseFilter(
         zone: zone,
         flags: ['m', 'c', 's', 'i'],
@@ -124,21 +124,21 @@ void main() {
     await repo.fetch(
       FeedQuery(
         ContentKind.movie,
-        filter: const BrowseFilter(zone: 4, month: 12).key,
+        filter: const BrowseFilter(zone: 3, month: 12).key,
       ),
       0,
     );
     expect(
       f.site.adapter.calls.last.uri.queryParameters['filter_by'],
-      '4:t:::::12',
+      '3:t:::::12',
     );
     for (final flag in ['p', 'v', 'duration']) {
       expect(
-        () => BrowseFilter.parse(BrowseFilter(zone: 4, flags: [flag]).key),
+        () => BrowseFilter.parse(BrowseFilter(zone: 3, flags: [flag]).key),
         throwsA(isA<FormatException>()),
       );
     }
-    final groups = await repo.fetchBrowseTags(4);
+    final groups = await repo.fetchBrowseTags(3);
     expect(groups.any((g) => g.id == 'duration'), false);
     expect(groups.first.items.containsKey('p'), false);
   });
@@ -152,16 +152,19 @@ void main() {
         MemoryStore(),
       );
       addTearDown(repo.dispose);
-      final search = await repo.fetch(
-        const FeedQuery(
-          ContentKind.movie,
-          keyword: 'fiction',
-          movieSource: MovieSource.anime,
+      final before = f.site.adapter.calls.length;
+      await expectLater(
+        repo.fetch(
+          const FeedQuery(
+            ContentKind.movie,
+            keyword: 'fiction',
+            movieSource: MovieSource.anime,
+          ),
+          0,
         ),
-        0,
+        throwsA(isA<CatalogFailure>()),
       );
-      expect(search.items.single.movieCode, 'ANIME-001');
-      expect(f.site.adapter.calls.last.uri.queryParameters['movie_type'], '4');
+      expect(f.site.adapter.calls.length, before);
       final wrong = await supplement(fixture: site);
       site.wrongBrowseZone = true;
       final other = SupplementCatalog(
@@ -189,22 +192,21 @@ void main() {
     );
     addTearDown(container.dispose);
     expect(container.read(browseFilterProvider(3)).flags, ['m']);
-    expect(container.read(browseFilterProvider(4)).conditions, isEmpty);
+    expect(
+      () => BrowseFilter.parse(const BrowseFilter(zone: 4).key),
+      throwsFormatException,
+    );
     await container
         .read(browseFilterProvider(3).notifier)
         .select(
           const BrowseFilter(zone: 3, flags: ['c'], tags: {'42': '虚构标签'}),
         );
-    await container
-        .read(browseFilterProvider(4).notifier)
-        .select(const BrowseFilter(zone: 4, month: 1, sort: BrowseSort.score));
     expect(container.read(browseFilterProvider(3)).conditions, ['含字幕', '虚构标签']);
-    expect(container.read(browseFilterProvider(4)).conditions, ['评分', '1 月']);
     final fresh = ProviderContainer(
       overrides: [preferencesProvider.overrideWithValue(prefs)],
     );
     addTearDown(fresh.dispose);
-    expect(fresh.read(browseFilterProvider(4)).month, 1);
+
     expect(
       jsonDecode(
         Uri.decodeComponent(

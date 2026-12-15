@@ -26,6 +26,13 @@ android {
     ndkVersion = flutter.ndkVersion
     buildFeatures { aidl = true }
 
+    packaging {
+        jniLibs {
+            // Compress native libraries in APKs; Android extracts them at install time.
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

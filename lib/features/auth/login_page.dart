@@ -175,6 +175,7 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
+                  key: const ValueKey('login-captcha-refresh'),
                   width: imageWidth,
                   height: 56,
                   child: Semantics(
@@ -220,20 +221,6 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                       ),
                     ),
                   ),
-                ),
-                Container(
-                  width: 1,
-                  height: 24,
-                  color: context.theme.colors.border,
-                ),
-                IconButton(
-                  tooltip: '刷新验证码',
-                  constraints: const BoxConstraints.tightFor(
-                    width: 48,
-                    height: 56,
-                  ),
-                  onPressed: refresh ? () => load(imageOnly: true) : null,
-                  icon: const Icon(FLucideIcons.refreshCw, size: 20),
                 ),
                 const SizedBox(width: 4),
               ],
@@ -415,7 +402,7 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                             child: Semantics(
                               liveRegion: true,
                               child: Text(
-                                '验证码加载失败，点击图片或刷新图标重试',
+                                '验证码加载失败，点击图片重试',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: context.theme.colors.destructive,

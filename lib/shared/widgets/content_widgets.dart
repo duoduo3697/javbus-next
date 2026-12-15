@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/catalog.dart';
+import '../data/movie_sources.dart';
 import '../state/app_state.dart';
 import '../state/feed_controller.dart';
 import 'catalog_image.dart';
@@ -13,6 +15,7 @@ import 'movie_cards.dart';
 import 'scroll_to_top.dart';
 import 'content_tag.dart';
 import 'app_menu.dart';
+import 'app_feedback.dart';
 import '../../features/forum/forum_images.dart';
 import '../../features/profile/profile_repository.dart';
 import '../../features/library/movie_date_groups.dart';
@@ -153,37 +156,43 @@ class StatusView extends StatelessWidget {
   final VoidCallback? onAction;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(32),
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          FLucideIcons.layers,
-          size: 28,
-          color: context.theme.colors.mutedForeground,
-        ),
-        const SizedBox(height: 16),
         Text(
           message,
           textAlign: TextAlign.center,
           style: TextStyle(
+            fontSize: 15,
+            height: 1.5,
             color: context.theme.colors.mutedForeground,
-            height: 1.7,
           ),
         ),
         if (action != null) ...[
-          const SizedBox(height: 16),
-          FButton(variant: .outline, onPress: onAction, child: Text(action!)),
+          const SizedBox(height: 12),
+          TextButton(
+            onPressed: onAction,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              textStyle: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            child: Text(action!),
+          ),
         ],
       ],
     ),
   );
 }
 
-void openItem(BuildContext context, CatalogItem item) {
+void openItem(BuildContext context, CatalogItem item, {MovieSources? sources}) {
   FocusManager.instance.primaryFocus?.unfocus();
   context.push(
     '${item.kind == ContentKind.post ? '/post' : '/item'}/${item.id}',
+    extra: sources,
   );
 }
 
@@ -198,6 +207,40 @@ void openVendor(
 ) => context.push(
   '/vendor/${Uri.encodeComponent(vendor.id)}?title=${Uri.encodeQueryComponent('$role · ${vendor.name}')}',
 );
+
+/// Correct during layout so inserting an exact match does not paint a jumped frame.
+class _GridScrollCorrection extends SingleChildRenderObjectWidget {
+  const _GridScrollCorrection({required this.correction, required super.child});
+  final double correction;
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderGridScrollCorrection()..correction = correction;
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderGridScrollCorrection renderObject,
+  ) => renderObject.correction = correction;
+}
+
+class _RenderGridScrollCorrection extends RenderProxySliver {
+  double _correction = 0;
+  set correction(double value) {
+    if (_correction == value) return;
+    _correction = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    if (_correction.abs() > .01) {
+      final value = _correction;
+      _correction = 0;
+      geometry = SliverGeometry(scrollOffsetCorrection: value);
+      return;
+    }
+    super.performLayout();
+  }
+}
 
 class ItemCard extends ConsumerWidget {
   const ItemCard({
@@ -220,11 +263,13 @@ class ItemCard extends ConsumerWidget {
     if (!actor) {
       return MovieCard(
         id: item.id,
-        sourceId: sourceId,
-        title: item.displayTitle,
-        code: item.movieCode,
-        date: item.releaseDate,
-        tags: item.resourceTags,
+        content: MovieCardContent.fromItem(
+          item,
+          showReleaseDate: showReleaseDate,
+          source: ref.watch(supplementAvailableProvider)
+              ? catalogSource(sourceId ?? item.id)
+              : null,
+        ),
         onTap: onTap ?? () => openItem(context, item),
         poster: item.coverUrl != null && item.pageUrl != null
             ? CatalogImage(
@@ -278,7 +323,7 @@ class ItemCard extends ConsumerWidget {
                   dimension: 80,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
-                    child: image(),
+                    child: IgnorePointer(child: image()),
                   ),
                 ),
               )
@@ -341,8 +386,10 @@ class ItemGrid extends ConsumerStatefulWidget {
     this.onOpen,
     this.badges = const {},
     this.sourceIds = const {},
+    this.preserveVisibleItem = false,
   });
   final List<CatalogItem> items;
+  final bool preserveVisibleItem;
   final bool showReleaseDate;
   final bool showRank;
   final ValueChanged<CatalogItem>? onOpen;
@@ -353,13 +400,30 @@ class ItemGrid extends ConsumerStatefulWidget {
 }
 
 class _ItemGridState extends ConsumerState<ItemGrid> {
-  List<CatalogItem> get items => widget.items;
+  List<CatalogItem>? _sourceItems;
+  int _sourceLength = -1;
+  List<CatalogItem> _visibleItems = const [];
+  List<CatalogItem> get items {
+    if (!identical(_sourceItems, widget.items) ||
+        _sourceLength != widget.items.length) {
+      _sourceItems = widget.items;
+      _sourceLength = widget.items.length;
+      _visibleItems = widget.items
+          .where((item) => !isRemovedOnlineContent(item))
+          .toList();
+    }
+    return _visibleItems;
+  }
+
   bool get showReleaseDate => widget.showReleaseDate;
   bool get showRank => widget.showRank;
   ValueChanged<CatalogItem>? get onOpen => widget.onOpen;
   Map<String, String> get badges => widget.badges;
   Object? metricsKey;
   MovieGridMetrics? metrics;
+  Object? actorMetricsKey;
+  ActorGridMetrics? actorMetrics;
+  List<String> anchorIds = const [];
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, constraints) {
@@ -374,6 +438,7 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
         sliver: SliverGrid(
           delegate: SliverChildBuilderDelegate(
             (context, index) => Stack(
+              key: ValueKey(items[index].id),
               children: [
                 ItemCard(
                   key: ValueKey(items[index].id),
@@ -405,7 +470,9 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
                 if (showRank)
                   Positioned(
                     top: 4,
-                    left: 4,
+                    left: actors
+                        ? math.max(0, (actorMetrics!.cell - 80) / 2) + 4
+                        : 4,
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -418,10 +485,13 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
                             vertical: 4,
                           ),
                           child: Text(
-                            '${index + 1}',
+                            actors ? '#${index + 1}' : '${index + 1}',
                             semanticsLabel: '第 ${index + 1} 名',
                             style: TextStyle(
-                              color: context.theme.colors.primary,
+                              color: actors
+                                  ? context.theme.colors.mutedForeground
+                                  : context.theme.colors.primary,
+                              fontSize: actors ? 12 : null,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -437,19 +507,24 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
         ),
       );
       if (actors) {
-        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final columns =
-            ((constraints.crossAxisExtent - 32) / (112 * math.max(1, scale)))
-                .floor()
-                .clamp(1, 10);
-        return grid(
-          SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            crossAxisSpacing: 16,
-            mainAxisSpacing: 16,
-            mainAxisExtent: 90 + (44 + (showSource ? 28 : 0)) * scale,
-          ),
+        final key = (
+          items,
+          items.length,
+          constraints.crossAxisExtent,
+          MediaQuery.of(context),
+          Theme.of(context),
+          showSource,
         );
+        if (actorMetricsKey != key) {
+          actorMetricsKey = key;
+          actorMetrics = ActorGridMetrics(
+            context,
+            constraints.crossAxisExtent,
+            items,
+            showSource: showSource,
+          );
+        }
+        return grid(actorMetrics!.delegate);
       }
       return Consumer(
         builder: (context, ref, _) {
@@ -465,24 +540,53 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
             Theme.of(context),
             size,
             showSource,
+            showReleaseDate,
+            widget.sourceIds,
           );
+          var correction = 0.0;
           if (metricsKey != key) {
+            final previous = metrics;
             metricsKey = key;
             metrics = MovieGridMetrics(
               context,
               constraints.crossAxisExtent,
               size,
-              hasCode: items.any((item) => item.movieCode?.isNotEmpty ?? false),
-              hasDate: items.any(
-                (item) => item.releaseDate?.isNotEmpty ?? false,
-              ),
-              hasTags:
-                  showSource ||
-                  items.any((item) => item.resourceTags.isNotEmpty),
-              codes: items.map((item) => item.movieCode ?? ''),
+              contents: [
+                for (final item in items)
+                  MovieCardContent.fromItem(
+                    item,
+                    showReleaseDate: showReleaseDate,
+                    source: showSource
+                        ? catalogSource(widget.sourceIds[item.id] ?? item.id)
+                        : null,
+                  ),
+              ],
             );
+            if (widget.preserveVisibleItem &&
+                previous != null &&
+                anchorIds.isNotEmpty &&
+                constraints.scrollOffset > 8) {
+              final row = previous.rowAt(constraints.scrollOffset - 8);
+              final oldIndex = row * previous.columns;
+              if (oldIndex >= 0 && oldIndex < anchorIds.length) {
+                final newIndex = items.indexWhere(
+                  (item) => item.id == anchorIds[oldIndex],
+                );
+                if (newIndex >= 0) {
+                  correction =
+                      metrics!.offsetForIndex(newIndex) -
+                      previous.rowOffsets[row];
+                }
+              }
+            }
+            anchorIds = widget.preserveVisibleItem
+                ? items.map((item) => item.id).toList()
+                : const [];
           }
-          return grid(metrics!.delegate);
+          return _GridScrollCorrection(
+            correction: correction,
+            child: grid(metrics!.delegate),
+          );
         },
       );
     },
@@ -613,95 +717,108 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
       key: ValueKey(movieRange),
       child: ListenableBuilder(
         listenable: feed,
-        builder: (context, _) => RefreshIndicator(
-          onRefresh: () async {
-            await Future.wait([
-              feed.refresh(),
-              if (widget.onRefresh != null) widget.onRefresh!(),
-            ]);
-          },
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (notification) {
-              if (TickerMode.valuesOf(context).enabled &&
-                  notification.depth == 0 &&
-                  notification.metrics.extentAfter < 240 &&
-                  feed.error == null) {
-                feed.loadMore();
-              }
-              return false;
-            },
-            child: CustomScrollView(
-              key: PageStorageKey((
-                widget.key ?? widget.query.kind,
-                rangeRevision,
-              )),
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                ...widget.headerSlivers,
-                if (widget.query.kind == ContentKind.movie)
-                  SliverToBoxAdapter(
-                    child: widget.movieControls ?? const MovieRangeSelect(),
-                  ),
-                if (feed.items.isNotEmpty)
-                  if (widget.query.kind == ContentKind.post)
-                    SliverList.builder(
-                      itemCount: feed.items.length,
-                      itemBuilder: (context, index) => PostTile(
-                        item: feed.items[index],
-                        selected: widget.selectedId == feed.items[index].id,
-                        onTap: () {
-                          if (widget.onPost != null) {
-                            widget.onPost!(feed.items[index]);
-                          } else {
-                            openItem(context, feed.items[index]);
-                          }
-                        },
+        builder: (context, _) => ReadFailureBoundary(
+          error: feed.loading ? null : feed.error,
+          revision: feed.failureRevision,
+          message: readFailureMessage(
+            feed.error,
+            partial: feed.items.isNotEmpty,
+            pagination: feed.failedPagination,
+          ),
+          onLogin: () => context.push(
+            (widget.query.movieSource == MovieSource.fc2 ||
+                    (widget.query.filter?.startsWith('javdb:') ?? false))
+                ? '/me/supplement'
+                : '/me/login',
+          ),
+          child: ReadRetryScroll(
+            failedPage: feed.failedPagination,
+            loading: feed.loading,
+            onRetry: feed.retry,
+            child: RefreshIndicator(
+              onRefresh: () async {
+                await Future.wait([
+                  feed.error != null ? feed.retry() : feed.refresh(),
+                  if (widget.onRefresh != null) widget.onRefresh!(),
+                ]);
+              },
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (TickerMode.valuesOf(context).enabled &&
+                      notification.depth == 0 &&
+                      notification.metrics.extentAfter < 240 &&
+                      feed.error == null) {
+                    feed.loadMore();
+                  }
+                  return false;
+                },
+                child: CustomScrollView(
+                  key: PageStorageKey((
+                    widget.key ?? widget.query.kind,
+                    rangeRevision,
+                  )),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    ...widget.headerSlivers,
+                    if (widget.query.kind == ContentKind.movie)
+                      SliverToBoxAdapter(
+                        child: widget.movieControls ?? const MovieRangeSelect(),
                       ),
-                    )
-                  else if (widget.groupMoviesByDate)
-                    MovieDateGroups(items: feed.items)
-                  else
-                    ItemGrid(items: feed.items, showRank: widget.showRank),
-                SliverToBoxAdapter(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 24, 0, 40),
-                      child: feed.loading
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : feed.error != null
-                          ? StatusView(
-                              message:
-                                  '${feed.error is CatalogFailure ? (feed.error as CatalogFailure).message : '暂时无法加载，已有内容已保留'}${widget.query.keyword.isNotEmpty && feed.items.isNotEmpty ? '\n仍显示上次结果' : ''}',
-                              action: feed.error.toString().contains('登录')
-                                  ? '登录'
-                                  : '重试',
-                              onAction: feed.error.toString().contains('登录')
-                                  ? () => context.push('/me/login')
-                                  : feed.retry,
-                            )
-                          : feed.items.isEmpty
-                          ? StatusView(message: widget.emptyMessage)
-                          : feed.nextPage == null
-                          ? Text(
-                              '已经到底了',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: context.theme.colors.mutedForeground,
-                              ),
-                            )
-                          : FButton(
-                              variant: .ghost,
-                              onPress: feed.loadMore,
-                              child: const Text('加载更多'),
-                            ),
+                    if (feed.items.isNotEmpty)
+                      if (widget.query.kind == ContentKind.post)
+                        SliverList.builder(
+                          itemCount: feed.items.length,
+                          itemBuilder: (context, index) => PostTile(
+                            item: feed.items[index],
+                            selected: widget.selectedId == feed.items[index].id,
+                            onTap: () {
+                              if (widget.onPost != null) {
+                                widget.onPost!(feed.items[index]);
+                              } else {
+                                openItem(context, feed.items[index]);
+                              }
+                            },
+                          ),
+                        )
+                      else if (widget.groupMoviesByDate)
+                        MovieDateGroups(items: feed.items)
+                      else
+                        ItemGrid(items: feed.items, showRank: widget.showRank),
+                    SliverToBoxAdapter(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 24, 0, 40),
+                          child: feed.loading
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : feed.error != null
+                              ? const SizedBox.shrink()
+                              : feed.items.isEmpty
+                              ? StatusView(message: widget.emptyMessage)
+                              : feed.nextPage == null
+                              ? Text(
+                                  '已经到底了',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: context.theme.colors.mutedForeground,
+                                  ),
+                                )
+                              : FButton(
+                                  variant: .ghost,
+                                  onPress: feed.loadMore,
+                                  child: const Text('加载更多'),
+                                ),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -804,6 +921,7 @@ class PostTile extends ConsumerWidget {
     this.metadata,
     this.trailing,
     this.collectedAt,
+    this.readingPosition,
   });
   final CatalogItem item;
   final bool selected;
@@ -813,6 +931,7 @@ class PostTile extends ConsumerWidget {
   final String? metadata;
   final Widget? trailing;
   final String? collectedAt;
+  final String? readingPosition;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -865,14 +984,37 @@ class PostTile extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  item.title,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    height: 1.45,
-                    color: read ? colors.mutedForeground : colors.foreground,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.title,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                          height: 1.45,
+                          color: read
+                              ? colors.mutedForeground
+                              : colors.foreground,
+                        ),
+                      ),
+                    ),
+                    if (readingPosition != null) ...[
+                      const SizedBox(width: 12),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          readingPosition!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.45,
+                            color: colors.mutedForeground,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 if (totalImages > 0) ...[
                   const SizedBox(height: 12),

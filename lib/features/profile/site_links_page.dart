@@ -53,117 +53,112 @@ class _SiteLinksPageState extends ConsumerState<SiteLinksPage> {
     return PageFrame(
       title: '站内链接',
       maxWidth: 680,
-      actions: [
-        IconButton(
-          tooltip: '刷新域名',
-          onPressed: busy
-              ? null
-              : () => run(() async {
-                  await links.refresh();
-                  if (context.mounted) inform(context, '域名已更新，历史地址仍保留');
-                }),
-          icon: const Icon(FLucideIcons.refreshCw),
-        ),
-      ],
       child: ListenableBuilder(
         listenable: links,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            const Text('帖子里的备用域名链接可直接打开对应页面，内容统一通过主域名访问，继续使用当前登录。'),
-            const SizedBox(height: 24),
-            FTextField(
-              control: FTextFieldControl.managed(controller: input),
-              label: const Text('添加域名'),
-              hint: '例如 www.example.casa',
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.done,
-              autocorrect: false,
-              enabled: !busy,
-              onSubmit: (_) => add(),
-            ),
-            const SizedBox(height: 12),
-            FButton(onPress: busy ? null : add, child: const Text('添加域名')),
-            if (busy)
-              const Padding(
-                padding: EdgeInsets.only(top: 16),
-                child: LinearProgressIndicator(),
+        builder: (context, _) => RefreshIndicator(
+          onRefresh: () => run(() async {
+            await links.refresh();
+            if (context.mounted) inform(context, '域名已更新，历史地址仍保留');
+          }),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(24),
+            children: [
+              const Text('帖子里的备用域名链接可直接打开对应页面，内容统一通过主域名访问，继续使用当前登录。'),
+              const SizedBox(height: 24),
+              FTextField(
+                control: FTextFieldControl.managed(controller: input),
+                label: const Text('添加域名'),
+                hint: '例如 www.example.casa',
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.done,
+                autocorrect: false,
+                enabled: !busy,
+                onSubmit: (_) => add(),
               ),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    error!,
-                    style: TextStyle(color: context.theme.colors.destructive),
+              const SizedBox(height: 12),
+              FButton(onPress: busy ? null : add, child: const Text('添加域名')),
+              if (busy)
+                const Padding(
+                  padding: EdgeInsets.only(top: 16),
+                  child: LinearProgressIndicator(),
+                ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      error!,
+                      style: TextStyle(color: context.theme.colors.destructive),
+                    ),
                   ),
                 ),
+              const SizedBox(height: 24),
+              Text(
+                '已识别域名 · ${links.domains.length}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-            const SizedBox(height: 24),
-            Text(
-              '已识别域名 · ${links.domains.length}',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final source in [
-                  'main',
-                  'manual',
-                  'announcement',
-                  'initial',
-                ])
-                  ContentTag(
-                    label: _source(source).label,
-                    tone: _source(source).tone,
-                    soft: true,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = (constraints.maxWidth / 160).floor().clamp(
-                  1,
-                  4,
-                );
-                final width =
-                    (constraints.maxWidth - (columns - 1) * 8) / columns;
-                return Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final e in links.domains.entries)
-                      SizedBox(
-                        width: width,
-                        child: Semantics(
-                          label: '${_source(e.value.source).label}来源',
-                          child: Tooltip(
-                            message: e.key,
-                            child: ContentTag(
-                              label: e.key,
-                              tone: _source(e.value.source).tone,
-                              soft: true,
-                              compact: true,
-                              reserveDeleteSpace: true,
-                              maxLines: 1,
-                              enabled: !busy,
-                              onDeleted: e.key == 'javbus.com'
-                                  ? null
-                                  : () => run(() => links.remove(e.key)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final source in [
+                    'main',
+                    'manual',
+                    'announcement',
+                    'initial',
+                  ])
+                    ContentTag(
+                      label: _source(source).label,
+                      tone: _source(source).tone,
+                      soft: true,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = (constraints.maxWidth / 160).floor().clamp(
+                    1,
+                    4,
+                  );
+                  final width =
+                      (constraints.maxWidth - (columns - 1) * 8) / columns;
+                  return Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final e in links.domains.entries)
+                        SizedBox(
+                          width: width,
+                          child: Semantics(
+                            label: '${_source(e.value.source).label}来源',
+                            child: Tooltip(
+                              message: e.key,
+                              child: ContentTag(
+                                label: e.key,
+                                tone: _source(e.value.source).tone,
+                                soft: true,
+                                compact: true,
+                                reserveDeleteSpace: true,
+                                maxLines: 1,
+                                enabled: !busy,
+                                onDeleted: e.key == 'javbus.com'
+                                    ? null
+                                    : () => run(() => links.remove(e.key)),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 16),
-            const Text('点标签内的叉号可直接移除备用域名。主页再次公告时会重新收录。清理浏览缓存或退出登录不会清空此列表。'),
-          ],
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              const Text('点标签内的叉号可直接移除备用域名。主页再次公告时会重新收录。清理浏览缓存或退出登录不会清空此列表。'),
+            ],
+          ),
         ),
       ),
     );

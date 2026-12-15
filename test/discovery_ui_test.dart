@@ -197,8 +197,7 @@ void main() {
         find.byKey(const ValueKey('favorite-categories')),
       );
       expect(favorites.controller!.index, 1);
-      await tap(tester, find.widgetWithText(Tab, '动漫'));
-      expect(favorites.controller!.index, 2);
+      expect(find.widgetWithText(Tab, '动漫'), findsNothing);
       expect(find.text('重置'), findsNothing);
       expect(tester.takeException(), isNull);
     });

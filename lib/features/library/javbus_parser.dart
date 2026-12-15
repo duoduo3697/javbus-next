@@ -2,6 +2,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/movie_resources.dart';
 import '../../shared/data/magnet_link.dart';
 import 'javbus_client.dart';
 import 'movie_date.dart';
@@ -233,7 +234,7 @@ abstract final class JavbusParser {
         ),
       );
     }
-    if (result.isNotEmpty) return result.values.toList();
+    if (result.isNotEmpty) return uniqueMovieResources(result.values);
     if (!invalid &&
         RegExp(
           r'(?:暫|暂|沒|没|無|无|尚未).{0,12}(?:磁力|种子|種子)|no (?:magnet|torrent)',

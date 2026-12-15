@@ -6,13 +6,12 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/movie_identity.dart';
 import '../../shared/state/feed_controller.dart';
 
-enum MovieSearchType { all, censored, fc2, anime }
+enum MovieSearchType { all, censored, fc2 }
 
 const movieSearchLabels = {
   MovieSearchType.all: '全部',
   MovieSearchType.censored: '有码',
   MovieSearchType.fc2: 'FC2',
-  MovieSearchType.anime: '动漫',
 };
 
 class MovieSearchMatch {
@@ -35,21 +34,16 @@ List<FeedQuery> movieSearchQueries(
     FeedQuery(ContentKind.movie, keyword: keyword, movieRange: range),
   if (includeSupplement)
     for (final zone in switch (type) {
-      MovieSearchType.all => [0, 3, 4],
+      MovieSearchType.all => [0, 3],
       MovieSearchType.censored => [0],
       MovieSearchType.fc2 => [3],
-      MovieSearchType.anime => [4],
     })
       FeedQuery(
         ContentKind.movie,
         keyword: keyword,
         movieRange: range,
         filter: 'javdb:search:$zone',
-        movieSource: zone == 3
-            ? MovieSource.fc2
-            : zone == 4
-            ? MovieSource.anime
-            : MovieSource.regular,
+        movieSource: zone == 3 ? MovieSource.fc2 : MovieSource.regular,
       ),
 ];
 
@@ -87,6 +81,18 @@ class MovieSearchController extends ChangeNotifier {
   bool get loading => feeds.any((f) => f.loading);
   bool get hasErrors => feeds.any((f) => f.error != null);
   bool get hasMore => feeds.any((f) => f.nextPage != null && f.error == null);
+  Object? get failure =>
+      feeds.where((feed) => feed.error != null).firstOrNull?.error;
+  String get failureRevision => feeds
+      .map((feed) => feed.error == null ? '-' : '${feed.failureRevision}')
+      .join(',');
+  bool get failedPagination => feeds.any((feed) => feed.failedPagination);
+  Future<void> retryPagination() => Future.wait(
+    feeds
+        .where((feed) => feed.failedPagination && !feed.loading)
+        .map((feed) => feed.retry()),
+  );
+  Future<void> pullRefresh() => hasErrors ? retry() : refresh();
   String _key(CatalogItem item) => movieSearchIdentity(item);
 
   List<MovieSearchMatch> get matches {
@@ -103,6 +109,8 @@ class MovieSearchController extends ChangeNotifier {
 
   CatalogItem preferred(CatalogItem item) =>
       _matches[_key(item)]?.preferred ?? item;
+  List<CatalogItem> recordsFor(CatalogItem item) =>
+      _matches[_key(item)]?.records ?? [item];
   void _changed() {
     if (_disposed || _scheduled) return;
     _scheduled = true;
@@ -121,7 +129,9 @@ class MovieSearchController extends ChangeNotifier {
     while (feeds.any((f) => index < f.items.length)) {
       for (final feed in feeds) {
         if (index >= feed.items.length) continue;
-        final item = feed.items[index], key = _key(feed.items[index]);
+        final item = feed.items[index];
+        if (isRemovedOnlineContent(item)) continue;
+        final key = _key(item);
         final rows = incoming.putIfAbsent(key, () => []);
         if (!rows.any((row) => row.id == item.id)) rows.add(item);
       }

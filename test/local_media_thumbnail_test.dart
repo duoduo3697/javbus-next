@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/features/local_media/local_media_repository.dart';
 import 'package:jnext/shared/data/disk_cache.dart';
+import 'package:jnext/shared/widgets/image_retention.dart';
 
 import 'local_media_test.dart' show video;
 
@@ -20,6 +21,33 @@ class ThumbnailFixture extends LocalMediaPlatform {
 }
 
 void main() {
+  test('recent local thumbnails reuse bytes within the shared bounded memory cache', () async {
+    final platform = ThumbnailFixture();
+    final retained = ImageRetention(maxBytes: 3, maxEntries: 1);
+    final container = ProviderContainer(
+      overrides: [
+        imageRetentionProvider.overrideWithValue(retained),
+        localMediaPlatformProvider.overrideWithValue(platform),
+      ],
+    );
+    addTearDown(container.dispose);
+    final source = localVideoThumbnailProvider(video);
+    var visible = container.listen(source, (_, _) {});
+    final bytes = await container.read(source.future);
+    visible.close();
+    await container.pump();
+    visible = container.listen(source, (_, _) {});
+    expect(identical(await container.read(source.future), bytes), true);
+    expect(platform.calls, 1);
+    visible.close();
+    retained.clear();
+    await container.pump();
+    visible = container.listen(source, (_, _) {});
+    await container.read(source.future);
+    expect(platform.calls, 2);
+    expect(retained.bytes, lessThanOrEqualTo(3));
+    visible.close();
+  });
   test('derived thumbnails survive restart, invalidate on file change and clear independently', () async {
     final directory = await Directory.systemTemp.createTemp('jnext-thumbnail-');
     addTearDown(() => directory.delete(recursive: true));

@@ -130,11 +130,15 @@ void main() {
       await tester.tap(find.text('收藏到应用'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      for (var attempt = 0; attempt < 15; attempt++) {
+      for (var attempt = 0; attempt < 100; attempt++) {
         await tester.runAsync(() async {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         });
         await tester.pump(const Duration(milliseconds: 20));
+        if ((await tester.runAsync(() => repo.list('javbus:guest')))!
+            .isNotEmpty) {
+          break;
+        }
       }
       await tester.runAsync(() async {
         final image = (await repo.list('javbus:guest')).single;

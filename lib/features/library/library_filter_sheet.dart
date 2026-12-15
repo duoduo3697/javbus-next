@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_tag.dart';
+import '../../shared/widgets/app_feedback.dart';
 import '../../shared/widgets/filter_summary.dart';
 import '../profile/profile_repository.dart';
 import 'maker_follow_widgets.dart';
@@ -319,16 +320,75 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
                 ],
               ),
               Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 16),
-                      if (ref.watch(supplementAvailableProvider) &&
-                          !widget.onlyFc2 &&
-                          !widget.onlyRegular) ...[
-                        const Text(
-                          '影片范围',
+                child: RefreshIndicator(
+                  onRefresh: () async {
+                    if (!available ||
+                        applying ||
+                        source != MovieSource.regular) {
+                      return;
+                    }
+                    try {
+                      final follows = ref.read(makerFollowsProvider.notifier);
+                      await follows.refresh();
+                      if (!mounted ||
+                          ref.read(profileProvider).asData?.value.owner !=
+                              owner) {
+                        return;
+                      }
+                      await follows.refresh(series: true);
+                    } catch (_) {
+                      if (context.mounted) {
+                        showAppFeedback(context, '收藏列表更新失败，请下拉重试');
+                      }
+                    }
+                  },
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    hitTestBehavior: HitTestBehavior.opaque,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 16),
+                        if (ref.watch(supplementAvailableProvider) &&
+                            !widget.onlyFc2 &&
+                            !widget.onlyRegular) ...[
+                          const Text(
+                            '影片范围',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (final value in const [
+                                MovieSource.regular,
+                                MovieSource.fc2,
+                              ])
+                                ContentTag(
+                                  label: value == MovieSource.fc2
+                                      ? 'FC2'
+                                      : '普通影片',
+                                  selected: source == value,
+                                  onPressed: applying
+                                      ? null
+                                      : () => setState(() {
+                                          ranges[source] = range;
+                                          source = value;
+                                          range = ranges[value]!;
+                                        }),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+                        Text(
+                          ref.watch(supplementAvailableProvider)
+                              ? '资源条件'
+                              : '影片范围',
+                          key: sections[LibraryFilterSection.range],
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -338,65 +398,36 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
                         Wrap(
                           spacing: 8,
                           children: [
-                            for (final value in const [
-                              MovieSource.regular,
-                              MovieSource.fc2,
-                            ])
+                            for (final value in MovieRange.values)
                               ContentTag(
-                                label: value == MovieSource.fc2
-                                    ? 'FC2'
-                                    : '普通影片',
-                                selected: source == value,
+                                label: value == MovieRange.all
+                                    ? '全部影片'
+                                    : '已有磁力',
+                                selected: range == value,
                                 onPressed: applying
                                     ? null
-                                    : () => setState(() {
-                                        ranges[source] = range;
-                                        source = value;
-                                        range = ranges[value]!;
-                                      }),
+                                    : () => setState(() => range = value),
                               ),
                           ],
                         ),
-                        const SizedBox(height: 20),
-                      ],
-                      Text(
-                        ref.watch(supplementAvailableProvider)
-                            ? '资源条件'
-                            : '影片范围',
-                        key: sections[LibraryFilterSection.range],
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          for (final value in MovieRange.values)
-                            ContentTag(
-                              label: value == MovieRange.all ? '全部影片' : '已有磁力',
-                              selected: range == value,
-                              onPressed: applying
-                                  ? null
-                                  : () => setState(() => range = value),
+                        if (source == MovieSource.regular) ...[
+                          const SizedBox(height: 20),
+                          Text(
+                            '制作商与系列二选一，不选则显示全部',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: context.theme.colors.mutedForeground,
                             ),
-                        ],
-                      ),
-                      if (source == MovieSource.regular) ...[
-                        const SizedBox(height: 20),
-                        Text(
-                          '制作商与系列二选一，不选则显示全部',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: context.theme.colors.mutedForeground,
                           ),
-                        ),
-                        picker(false),
-                        Divider(color: context.theme.colors.border, height: 1),
-                        picker(true),
+                          picker(false),
+                          Divider(
+                            color: context.theme.colors.border,
+                            height: 1,
+                          ),
+                          picker(true),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

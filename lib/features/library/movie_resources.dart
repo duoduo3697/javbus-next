@@ -4,11 +4,13 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/movie_resources.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/copy_feedback.dart';
 import '../../shared/widgets/content_tag.dart';
+import '../../shared/widgets/app_feedback.dart';
 
 /// Starts its one request when the existing detail reaches the resource area.
 class MovieResourcesSliver extends ConsumerStatefulWidget {
@@ -22,8 +24,10 @@ class MovieResourcesSliver extends ConsumerStatefulWidget {
 class _MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
   Future<List<MovieResource>>? request;
   bool hd = false, subtitles = false;
-  Future<List<MovieResource>> load() =>
-      ref.read(catalogProvider).fetchResources(widget.movie);
+  Future<List<MovieResource>> load() => ref
+      .read(catalogProvider)
+      .fetchResources(widget.movie)
+      .then(uniqueMovieResources);
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, constraints) {
@@ -64,6 +68,21 @@ class _MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                               ),
                             ),
                           ),
+                          if (snapshot.hasError)
+                            IconButton(
+                              tooltip: '重试资源加载',
+                              icon: const Icon(
+                                FLucideIcons.refreshCw,
+                                size: 16,
+                              ),
+                              onPressed:
+                                  snapshot.connectionState ==
+                                      ConnectionState.done
+                                  ? () => setState(() {
+                                      request = load();
+                                    })
+                                  : null,
+                            ),
                           if (snapshot.hasData)
                             Text(
                               hd || subtitles
@@ -119,14 +138,10 @@ class _MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
               else if (snapshot.hasError)
                 SliverToBoxAdapter(
                   child: _resourceWidth(
-                    StatusView(
-                      message: snapshot.error is CatalogFailure
-                          ? (snapshot.error as CatalogFailure).message
-                          : '资源加载失败，请重试',
-                      action: '重试',
-                      onAction: () => setState(() {
-                        request = load();
-                      }),
+                    ReadFailureNotice(
+                      error: snapshot.error!,
+                      revision: request,
+                      message: '资源加载失败，可在资源标题处重试',
                     ),
                   ),
                 )

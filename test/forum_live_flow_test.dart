@@ -332,7 +332,7 @@ void main() {
         const Offset(0, -600),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('仍显示上次结果'), findsOneWidget);
+      expect(find.text('部分来源暂不可用'), findsOneWidget);
       expect(site.adapter.calls.where((r) => r.method == 'POST'), hasLength(2));
       expect(tester.takeException(), isNull);
     },
@@ -475,7 +475,15 @@ void main() {
       expect(restored.offset, greaterThanOrEqualTo(0));
       restored.jumpTo(0);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('回到首楼'), findsOneWidget);
+      expect(find.text('加载前面的楼层'), findsNothing);
+      final refresh = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator).last)
+          .onRefresh();
+      await tester.pumpAndSettle();
+      await refresh;
+      await tester.pumpAndSettle();
+      expect(state.reader.floors.any((floor) => floor.floor == 1), isTrue);
+      expect(state.reader.previous, isNull);
       expect(tester.takeException(), isNull);
     },
   );

@@ -47,30 +47,35 @@ final catalogMediaLoaderProvider = Provider<CatalogMediaLoader>((ref) {
 
 final catalogImageProvider = FutureProvider.autoDispose
     .family<Uint8List, ({String url, String referer})>((ref, key) async {
-      protectCacheEntry(
-        ref,
-        ref.read(diskCacheProvider),
-        publicImageKey(key.url),
-      );
-      final cache = ref.watch(imageRetentionProvider);
-      final bytes = await ref.read(catalogMediaLoaderProvider)(
-        Uri.parse(key.url),
-        Uri.parse(key.referer),
-      );
-      if (ref.mounted) {
-        final link = ref.keepAlive();
-        cache.retain(key, bytes.lengthInBytes, link.close);
-        ref.onCancel(() {
-          if (!cache.touch(key)) {
-            scheduleMicrotask(() {
-              if (ref.mounted) {
-                cache.retain(key, bytes.lengthInBytes, ref.keepAlive().close);
-              }
-            });
-          }
-        });
-        ref.onResume(() => cache.touch(key));
-        ref.onDispose(() => cache.forget(key));
+      final pending = ref.keepAlive();
+      try {
+        protectCacheEntry(
+          ref,
+          ref.read(diskCacheProvider),
+          publicImageKey(key.url),
+        );
+        final cache = ref.watch(imageRetentionProvider);
+        final bytes = await ref.read(catalogMediaLoaderProvider)(
+          Uri.parse(key.url),
+          Uri.parse(key.referer),
+        );
+        if (ref.mounted) {
+          final link = ref.keepAlive();
+          cache.retain(key, bytes.lengthInBytes, link.close);
+          ref.onCancel(() {
+            if (!cache.touch(key)) {
+              scheduleMicrotask(() {
+                if (ref.mounted) {
+                  cache.retain(key, bytes.lengthInBytes, ref.keepAlive().close);
+                }
+              });
+            }
+          });
+          ref.onResume(() => cache.touch(key));
+          ref.onDispose(() => cache.forget(key));
+        }
+        return bytes;
+      } finally {
+        pending.close();
       }
-      return bytes;
     }, retry: (_, _) => null);

@@ -119,7 +119,7 @@ void main() {
       expect(feed.items.map((e) => e.id), ['javbus:movie:b']);
       expect(feed.nextPage, 1);
       expect(feed.error, isNotNull);
-      final retry = feed.loadMore();
+      final retry = feed.retry();
       expect(repository.urls.last?.path, '/page/9');
       repository.calls[4].complete(const ContentPage([itemB, itemA], null));
       await retry;

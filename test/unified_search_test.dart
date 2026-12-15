@@ -57,10 +57,10 @@ void main() {
     addTearDown(search.dispose);
     final loading = search.start();
     await Future<void>.delayed(Duration.zero);
-    expect(repo.calls.length, 4);
+    expect(repo.calls.length, 3);
     expect(repo.calls.every((c) => c.$1.movieRange == MovieRange.magnet), true);
     expect(search.loading, true);
-    expect(search.matches.length, 3);
+    expect(search.matches.length, 2);
     final initial = search.matches.map((m) => m.display.id).toList();
     bus.complete(
       ContentPage([
@@ -70,8 +70,8 @@ void main() {
     );
     await loading;
     await Future<void>.delayed(Duration.zero);
-    expect(search.matches.length, 4);
-    expect(search.matches.take(3).map((m) => m.display.id), initial);
+    expect(search.matches.length, 3);
+    expect(search.matches.take(2).map((m) => m.display.id), initial);
     final match = search.matches.first;
     expect(match.records.map((i) => i.id), ['javbus:movie:a', 'javdb:movie:a']);
     expect(search.preferred(match.display).id, 'javbus:movie:a');
@@ -79,7 +79,7 @@ void main() {
       search.matches
           .where((m) => m.display.resolvedMovieSource == MovieSource.anime)
           .length,
-      1,
+      0,
     );
   });
 
@@ -118,7 +118,7 @@ void main() {
     expect(search.matches.length, 3);
     expect(search.hasMore, false);
     expect(repo.calls.where((c) => c.$1.filter == 'javdb:search:3').length, 1);
-    expect(repo.calls.where((c) => c.$1.filter == 'javdb:search:4').length, 1);
+    expect(repo.calls.where((c) => c.$1.filter == 'javdb:search:4').length, 0);
     final calls = repo.calls.length;
     await search.loadMore();
     expect(repo.calls.length, calls);
@@ -198,7 +198,7 @@ void main() {
     final old = MovieSearchController(
       SearchLanes((q, p, u) => pending.future),
       'old',
-      MovieSearchType.anime,
+      MovieSearchType.fc2,
       MovieRange.all,
     );
     final future = old.start();
@@ -206,11 +206,11 @@ void main() {
     final fresh = MovieSearchController(
       SearchLanes(
         (q, p, u) async => ContentPage([
-          film('javdb:movie:new', 'NEW', MovieSource.anime),
+          film('javdb:movie:new', 'FC2-123', MovieSource.fc2),
         ], null),
       ),
       'new',
-      MovieSearchType.anime,
+      MovieSearchType.fc2,
       MovieRange.all,
     );
     addTearDown(fresh.dispose);

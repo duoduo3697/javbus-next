@@ -27,7 +27,7 @@ class UnifiedSearchSite extends BrowseSite {
   FutureOr<ResponseBody> respond(RequestOptions r) {
     if (r.uri.path == '/api/v2/search') {
       final zone = r.uri.queryParameters['movie_type'];
-      if (zone == '4' && failAnime) {
+      if (zone == '3' && failAnime) {
         throw DioException(
           requestOptions: r,
           type: DioExceptionType.connectionError,
@@ -75,7 +75,7 @@ void main() {
     final f = await supplement(fixture: site);
     final repo = SupplementCatalog(SearchBase(), f.session, store);
     addTearDown(repo.dispose);
-    for (final zone in [0, 3, 4]) {
+    for (final zone in [0, 3]) {
       final page = await repo.fetch(
         FeedQuery(
           ContentKind.movie,
@@ -172,11 +172,10 @@ void main() {
         );
         expect(tester.takeException(), isNull, reason: 'initial search');
         final grid = tester.widget<ItemGrid>(find.byType(ItemGrid));
-        expect(grid.items.length, 3);
+        expect(grid.items.length, 2);
         expect(grid.items.map((i) => i.resolvedMovieSource).toSet(), {
           MovieSource.regular,
           MovieSource.fc2,
-          MovieSource.anime,
         });
         expect(
           base.queries.where((q) => q.kind == ContentKind.movie).length,
@@ -187,7 +186,7 @@ void main() {
               .where((r) => r.uri.path == '/api/v2/search')
               .map((r) => r.uri.queryParameters['movie_type'])
               .toSet(),
-          {'0', '3', '4'},
+          {'0', '3'},
         );
         await tap(
           tester,
@@ -209,34 +208,17 @@ void main() {
         await tap(tester, find.widgetWithText(Tab, '演员'));
         await tap(tester, find.widgetWithText(Tab, '影片'));
         expect(f.site.adapter.calls.length, calls);
-        expect(tester.widget<ItemGrid>(find.byType(ItemGrid)).items.length, 3);
+        expect(tester.widget<ItemGrid>(find.byType(ItemGrid)).items.length, 2);
         expect(tester.takeException(), isNull, reason: 'actor tabs');
-        await category(tester, '动漫');
-        expect(tester.takeException(), isNull, reason: 'category menu');
+        await category(tester, 'FC2');
         expect(
           tester
               .widget<ItemGrid>(find.byType(ItemGrid))
               .items
               .single
               .resolvedMovieSource,
-          MovieSource.anime,
+          MovieSource.fc2,
         );
-        await tap(
-          tester,
-          find
-              .descendant(
-                of: find.byType(ItemCard).first,
-                matching: find.byType(Text),
-              )
-              .first,
-        );
-        expect(tester.takeException(), isNull, reason: 'opened detail');
-        expect(
-          tester.widget<MovieDetail>(find.byType(MovieDetail)).item.id,
-          'javdb:movie:anime1',
-        );
-        GoRouter.of(tester.element(find.byType(MovieDetail))).pop();
-        await settle(tester);
         final container = ProviderScope.containerOf(
           tester.element(find.byType(MovieRangeSelect)),
         );
@@ -277,24 +259,30 @@ void main() {
         store: store,
         location: '/search?q=DEMO-001',
       );
-      expect(tester.widget<ItemGrid>(find.byType(ItemGrid)).items.length, 2);
-      expect(find.textContaining('部分结果加载失败'), findsOneWidget);
+      expect(tester.widget<ItemGrid>(find.byType(ItemGrid)).items.length, 1);
+      expect(find.text('部分来源连接失败'), findsOneWidget);
       final successes = site.adapter.calls
           .where(
             (r) =>
                 r.uri.path == '/api/v2/search' &&
-                r.uri.queryParameters['movie_type'] != '4',
+                r.uri.queryParameters['movie_type'] != '3' &&
+                r.uri.queryParameters['page'] == '1',
           )
           .length;
       site.failAnime = false;
-      await tap(tester, find.text('重试'));
-      expect(tester.widget<ItemGrid>(find.byType(ItemGrid)).items.length, 3);
+      await tester.drag(
+        find.byType(CustomScrollView).last,
+        const Offset(0, 400),
+      );
+      await settle(tester);
+      expect(tester.widget<ItemGrid>(find.byType(ItemGrid)).items.length, 2);
       expect(
         site.adapter.calls
             .where(
               (r) =>
                   r.uri.path == '/api/v2/search' &&
-                  r.uri.queryParameters['movie_type'] != '4',
+                  r.uri.queryParameters['movie_type'] != '3' &&
+                  r.uri.queryParameters['page'] == '1',
             )
             .length,
         successes,

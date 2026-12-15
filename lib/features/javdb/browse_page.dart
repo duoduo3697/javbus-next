@@ -22,7 +22,7 @@ class BrowseFilters extends Notifier<BrowseFilter> {
   final int zone;
   @override
   BrowseFilter build() {
-    if (!const [3, 4].contains(zone)) throw ArgumentError.value(zone);
+    if (zone != 3) throw ArgumentError.value(zone);
     final prefs = ref.read(preferencesProvider);
     try {
       final value = BrowseFilter.parse(prefs.getString('browse.$zone') ?? '');

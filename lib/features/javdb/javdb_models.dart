@@ -21,8 +21,16 @@ enum JavdbPeriod { daily, weekly, monthly }
 
 enum JavdbWatchStatus { wantWatch, watched }
 
+enum JavdbFailureKind { unknown, connection, timeout, malformed }
+
 class JavdbFailure implements Exception {
-  const JavdbFailure(this.message, {this.action, this.status});
+  const JavdbFailure(
+    this.message, {
+    this.action,
+    this.status,
+    this.kind = JavdbFailureKind.unknown,
+  });
+  final JavdbFailureKind kind;
   final String message;
   final String? action;
   final int? status;
@@ -84,7 +92,10 @@ String javdbResourceId(String id) {
 
 Map<String, dynamic> javdbObject(Object? value) {
   if (value is! Map<String, dynamic>) {
-    throw const JavdbFailure('JavDB 返回的数据格式异常');
+    throw const JavdbFailure(
+      'JavDB 返回的数据格式异常',
+      kind: JavdbFailureKind.malformed,
+    );
   }
   return value;
 }
@@ -92,7 +103,10 @@ Map<String, dynamic> javdbObject(Object? value) {
 List<Map<String, dynamic>> javdbItems(Map<String, dynamic> data, String key) {
   final value = data[key];
   if (value is! List) {
-    throw const JavdbFailure('JavDB 返回的列表格式异常');
+    throw const JavdbFailure(
+      'JavDB 返回的列表格式异常',
+      kind: JavdbFailureKind.malformed,
+    );
   }
   // Upstream comment arrays can contain null placeholders.
   return [

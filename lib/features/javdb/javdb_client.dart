@@ -6,18 +6,24 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import 'javdb_models.dart';
+import 'javdb_device_auth.dart';
 
 class JavdbClient {
   JavdbClient({
     required this.deviceUuid,
+    required this.deviceStore,
     Uri? host,
     Dio? dio,
     this.clock = DateTime.now,
-  }) : host = host ?? Uri.parse('https://javdb.com'),
+    this.authDeviceInfo,
+  }) : host = host ?? Uri.parse('https://apidd.spthgb.com'),
        _dio = dio ?? Dio() {
     JavdbSession(token: 'validation', deviceUuid: deviceUuid);
     if (this.host.scheme != 'https' ||
-        !const {'javdb.com', 'jdforrepam.com'}.contains(this.host.host) ||
+        !const {
+          'apidd.spthgb.com',
+          'apidd.czssdgz.com',
+        }.contains(this.host.host) ||
         this.host.port != 443 ||
         this.host.userInfo.isNotEmpty ||
         !['', '/'].contains(this.host.path) ||
@@ -35,6 +41,13 @@ class JavdbClient {
   }
 
   final String deviceUuid;
+  final JavdbDeviceStore deviceStore;
+  final Future<Map<String, String>> Function()? authDeviceInfo;
+  JavdbDeviceAuth? _device;
+  Future<JavdbDeviceAuth>? _deviceLoading;
+  Future<void> _deviceStorage = Future.value();
+  int _clockOffsetSeconds = 0;
+  bool _mustClearDevice = false;
   final Uri host;
   final DateTime Function() clock;
   final Dio _dio;
@@ -63,11 +76,79 @@ class JavdbClient {
     }
   }
 
-  static String signature(int timestamp) {
-    const prefix =
-        '71cf27bb3c0bcdf207b64abecddc970098c7421ee7203b9cdae54478478a199e7d5'
-        'a6e1a57691123c1a931c057842fb73ba3b3c83bcd69c17ccf174081e3d8aa';
-    return '$timestamp.lpw6vgqzsp.${md5.convert(utf8.encode('$timestamp$prefix'))}';
+  int get _timestamp =>
+      clock().millisecondsSinceEpoch ~/ 1000 + _clockOffsetSeconds;
+
+  Future<JavdbDeviceAuth> _ensureDevice() => _device != null
+      ? Future.value(_device)
+      : _deviceLoading ??= _loadDevice();
+
+  Future<JavdbDeviceAuth> _loadDevice() async {
+    try {
+      await _deviceStorage;
+      if (_mustClearDevice) {
+        await deviceStore.clear(host.host);
+        _mustClearDevice = false;
+      }
+      var device = await deviceStore.read(host.host);
+      if (_closed) throw const JavdbFailure('JavDB 连接已关闭');
+      if (device == null) {
+        final body = jsonEncode({
+          'platform': 'android',
+          'app_version': 'official',
+          'app_version_number': JavdbV2Signing.version,
+        });
+        final uri = host.replace(path: '/api/v2/devices');
+        final cancellation = CancelToken();
+        _pending.add(cancellation);
+        final Map<String, dynamic> data;
+        try {
+          data = await _send(
+            uri,
+            method: 'POST',
+            data: body,
+            contentType: Headers.jsonContentType,
+            headers: JavdbV2Signing.headers(
+              method: 'POST',
+              uri: uri,
+              bodyHash: sha256.convert(utf8.encode(body)).toString(),
+              timestamp: _timestamp,
+              nonce: JavdbV2Signing.nonce(),
+            ),
+            cancellation: cancellation,
+            bootstrap: true,
+          );
+        } finally {
+          _pending.remove(cancellation);
+        }
+        try {
+          final serverTime = data['server_time'];
+          if (serverTime is! int) throw const FormatException();
+          device = JavdbDeviceAuth(
+            id: data['device_id'] as String,
+            secret: data['device_secret'] as String,
+            clockOffsetSeconds:
+                serverTime - clock().millisecondsSinceEpoch ~/ 1000,
+          );
+        } on Object {
+          throw const JavdbFailure(
+            'JavDB 设备验证数据异常',
+            kind: JavdbFailureKind.malformed,
+          );
+        }
+        if (_closed) throw const JavdbFailure('JavDB 连接已关闭');
+        await deviceStore.write(host.host, device);
+      }
+      if (_closed) throw const JavdbFailure('JavDB 连接已关闭');
+      _clockOffsetSeconds = device.clockOffsetSeconds;
+      return _device = device;
+    } on JavdbFailure {
+      rethrow;
+    } on Object {
+      throw const JavdbFailure('JavDB 设备验证未能完成，请重试');
+    } finally {
+      _deviceLoading = null;
+    }
   }
 
   Future<Map<String, dynamic>> request(
@@ -76,6 +157,7 @@ class JavdbClient {
     Map<String, String> parameters = const {},
     bool multipart = false,
     bool anonymous = false,
+    bool authIdentity = false,
   }) async {
     if (_closed) throw const JavdbFailure('JavDB 连接已关闭');
     if (!RegExp(r'^/api/v[1-4]/[A-Za-z0-9_/-]+$').hasMatch(path) ||
@@ -90,63 +172,131 @@ class JavdbClient {
         'platform',
         'system_version',
         'app_channel',
+        'app_version',
+        'app_version_number',
       }.contains(key),
     )) {
       throw ArgumentError('Cannot override JavDB device identity');
     }
+    if (authIdentity && (method != 'POST' || path != '/api/v1/sessions')) {
+      throw ArgumentError('Device identity is only sent with login');
+    }
     final values = <String, String>{
       'app_channel': 'official',
-      'app_version': '1.9.28',
-      'app_version_number': '10928',
+      'app_version': 'official',
+      'app_version_number': JavdbV2Signing.version,
       'platform': 'android',
-      'system_version': '13',
-      'device_model': 'Pixel 6',
-      'device_name': 'Pixel',
-      'device_uuid': deviceUuid,
       ...parameters,
     };
     final ticket = _revision;
     final cancellation = CancelToken();
     _pending.add(cancellation);
     try {
+      if (authIdentity) {
+        final Map<String, String>? info;
+        try {
+          info = await authDeviceInfo?.call();
+        } on Object {
+          throw const JavdbFailure('设备信息未能读取，请重试');
+        }
+        if (info == null ||
+            info.length != 3 ||
+            !const {
+              'device_name',
+              'device_model',
+              'system_version',
+            }.containsAll(info.keys) ||
+            info.values.any(
+              (value) => value.trim().isEmpty || value.length > 512,
+            )) {
+          throw const JavdbFailure('设备信息未能确认，请重试');
+        }
+        values.addAll({'device_uuid': deviceUuid, ...info});
+      }
+      if (ticket != _revision || _closed) {
+        throw const JavdbFailure('JavDB 会话已变化');
+      }
+      final device = await _ensureDevice();
+      if (ticket != _revision || _closed) {
+        throw const JavdbFailure('JavDB 会话已变化');
+      }
+      final uri = host.replace(
+        path: path,
+        queryParameters: method == 'POST' ? null : values,
+      );
+      final body = method != 'POST' ? '' : Transformer.urlEncodeMap(values);
+      final result = await _send(
+        uri,
+        method: method,
+        data: method != 'POST'
+            ? null
+            : multipart
+            ? FormData.fromMap(values)
+            : values,
+        contentType: multipart ? null : Headers.formUrlEncodedContentType,
+        headers: {
+          ...JavdbV2Signing.headers(
+            method: method,
+            uri: uri,
+            bodyHash: multipart
+                ? 'UNSIGNED'
+                : sha256.convert(utf8.encode(body)).toString(),
+            timestamp: _timestamp,
+            nonce: JavdbV2Signing.nonce(),
+            device: device,
+          ),
+          if (!anonymous && _token != null) 'Authorization': 'Bearer $_token',
+        },
+        cancellation: cancellation,
+        device: device,
+      );
+      if (ticket != _revision || _closed) {
+        throw const JavdbFailure('JavDB 会话已变化');
+      }
+      return result;
+    } finally {
+      _pending.remove(cancellation);
+    }
+  }
+
+  Future<Map<String, dynamic>> _send(
+    Uri uri, {
+    required String method,
+    required Object? data,
+    required String? contentType,
+    required Map<String, String> headers,
+    required CancelToken cancellation,
+    bool bootstrap = false,
+    JavdbDeviceAuth? device,
+  }) async {
+    try {
       final response = await _dio
           .requestUri<String>(
-            host.replace(
-              path: path,
-              queryParameters: method == 'POST' ? null : values,
-            ),
-            data: method != 'POST'
-                ? null
-                : multipart
-                ? FormData.fromMap(values)
-                : values,
+            uri,
+            data: data,
             cancelToken: cancellation,
             options: Options(
               method: method,
+              contentType: contentType,
               headers: {
-                'User-Agent': 'Dart/3.4 (dart:io)',
+                'User-Agent': 'Dart/3.14 (dart:io)',
                 'Accept-Language': 'zh-TW',
-                'jdsignature': signature(
-                  clock().millisecondsSinceEpoch ~/ 1000,
-                ),
-                if (!anonymous && _token != null)
-                  'Authorization': 'Bearer $_token',
+                ...headers,
               },
-              contentType: multipart ? null : Headers.formUrlEncodedContentType,
             ),
           )
           .timeout(
             const Duration(seconds: 25),
             onTimeout: () {
               cancellation.cancel();
-              throw const JavdbFailure('JavDB 请求超时，写入结果请先核对');
+              throw const JavdbFailure(
+                'JavDB 请求超时，写入结果请先核对',
+                kind: JavdbFailureKind.timeout,
+              );
             },
           );
-      if (ticket != _revision || _closed) {
-        throw const JavdbFailure('JavDB 会话已变化');
-      }
       final status = response.statusCode ?? 0;
-      if (status == 401) throw JavdbAuthRequired(status: status);
+      if (status == 401 && !bootstrap) throw JavdbAuthRequired(status: status);
       if (status < 200 || status >= 300) {
         throw JavdbFailure('JavDB 请求失败（HTTP $status）', status: status);
       }
@@ -154,7 +304,10 @@ class JavdbClient {
       try {
         envelope = javdbObject(jsonDecode(response.data ?? ''));
       } on FormatException {
-        throw const JavdbFailure('JavDB 返回的数据格式异常');
+        throw const JavdbFailure(
+          'JavDB 返回的数据格式异常',
+          kind: JavdbFailureKind.malformed,
+        );
       }
       final success = envelope['success'];
       if (success != true &&
@@ -167,13 +320,31 @@ class JavdbClient {
                 RegExp(r'^[A-Za-z0-9_]{1,80}$').hasMatch(rawAction)
             ? rawAction
             : null;
-        if (const {
-          'JWTVerificationError',
-          'Unauthorized',
-          'LoginRequired',
-          'TokenInvalid',
-          'TokenExpired',
-        }.contains(action)) {
+        if (action == 'ClockSkew') {
+          final time = envelope['data'] is Map
+              ? envelope['data']['server_time']
+              : null;
+          if (time is int) {
+            final offset = time - clock().millisecondsSinceEpoch ~/ 1000;
+            if (offset.abs() <= 315360000) _clockOffsetSeconds = offset;
+          }
+        }
+        if (action == 'DeviceExpired' && identical(device, _device)) {
+          _device = null;
+          _mustClearDevice = true;
+          _deviceStorage = deviceStore.clear(host.host).then((_) {
+            _mustClearDevice = false;
+          }, onError: (Object _) {});
+          await _deviceStorage;
+        }
+        if (!bootstrap &&
+            const {
+              'JWTVerificationError',
+              'Unauthorized',
+              'LoginRequired',
+              'TokenInvalid',
+              'TokenExpired',
+            }.contains(action)) {
           throw JavdbAuthRequired(action: action, status: status);
         }
         // Server messages and Dio exceptions may contain submitted credentials.
@@ -182,10 +353,16 @@ class JavdbClient {
       return envelope['data'] == null
           ? <String, dynamic>{}
           : javdbObject(envelope['data']);
-    } on DioException {
-      throw const JavdbFailure('JavDB 连接失败或已取消，写入结果请先核对');
-    } finally {
-      _pending.remove(cancellation);
+    } on DioException catch (error) {
+      final timeout = const {
+        DioExceptionType.connectionTimeout,
+        DioExceptionType.sendTimeout,
+        DioExceptionType.receiveTimeout,
+      }.contains(error.type);
+      throw JavdbFailure(
+        'JavDB 连接失败或已取消，写入结果请先核对',
+        kind: timeout ? JavdbFailureKind.timeout : JavdbFailureKind.connection,
+      );
     }
   }
 

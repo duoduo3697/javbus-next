@@ -75,6 +75,7 @@ class JavdbApi {
     final data = await client.request(
       '/api/v1/sessions',
       method: 'POST',
+      authIdentity: true,
       multipart: true,
       anonymous: true,
       parameters: {
@@ -82,8 +83,6 @@ class JavdbApi {
         'password': password,
         'captcha_key': challenge.key,
         'captcha': answer.trim(),
-        'app_version': 'official',
-        'app_version_number': '1.9.43',
       },
     );
     if (captchaRevision != _captchaRevision) {
@@ -266,12 +265,13 @@ class JavdbApi {
     parameters: {'type': '${zone.index}', 'period': period.name},
   );
 
-  Future<Map<String, dynamic>> actorRankings({
-    JavdbPeriod period = JavdbPeriod.weekly,
-  }) => client.request(
-    '/api/v1/rankings/actors',
-    parameters: {'type': period.name},
-  );
+  /// The official actor ranking is monthly; `type` is a numeric video zone.
+  /// Only the verified censored scope is exposed by this client.
+  Future<Map<String, dynamic>> actorRankings() =>
+      client.request('/api/v1/rankings/actors', parameters: {'type': '0'});
+
+  Future<Map<String, dynamic>> actorRecommendations() =>
+      client.request('/api/v1/actors/recommend');
 
   Future<Map<String, dynamic>> playbackRankings({
     JavdbZone zone = JavdbZone.fc2,
