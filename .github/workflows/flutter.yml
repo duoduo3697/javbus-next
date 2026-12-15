@@ -26,6 +26,16 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: flutter build apk --debug
+      - name: Verify native library compression
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('build/app/outputs/flutter-apk/app-debug.apk') as apk:
+              libraries = [entry for entry in apk.infolist()
+                           if entry.filename.startswith('lib/') and entry.filename.endswith('.so')]
+              if not libraries or any(entry.compress_type != zipfile.ZIP_DEFLATED for entry in libraries):
+                  raise SystemExit('APK native libraries must all use ZIP DEFLATE compression')
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: jnext-android-debug

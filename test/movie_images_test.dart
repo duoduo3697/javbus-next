@@ -121,7 +121,7 @@ void main() {
       expect(find.text('原图不可用 · 仅缩略图'), findsOneWidget);
       expect(requests, containsAllInOrder(['/full.jpg', '/thumb.jpg']));
       fail = false;
-      await tester.tap(find.byTooltip('重新加载原图'));
+      await tester.tap(find.bySemanticsLabel('原图不可用，点击重新加载原图'));
       await tester.pumpAndSettle();
       expect(find.text('原图不可用 · 仅缩略图'), findsNothing);
       expect(requests.last, '/full.jpg');

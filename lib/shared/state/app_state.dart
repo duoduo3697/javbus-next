@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/catalog.dart';
 import '../../features/profile/profile_repository.dart';
 import '../data/local_store.dart';
+import '../data/favorite_order.dart';
 import '../data/platform_actions.dart';
 import '../../features/auth/auth_repository.dart';
 import '../../features/auth/site_favorites.dart';
@@ -105,15 +106,25 @@ final favoriteItemsProvider =
         for (final value in orders.values)
           for (final (index, id) in value.split('\n').indexed) id: index,
       };
+      final localOrder = await favoriteActionOrder(store, owner);
+      final supplementOwner = ref.read(supplementSessionProvider)?.owner;
+      if (supplementOwner != null) {
+        localOrder.addAll(await favoriteActionOrder(store, supplementOwner));
+      }
+      if (!ref.mounted ||
+          ref.read(profileProvider).asData?.value.owner != owner ||
+          ref.read(supplementSessionProvider)?.owner != supplementOwner) {
+        return [];
+      }
       return [
         for (final item in items)
           (
             item: item,
             collectedAt: times['$prefix${item.id}'],
-            recentOrder: recentOrder[item.id],
+            recentOrder: localOrder[item.id] ?? recentOrder[item.id],
           ),
         for (final item in [...extra, ...actors])
-          (item: item, collectedAt: null, recentOrder: null),
+          (item: item, collectedAt: null, recentOrder: localOrder[item.id]),
       ];
     });
 final themeProvider = NotifierProvider<ThemeController, ThemeMode>(
@@ -276,13 +287,15 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
           .firstOrNull;
       if (kind != null && (!selected || !current.contains(id))) {
         final store = ref.read(localStoreProvider);
+        if (kind == ContentKind.movie) {
+          await recordFavoriteAction(store, requestedOwner, id, selected);
+        }
         final key = 'favorite-order/$requestedOwner/${kind.name}';
         final recent =
             (await store.records(key))[key]?.split('\n') ?? <String>[];
         recent.remove(id);
         if (selected) recent.insert(0, id);
-        // Keep confirmed additions first until manual sync supplies site order.
-        // A local action order is not a website collection timestamp.
+        // Retain compatibility with the site's historical sequence.
         await store.writeRecord(key, recent.isEmpty ? null : recent.join('\n'));
       }
       final updated = {...current};

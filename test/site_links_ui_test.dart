@@ -91,6 +91,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        expect(find.byTooltip('刷新域名'), findsNothing);
+        await tester.drag(find.byType(ListView), const Offset(0, 400));
+        await tester.pumpAndSettle();
+        expect(links.domains.containsKey('fresh.example.test'), isTrue);
         await tester.enterText(find.byType(EditableText), 'not a domain');
         await tester.ensureVisible(find.widgetWithText(FButton, '添加域名'));
         await tester.tap(find.widgetWithText(FButton, '添加域名'));

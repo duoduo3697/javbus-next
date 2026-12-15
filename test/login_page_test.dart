@@ -156,14 +156,15 @@ void main() {
             matching: find.byType(EditableText),
           );
           final image = find.bySemanticsLabel('登录验证码');
-          final refresh = find.byTooltip('刷新验证码');
+          final refresh = find.byKey(const ValueKey('login-captcha-refresh'));
           expect(
             tester.getRect(text).right,
             lessThanOrEqualTo(tester.getRect(image).left),
           );
+          expect(find.byTooltip('刷新验证码'), findsNothing);
           expect(
-            tester.getRect(image).right,
-            lessThanOrEqualTo(tester.getRect(refresh).left),
+            tester.getRect(refresh).contains(tester.getCenter(image)),
+            isTrue,
           );
           expect(tester.getSize(refresh).width, greaterThanOrEqualTo(48));
           await tester.ensureVisible(find.text('安全提问（可选）'));
@@ -189,7 +190,7 @@ void main() {
       await tester.enterText(input('username'), 'fixture-user');
       await tester.enterText(input('password'), 'fixture-password');
       site.failImage = false;
-      await tester.tap(find.byTooltip('刷新验证码'));
+      await tester.tap(find.byKey(const ValueKey('login-captcha-refresh')));
       await tester.pumpAndSettle();
       expect(find.textContaining('验证码加载失败'), findsNothing);
       expect(value(tester, 'username'), 'fixture-user');
@@ -277,7 +278,7 @@ void main() {
       );
       await tester.enterText(input('username'), 'fixture');
       site.failForm = false;
-      await tester.tap(find.byTooltip('刷新验证码'));
+      await tester.tap(find.byKey(const ValueKey('login-captcha-refresh')));
       await tester.pumpAndSettle();
       expect(find.textContaining('验证码加载失败'), findsNothing);
       expect(value(tester, 'username'), 'fixture');

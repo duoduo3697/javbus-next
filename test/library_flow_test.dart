@@ -220,9 +220,12 @@ void main() {
       );
       await tester.tap(find.byType(ItemCard).hitTestable().first);
       await tester.pumpAndSettle();
-      expect(find.text('详情请求失败，请重试'), findsOneWidget);
+      expect(find.text('加载失败，下拉重试'), findsOneWidget);
       expect(await store.history('movie'), isEmpty);
-      await tester.tap(find.text('重试'));
+      await tester.drag(
+        find.byType(CustomScrollView).last,
+        const Offset(0, 400),
+      );
       await tester.pumpAndSettle();
       expect(find.text('时长'), findsOneWidget);
       expect(find.text('120 分钟'), findsOneWidget);

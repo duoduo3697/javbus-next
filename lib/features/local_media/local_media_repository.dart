@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../../shared/data/local_store.dart';
 import '../../shared/data/movie_code.dart';
 import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
+import '../../shared/widgets/image_retention.dart';
 import '../auth/auth_repository.dart';
 import '../javdb/supplement_state.dart';
 
@@ -279,25 +281,57 @@ class LocalMediaPlatform {
 /// Derived previews share the existing bounded cache and can be regenerated.
 final localVideoThumbnailProvider = FutureProvider.autoDispose
     .family<Uint8List?, LocalVideo>((ref, video) async {
-      if (!video.available) return null;
-      final cache = ref.watch(diskCacheProvider);
-      final generation = cache?.generation;
-      final key =
-          'local-media-thumbnail/v1/${jsonEncode([video.id, video.bytes, video.modified])}';
-      final saved = await cache?.read(key);
-      if (saved != null) return saved;
+      final pending = ref.keepAlive();
       try {
-        final bytes = await ref
-            .read(localMediaPlatformProvider)
-            .thumbnail(video);
-        if (bytes != null && bytes.isNotEmpty) {
-          await cache?.write(key, bytes, generation: generation);
-          return bytes;
+        if (!video.available) return null;
+        final cache = ref.watch(diskCacheProvider);
+        final retained = ref.watch(imageRetentionProvider);
+        void retain(Uint8List bytes) {
+          if (!ref.mounted) return;
+          final link = ref.keepAlive();
+          final key = ('local-thumbnail', video);
+          retained.retain(key, bytes.lengthInBytes, link.close);
+          ref.onResume(() => retained.touch(key));
+          ref.onCancel(() {
+            if (!retained.touch(key)) {
+              scheduleMicrotask(() {
+                if (ref.mounted) {
+                  retained.retain(
+                    key,
+                    bytes.lengthInBytes,
+                    ref.keepAlive().close,
+                  );
+                }
+              });
+            }
+          });
+          ref.onDispose(() => retained.forget(key));
         }
-      } catch (_) {
-        // Unsupported codecs or revoked access must not hide the playable file.
+
+        final generation = cache?.generation;
+        final key =
+            'local-media-thumbnail/v1/${jsonEncode([video.id, video.bytes, video.modified])}';
+        final saved = await cache?.read(key);
+        if (saved != null) {
+          retain(saved);
+          return saved;
+        }
+        try {
+          final bytes = await ref
+              .read(localMediaPlatformProvider)
+              .thumbnail(video);
+          if (bytes != null && bytes.isNotEmpty) {
+            await cache?.write(key, bytes, generation: generation);
+            retain(bytes);
+            return bytes;
+          }
+        } catch (_) {
+          // Unsupported codecs or revoked access must not hide the playable file.
+        }
+        return null;
+      } finally {
+        pending.close();
       }
-      return null;
     }, retry: (_, _) => null);
 
 final localMediaProvider = Provider<LocalMediaRepository>((ref) {
@@ -308,6 +342,66 @@ final localMediaProvider = Provider<LocalMediaRepository>((ref) {
   ref.onDispose(value.dispose);
   return value;
 });
+
+class LocalResume {
+  const LocalResume(this.fileId, this.position, this.duration);
+  final String fileId;
+  final Duration position, duration;
+  Map<String, dynamic> toJson() => {
+    'file': fileId,
+    'position': position.inMilliseconds,
+    'duration': duration.inMilliseconds,
+  };
+  static LocalResume? decode(String? raw) {
+    try {
+      final value = jsonDecode(raw!) as Map<String, dynamic>;
+      final file = value['file'] as String;
+      final position = (value['position'] as num).toInt();
+      final duration = (value['duration'] as num).toInt();
+      if (file.isEmpty || position <= 0 || duration < 0) return null;
+      return LocalResume(
+        file,
+        Duration(milliseconds: position),
+        Duration(milliseconds: duration),
+      );
+    } on Object {
+      return null;
+    }
+  }
+}
+
+class LocalMediaIssue {
+  const LocalMediaIssue(
+    this.message, {
+    this.reauthorize = false,
+    this.shizuku = false,
+  });
+  final String message;
+  final bool reauthorize, shizuku;
+  factory LocalMediaIssue.from(Object error, MediaDirectory directory) {
+    final code = error is PlatformException ? error.code : '';
+    return LocalMediaIssue(
+      switch (code) {
+        'media_permission' => '目录授权已失效，原有记录已保留',
+        'media_missing' => '文件或目录暂时无法读取，请核对位置与授权',
+        'shizuku_stopped' => 'Shizuku 服务未运行，原有记录已保留',
+        'shizuku_denied' => 'Shizuku 尚未授权，原有记录已保留',
+        _ =>
+          error is PlatformException
+              ? error.message ?? '目录读取未完成，原有记录已保留'
+              : '目录读取未完成，原有记录已保留',
+      },
+      reauthorize:
+          !directory.usesShizuku &&
+          const {
+            'media_permission',
+            'media_access_failed',
+            'revoked',
+          }.contains(code),
+      shizuku: directory.usesShizuku,
+    );
+  }
+}
 
 class LocalMediaRepository extends ChangeNotifier {
   LocalMediaRepository(this.store, this.platform);
@@ -320,6 +414,9 @@ class LocalMediaRepository extends ChangeNotifier {
   Future<void>? _loading;
   Future<void> _pending = Future.value();
   static const _key = 'local-media/index-v1';
+  static const _recentKey = 'local-media/recent-v1';
+  final recent = ValueNotifier<LocalResume?>(null);
+  final issues = <String, LocalMediaIssue>{};
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -364,6 +461,9 @@ class LocalMediaRepository extends ChangeNotifier {
       }
       matches = Map.unmodifiable(restored);
     }
+    recent.value = LocalResume.decode(
+      (await store.records(_recentKey))[_recentKey],
+    );
     loaded = true;
     _changed();
   }
@@ -421,7 +521,14 @@ class LocalMediaRepository extends ChangeNotifier {
   Future<void> scan(MediaDirectory directory) async {
     await load();
     // Complete enumeration first: an interrupted scan must not mark files missing.
-    final found = await platform.scan(directory);
+    final List<LocalVideo> found;
+    try {
+      found = await platform.scan(directory);
+    } catch (e) {
+      issues[directory.token] = LocalMediaIssue.from(e, directory);
+      _changed();
+      rethrow;
+    }
     await _write(() async {
       if (!directories.any((d) => d.token == directory.token)) return;
       final old = {
@@ -437,6 +544,8 @@ class LocalMediaRepository extends ChangeNotifier {
         ...videos.where((v) => v.directory != directory.token),
         ...current,
       ]);
+      issues.remove(directory.token);
+      _changed();
     });
   }
 
@@ -447,6 +556,7 @@ class LocalMediaRepository extends ChangeNotifier {
       videos.where((v) => v.directory != directory.token).toList(),
     );
     // Forget only the permission; never delete the user's files.
+    issues.remove(directory.token);
     await platform.forget(directory);
   });
   Future<void> removeMissing(Set<String> ids) => _write(() async {
@@ -518,15 +628,39 @@ class LocalMediaRepository extends ChangeNotifier {
     return Duration(milliseconds: int.tryParse(value ?? '') ?? 0);
   }
 
-  Future<void> savePosition(LocalVideo video, Duration position) => _write(
-    () => store.writeRecord(
+  Future<void> savePosition(
+    LocalVideo video,
+    Duration position, {
+    Duration? duration,
+  }) => _write(() async {
+    await load();
+    final safe = position < Duration.zero ? Duration.zero : position;
+    await store.writeRecord(
       'local-media/progress/${video.id}',
-      '${position.inMilliseconds}',
-    ),
-  );
+      '${safe.inMilliseconds}',
+    );
+    final previous = recent.value;
+    if (safe == Duration.zero && previous?.fileId != video.id) return;
+    final next = safe == Duration.zero
+        ? null
+        : LocalResume(
+            video.id,
+            safe,
+            duration ??
+                (previous?.fileId == video.id
+                    ? previous!.duration
+                    : Duration.zero),
+          );
+    await store.writeRecord(
+      _recentKey,
+      next == null ? null : jsonEncode(next.toJson()),
+    );
+    if (!_disposed) recent.value = next;
+  });
   @override
   void dispose() {
     _disposed = true;
+    recent.dispose();
     super.dispose();
   }
 }

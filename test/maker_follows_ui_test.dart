@@ -127,6 +127,42 @@ Future<({MakerReviewSite site, ProviderContainer container})> mountMakerLibrary(
 
 void main() {
   testWidgets(
+    'filter-menu pull updates maker and series collections without changing filters or writing',
+    (tester) async {
+      final (:site, :container) = await mountMakerLibrary(tester);
+      await tester.tap(find.byTooltip('筛选影片'));
+      await settle(tester);
+      expect(find.byTooltip('刷新收藏的制作商'), findsNothing);
+      expect(find.byTooltip('刷新收藏的系列'), findsNothing);
+      final before = site.calls.toSet();
+      final selected = container
+          .read(makerFollowsProvider)
+          .requireValue
+          .selected;
+      final scroll = find.byType(SingleChildScrollView).last;
+      await tester.dragFrom(
+        tester.getTopLeft(scroll) + const Offset(60, 30),
+        const Offset(0, 550),
+      );
+      await settle(tester);
+      final fresh = site.calls.where((r) => !before.contains(r)).toList();
+      expect(
+        fresh.any((r) => r.uri.toString().contains('sort=1')),
+        isTrue,
+        reason: fresh.map((r) => r.uri.toString()).join('\n'),
+      );
+      expect(fresh.any((r) => r.uri.toString().contains('sort=3')), isTrue);
+      expect(fresh.every((r) => r.method == 'GET'), isTrue);
+      expect(
+        container.read(makerFollowsProvider).requireValue.selected,
+        selected,
+      );
+      expect(find.text('应用筛选'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'maker picker filters by prefix, selects stable studio ID, edits alias and returns to same feed',
     (tester) async {
       final fixture = await mountMakerLibrary(tester);

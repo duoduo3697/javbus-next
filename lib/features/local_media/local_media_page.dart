@@ -8,10 +8,13 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/catalog_source.dart';
 import '../search/movie_search_controller.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/catalog_image.dart';
+import '../../shared/widgets/cached_bytes_image.dart';
+import '../../shared/widgets/image_retention.dart';
 import '../../shared/widgets/movie_cards.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../profile/profile_widgets.dart';
@@ -22,6 +25,7 @@ import 'shizuku_directory_page.dart';
 import 'package:go_router/go_router.dart';
 
 import 'local_player_page.dart';
+import 'local_resume_banner.dart';
 
 class LocalMediaPage extends ConsumerStatefulWidget {
   const LocalMediaPage({
@@ -156,6 +160,68 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
     }
   }
 
+  Future<void> _scanDirectory(MediaDirectory directory) => _run(() async {
+    await repository.scan(directory);
+    await _match();
+  });
+
+  Widget _directoryIssues() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final directory in repository.directories)
+        if (repository.issues[directory.token] case final issue?)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${directory.name}：${issue.message}',
+                  style: TextStyle(color: context.theme.colors.mutedForeground),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: busy ? null : () => _scanDirectory(directory),
+                      child: const Text('重试此目录'),
+                    ),
+                    if (issue.reauthorize)
+                      TextButton(
+                        onPressed: busy ? null : _add,
+                        child: const Text('重新选择目录'),
+                      ),
+                    if (issue.shizuku)
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => _run(repository.platform.openShizuku),
+                        child: const Text('打开 Shizuku'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+    ],
+  );
+
+  Widget _feedback() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _directoryIssues(),
+      if (message != null &&
+          (repository.issues.isEmpty || message!.startsWith('扫描记录已保存')))
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text(message!)),
+      if (message?.startsWith('扫描记录已保存') == true)
+        TextButton(
+          onPressed: busy ? null : () => _run(_match),
+          child: const Text('重试资料匹配'),
+        ),
+    ],
+  );
+
   Future<void> _directoryMenu(MediaDirectory directory) async {
     final action = await chooseAppMenu<String>(
       context,
@@ -171,12 +237,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       ],
     );
     if (!mounted) return;
-    if (action == 'scan') {
-      await _run(() async {
-        await repository.scan(directory);
-        await _match();
-      });
-    }
+    if (action == 'scan') await _scanDirectory(directory);
     if (!mounted) return;
     if (action == 'remove' &&
         await confirm(
@@ -311,8 +372,10 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
   bool _visible(LocalVideo file, String? account) {
     final binding = account == null ? null : file.bindings[account];
     if (widget.pendingOnly != (binding == null)) return false;
-    if (binding == null || source == null) return true;
+    if (binding == null) return true;
     final item = _metadata[binding] ?? repository.matches[account]?[binding];
+    if (item != null && isRemovedOnlineContent(item)) return false;
+    if (source == null) return true;
     final category = item == null
         ? (binding.startsWith('javbus:') ? MovieSource.regular : null)
         : localMovieSource(item);
@@ -377,11 +440,6 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
               title: const Text('目录管理'),
               actions: [
                 IconButton(
-                  tooltip: '扫描并匹配',
-                  onPressed: busy ? null : _scan,
-                  icon: const Icon(FLucideIcons.refreshCw),
-                ),
-                IconButton(
                   tooltip: '添加目录',
                   onPressed: busy ? null : _add,
                   icon: const Icon(FLucideIcons.folderPlus),
@@ -391,38 +449,38 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
             body: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 960),
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (busy) const LinearProgressIndicator(),
-                    if (message != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        child: Text(message!),
-                      ),
-                    const Text('添加存放影片的目录，手动扫描目录及子目录。仅访问你选择的目录，不移动或修改原文件。'),
-                    if (repository.loaded && repository.directories.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text('尚未添加目录'),
-                      ),
-                    for (final directory in repository.directories)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(FLucideIcons.folder),
-                        title: Text(directory.name),
-                        subtitle: Text(
-                          '${directory.usesShizuku ? 'Shizuku · ' : ''}${repository.videos.where((v) => v.directory == directory.token).length} 个视频文件',
+                child: RefreshIndicator(
+                  onRefresh: busy ? () async {} : _scan,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      if (busy) const LinearProgressIndicator(),
+                      _feedback(),
+                      const Text('添加存放影片的目录，手动扫描目录及子目录。仅访问你选择的目录，不移动或修改原文件。'),
+                      if (repository.loaded && repository.directories.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text('尚未添加目录'),
                         ),
-                        trailing: IconButton(
-                          tooltip: '管理目录',
-                          onPressed: busy
-                              ? null
-                              : () => _directoryMenu(directory),
-                          icon: const Icon(FLucideIcons.ellipsis),
+                      for (final directory in repository.directories)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(FLucideIcons.folder),
+                          title: Text(directory.name),
+                          subtitle: Text(
+                            '${directory.usesShizuku ? 'Shizuku · ' : ''}${repository.videos.where((v) => v.directory == directory.token).length} 个视频文件',
+                          ),
+                          trailing: IconButton(
+                            tooltip: '管理目录',
+                            onPressed: busy
+                                ? null
+                                : () => _directoryMenu(directory),
+                            icon: const Icon(FLucideIcons.ellipsis),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -472,169 +530,191 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
   ) {
     final pending = widget.pendingOnly;
     final account = owner;
+    final showSource = ref.watch(supplementAvailableProvider);
+    final contents = [
+      for (final files in groups)
+        (() {
+          final file = files.first;
+          final item = account == null
+              ? null
+              : metadata[file.bindings[account]];
+          final id = pending ? file.id : file.bindings[account]!;
+          return MovieCardContent(
+            title: item?.displayTitle ?? file.name,
+            code: pending ? null : item?.movieCode ?? file.codes.firstOrNull,
+            date: item?.releaseDate,
+            tags: [
+              if (showSource && catalogSource(id) != null) catalogSource(id)!,
+            ],
+            history: files.every((v) => !v.available)
+                ? '文件已移走或删除'
+                : files.length > 1
+                ? '${files.length} 个文件'
+                : null,
+          );
+        })(),
+    ];
+    MovieGridMetrics? geometry;
+    Object? geometryKey;
     return MovieCardGestures(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: RefreshIndicator(
-            onRefresh: busy ? () async {} : _scan,
-            child: CustomScrollView(
-              key: PageStorageKey(
-                'local-films:$account:$pending:${source?.name}',
-              ),
-              primary: widget.nested ? true : null,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const LocalPlaybackBanner(),
-                        if (busy) const LinearProgressIndicator(),
-                        Text(
-                          '${pending ? '未匹配' : switch (source) {
-                                  MovieSource.regular => '有码',
-                                  MovieSource.fc2 => 'FC2',
-                                  MovieSource.anime => '动漫',
-                                  null => '已匹配',
-                                }} · ${groups.length} ${pending ? '个文件' : '部影片'}',
-                          style: TextStyle(
-                            color: context.theme.colors.mutedForeground,
-                            fontSize: 13,
-                          ),
-                        ),
-                        if (!pending &&
-                            source == MovieSource.regular &&
-                            groups.any((g) {
-                              final id = g.first.bindings[account];
-                              return id != null &&
-                                  id.startsWith('javdb:') &&
-                                  (metadata[id] == null ||
-                                      localMovieSource(metadata[id]!) == null);
-                            }))
-                          const Text('部分影片分类待确认，扫描匹配后更新'),
-                        if (message != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(message!),
-                          ),
-                      ],
+      child: RefreshIndicator(
+        onRefresh: busy ? () async {} : _scan,
+        child: CustomScrollView(
+          key: PageStorageKey('local-films:$account:$pending:${source?.name}'),
+          primary: widget.nested ? true : null,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LocalResumeBanner(
+                      files: repository.videos
+                          .where((file) => _visible(file, account))
+                          .toList(),
+                      metadata: metadata,
+                      owner: account,
+                      onPlay: busy
+                          ? null
+                          : (file) => playLocalVideo(
+                              context,
+                              file,
+                              playlist: _playbackFiles(selected: file),
+                            ),
                     ),
+                    if (busy) const LinearProgressIndicator(),
+                    Text(
+                      '${pending ? '未匹配' : switch (source) {
+                              MovieSource.regular => '有码',
+                              MovieSource.fc2 => 'FC2',
+                              MovieSource.anime => '已匹配',
+                              null => '已匹配',
+                            }} · ${groups.length} ${pending ? '个文件' : '部影片'}',
+                      style: TextStyle(
+                        color: context.theme.colors.mutedForeground,
+                        fontSize: 13,
+                      ),
+                    ),
+                    if (!pending &&
+                        source == MovieSource.regular &&
+                        groups.any((g) {
+                          final id = g.first.bindings[account];
+                          return id != null &&
+                              id.startsWith('javdb:') &&
+                              (metadata[id] == null ||
+                                  localMovieSource(metadata[id]!) == null);
+                        }))
+                      const Text('部分影片分类待确认，扫描匹配后更新'),
+                    _feedback(),
+                  ],
+                ),
+              ),
+            ),
+            if (!repository.loaded)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              )
+            else if (groups.isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 32,
+                  ),
+                  child: StatusView(
+                    message: repository.directories.isEmpty
+                        ? '尚未添加影片目录'
+                        : pending
+                        ? '没有未匹配的影片'
+                        : account == null
+                        ? '有效登录后可匹配站点资料\n本地文件可在“未匹配”中播放'
+                        : '还没有已匹配的影片',
+                    action:
+                        !pending &&
+                            repository.videos.isNotEmpty &&
+                            widget.onShowPending != null
+                        ? '查看未匹配'
+                        : '目录管理',
+                    onAction:
+                        !pending &&
+                            repository.videos.isNotEmpty &&
+                            widget.onShowPending != null
+                        ? widget.onShowPending
+                        : () => context.push('/me/local-media'),
                   ),
                 ),
-                if (!repository.loaded)
-                  const SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  )
-                else if (groups.isEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 32,
-                      ),
-                      child: StatusView(
-                        message: repository.directories.isEmpty
-                            ? '尚未添加影片目录'
-                            : pending
-                            ? '没有未匹配的影片'
-                            : account == null
-                            ? '有效登录后可匹配站点资料\n本地文件可在“未匹配”中播放'
-                            : '还没有已匹配的影片',
-                        action:
-                            !pending &&
-                                repository.videos.isNotEmpty &&
-                                widget.onShowPending != null
-                            ? '查看未匹配'
-                            : '目录管理',
-                        onAction:
-                            !pending &&
-                                repository.videos.isNotEmpty &&
-                                widget.onShowPending != null
-                            ? widget.onShowPending
-                            : () => context.push('/me/local-media'),
-                      ),
-                    ),
-                  )
-                else
-                  SliverLayoutBuilder(
-                    builder: (context, constraints) => SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
-                      sliver: SliverGrid(
-                        gridDelegate: MovieGridMetrics(
-                          context,
-                          constraints.crossAxisExtent,
-                          movieTablet(context)
-                              ? ref.watch(movieCardSizeProvider)
-                              : MovieCardSize.medium,
-                          hasTags:
-                              !pending &&
-                              ref.watch(supplementAvailableProvider),
-                          hasCode: !pending,
-                          hasDate: !pending,
-                          hasHistory: groups.any(
-                            (files) =>
-                                files.length > 1 ||
-                                files.every((v) => !v.available),
+              )
+            else
+              SliverLayoutBuilder(
+                builder: (context, constraints) {
+                  final size = movieTablet(context)
+                      ? ref.watch(movieCardSizeProvider)
+                      : MovieCardSize.medium;
+                  final key = (
+                    constraints.crossAxisExtent,
+                    MediaQuery.of(context),
+                    Theme.of(context),
+                    size,
+                  );
+                  if (geometryKey != key) {
+                    geometryKey = key;
+                    geometry = MovieGridMetrics(
+                      context,
+                      constraints.crossAxisExtent,
+                      size,
+                      contents: contents,
+                    );
+                  }
+                  return SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+                    sliver: SliverGrid(
+                      gridDelegate: geometry!.delegate,
+                      delegate: SliverChildBuilderDelegate((context, index) {
+                        final files = groups[index];
+                        final file = files.first;
+                        final item = account == null
+                            ? null
+                            : metadata[file.bindings[account]];
+                        return MovieCard(
+                          trimPosterBorder: !pending,
+                          key: ValueKey(
+                            pending ? file.id : file.bindings[account],
                           ),
-                        ).delegate,
-                        delegate: SliverChildBuilderDelegate((context, index) {
-                          final files = groups[index];
-                          final file = files.first;
-                          final item = account == null
-                              ? null
-                              : metadata[file.bindings[account]];
-                          return MovieCard(
-                            trimPosterBorder: !pending,
-                            key: ValueKey(
-                              pending ? file.id : file.bindings[account],
-                            ),
-                            id: pending ? file.id : file.bindings[account]!,
-                            title: item?.displayTitle ?? file.name,
-                            code: pending
-                                ? null
-                                : item?.movieCode ?? file.codes.firstOrNull,
-                            date: item?.releaseDate,
-                            history: files.every((v) => !v.available)
-                                ? '文件已移走或删除'
-                                : files.length > 1
-                                ? '${files.length} 个文件'
-                                : null,
-                            poster: pending
-                                ? _LocalVideoPoster(video: file)
-                                : item?.coverUrl != null &&
-                                      item?.pageUrl != null
-                                ? CatalogImage(
-                                    url: item!.coverUrl!,
-                                    referer: item.pageUrl!,
-                                    aspectRatio: null,
-                                    fit: BoxFit.cover,
-                                    borderRadius: BorderRadius.zero,
-                                    maxDecodeWidth: 960,
-                                  )
-                                : Icon(
-                                    FLucideIcons.imageOff,
-                                    color: context.theme.colors.mutedForeground,
-                                  ),
-                            onTap: busy ? null : () => _playGroup(files),
-                            trailing: IconButton(
-                              tooltip: '管理本地文件',
-                              onPressed: busy ? null : () => _groupMenu(files),
-                              icon: const Icon(FLucideIcons.ellipsis, size: 20),
-                            ),
-                          );
-                        }, childCount: groups.length),
-                      ),
+                          id: pending ? file.id : file.bindings[account]!,
+                          content: contents[index],
+                          poster: pending
+                              ? _LocalVideoPoster(video: file)
+                              : item?.coverUrl != null && item?.pageUrl != null
+                              ? CatalogImage(
+                                  url: item!.coverUrl!,
+                                  referer: item.pageUrl!,
+                                  aspectRatio: null,
+                                  fit: BoxFit.cover,
+                                  borderRadius: BorderRadius.zero,
+                                  maxDecodeWidth: 960,
+                                )
+                              : Icon(
+                                  FLucideIcons.imageOff,
+                                  color: context.theme.colors.mutedForeground,
+                                ),
+                          onTap: busy ? null : () => _playGroup(files),
+                          trailing: IconButton(
+                            tooltip: '管理本地文件',
+                            onPressed: busy ? null : () => _groupMenu(files),
+                            icon: const Icon(FLucideIcons.ellipsis, size: 20),
+                          ),
+                        );
+                      }, childCount: groups.length),
                     ),
-                  ),
-              ],
-            ),
-          ),
+                  );
+                },
+              ),
+          ],
         ),
       ),
     );
@@ -646,7 +726,7 @@ class _LocalVideoPoster extends ConsumerWidget {
   final LocalVideo video;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final bytes = ref.watch(localVideoThumbnailProvider(video)).asData?.value;
+    final scope = ref.watch(imageRetentionProvider);
     final placeholder = ColoredBox(
       color: context.theme.colors.muted,
       child: Center(
@@ -656,13 +736,26 @@ class _LocalVideoPoster extends ConsumerWidget {
         ),
       ),
     );
-    if (bytes == null) return placeholder;
+    if (!video.available) return placeholder;
     return ColoredBox(
       color: context.theme.colors.muted,
-      child: Image.memory(
-        bytes,
+      child: Image(
+        key: ValueKey((scope, video.id, video.bytes, video.modified)),
+        image: CachedBytesImage(
+          identity: ('local-thumbnail', video.id, video.bytes, video.modified),
+          scope: scope,
+          load: () async {
+            final bytes = await ref.read(
+              localVideoThumbnailProvider(video).future,
+            );
+            if (bytes == null) throw StateError('Thumbnail unavailable');
+            return bytes;
+          },
+        ),
         fit: BoxFit.contain,
         alignment: Alignment.center,
+        frameBuilder: (_, child, frame, synchronous) =>
+            synchronous || frame != null ? child : placeholder,
         errorBuilder: (_, _, _) => placeholder,
       ),
     );

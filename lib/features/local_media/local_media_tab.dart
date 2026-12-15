@@ -7,13 +7,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/app_menu.dart';
 
-enum LocalFilmScope { matched, regular, fc2, anime, pending }
+enum LocalFilmScope { matched, regular, fc2, pending }
 
 const _labels = {
   LocalFilmScope.matched: '已匹配',
   LocalFilmScope.regular: '有码',
   LocalFilmScope.fc2: 'FC2',
-  LocalFilmScope.anime: '动漫',
   LocalFilmScope.pending: '未匹配',
 };
 
@@ -51,7 +50,6 @@ class LocalFilmFilter extends ChangeNotifier {
   MovieSource? get source => switch (scope) {
     LocalFilmScope.regular => MovieSource.regular,
     LocalFilmScope.fc2 => MovieSource.fc2,
-    LocalFilmScope.anime => MovieSource.anime,
     _ => null,
   };
   Widget get tab => Tab(
@@ -102,7 +100,6 @@ class LocalFilmFilter extends ChangeNotifier {
                 ? [
                     LocalFilmScope.regular,
                     LocalFilmScope.fc2,
-                    LocalFilmScope.anime,
                     LocalFilmScope.pending,
                   ]
                 : [LocalFilmScope.matched, LocalFilmScope.pending])

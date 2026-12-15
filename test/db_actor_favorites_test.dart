@@ -84,7 +84,7 @@ void main() {
     final controller = container.read(supplementActorsProvider.notifier);
     await Future.wait([
       controller.refresh(),
-      controller.setActor(SupplementCatalog.actor(actorData(), zone: 4), true),
+      controller.setActor(SupplementCatalog.actor(actorData(), zone: 1), true),
     ]);
     expect(container.read(supplementActorsProvider).requireValue, hasLength(1));
     expect(site.writes, 1);
@@ -100,7 +100,7 @@ void main() {
     final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
     addTearDown(repo.dispose);
     await repo.setActorFavorite(
-      SupplementCatalog.actor(actorData(), zone: 4),
+      SupplementCatalog.actor(actorData(), zone: 1),
       true,
     );
     expect(site.writes, 1);
@@ -203,7 +203,7 @@ void main() {
     site.failPage = false;
     await container
         .read(supplementActorsProvider.notifier)
-        .setActor(SupplementCatalog.actor(actorData(), zone: 4), false);
+        .setActor(SupplementCatalog.actor(actorData(), zone: 1), false);
     expect(container.read(supplementActorsProvider).requireValue, isEmpty);
     expect(await store.favorites(owner: owner), {'javdb:movie:sample'});
   });

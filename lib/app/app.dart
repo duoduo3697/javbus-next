@@ -1,3 +1,4 @@
+import '../shared/data/movie_sources.dart';
 import '../features/local_media/local_media_page.dart';
 import '../shared/widgets/movie_cards.dart';
 
@@ -182,7 +183,12 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       ),
       GoRoute(
         path: '/item/:id',
-        builder: (_, state) => DetailPage(id: state.pathParameters['id']!),
+        builder: (_, state) => DetailPage(
+          id: state.pathParameters['id']!,
+          sources: state.extra is MovieSources
+              ? state.extra as MovieSources
+              : null,
+        ),
       ),
       GoRoute(
         path: '/post/:id',
@@ -213,7 +219,6 @@ class _JNextAppState extends ConsumerState<JNextApp> {
         builder: (_, state) => SearchPage(
           initialMovieSource: switch (state.uri.queryParameters['source']) {
             'fc2' => MovieSource.fc2,
-            'anime' => MovieSource.anime,
             'regular' => MovieSource.regular,
             _ => null,
           },

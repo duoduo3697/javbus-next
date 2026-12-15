@@ -318,11 +318,6 @@ class _MakerPickerState extends ConsumerState<MakerPicker> {
             '收藏的$label',
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
-          leading: IconButton(
-            tooltip: '刷新收藏的$label',
-            onPressed: loading || !widget.enabled ? null : refresh,
-            icon: const Icon(Icons.refresh),
-          ),
           trailing: widget.embedded
               ? null
               : IconButton(
@@ -352,7 +347,10 @@ class _MakerPickerState extends ConsumerState<MakerPicker> {
           list
         else
           Expanded(
-            child: RefreshIndicator(onRefresh: refresh, child: list),
+            child: RefreshIndicator(
+              onRefresh: widget.enabled ? refresh : () async {},
+              child: list,
+            ),
           ),
       ],
     );

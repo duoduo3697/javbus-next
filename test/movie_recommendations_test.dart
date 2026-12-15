@@ -74,7 +74,7 @@ class RelatedRepository extends MovieLayoutRepository {
       for (var i = 1; i <= 6; i++)
         MovieResource(
           name: '虚构资源$i',
-          magnet: 'magnet:?xt=urn:btih:${'1' * 40}',
+          magnet: 'magnet:?xt=urn:btih:${i.toRadixString(16).padLeft(40, '0')}',
         ),
     ];
   }
@@ -444,7 +444,16 @@ void main() {
           final card = tester.getRect(find.byType(MovieCard).first);
           expect(
             card.width,
-            closeTo((viewport.width - 32 - 12 * (count - 1)) / count, .1),
+            closeTo(
+              window.shortestSide >= 600
+                  ? switch (size) {
+                      MovieCardSize.small => 140.0,
+                      MovieCardSize.medium => 180.0,
+                      MovieCardSize.large => 240.0,
+                    }
+                  : (viewport.width - 32 - 12 * (count - 1)) / count,
+              .1,
+            ),
           );
           expect(card.left, closeTo(viewport.left + 16, .1));
           expect(headingLeft, closeTo(card.left, .1));

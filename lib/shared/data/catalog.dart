@@ -4,7 +4,15 @@ enum ContentKind { movie, actress, post }
 
 enum MovieRange { all, magnet }
 
+// anime is decode-only compatibility for existing records.
 enum MovieSource { regular, fc2, anime }
+
+bool isRemovedOnlineContent(CatalogItem item) =>
+    item.movieSource == MovieSource.anime || isRemovedOnlineScope(item.id);
+
+bool isRemovedOnlineScope(String value) =>
+    RegExp(r'^javdb:(?:actress|genre|maker|series|director):[^:]+:4$')
+        .hasMatch(value);
 
 bool isSupplementCatalogId(String id) =>
     id.startsWith('javdb:movie:') || id.startsWith('javdb:actress:');
@@ -152,20 +160,39 @@ class ActressInfo {
   final MovieRange worksRange;
 }
 
+enum CatalogFailureKind {
+  unknown,
+  connection,
+  timeout,
+  login,
+  verification,
+  rateLimited,
+  malformed,
+  denied,
+  unavailable,
+}
+
 class CatalogFailure implements Exception {
-  const CatalogFailure(this.message);
+  const CatalogFailure(this.message, {this.kind = CatalogFailureKind.unknown});
   final String message;
+  final CatalogFailureKind kind;
   @override
   String toString() => message;
 }
 
 /// A confirmed denial must never be replaced with a previously visible page.
 class CatalogAccessFailure extends CatalogFailure {
-  const CatalogAccessFailure(super.message);
+  const CatalogAccessFailure(
+    super.message, {
+    super.kind = CatalogFailureKind.denied,
+  });
 }
 
 class CatalogNetworkFailure extends CatalogFailure {
-  const CatalogNetworkFailure(super.message);
+  const CatalogNetworkFailure(
+    super.message, {
+    super.kind = CatalogFailureKind.connection,
+  });
 }
 
 class FeedQuery {

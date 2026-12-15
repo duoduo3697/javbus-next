@@ -314,11 +314,6 @@ class _SiteChatPageState extends ConsumerState<SiteChatPage> {
         onPressed: () => context.push('/space/javbus:user:${widget.uid}'),
         icon: const Icon(Icons.person_outline),
       ),
-      IconButton(
-        tooltip: '刷新对话',
-        onPressed: busy ? null : () => load(),
-        icon: const Icon(Icons.refresh),
-      ),
     ],
     child: AccountRequired(
       child: Column(

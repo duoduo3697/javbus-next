@@ -68,7 +68,8 @@ Future<void> matchLocalVideos({
         if (pages.any((p) => p.nextPage != null || p.nextUrl != null)) continue;
         final matches = <String, Map<String, CatalogItem>>{};
         for (final item in pages.expand((p) => p.items)) {
-          if (item.kind != ContentKind.movie ||
+          if (isRemovedOnlineContent(item) ||
+              item.kind != ContentKind.movie ||
               (!item.isRemoteMovie && !item.id.startsWith('javdb:movie:'))) {
             continue;
           }

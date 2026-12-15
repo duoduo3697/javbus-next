@@ -15,11 +15,18 @@ import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/content_tag.dart';
 import 'movie_gallery.dart';
 import 'movie_resources.dart';
+import '../../shared/widgets/app_menu.dart';
 
 class MovieDetail extends StatefulWidget {
-  const MovieDetail({super.key, required this.item, this.onRefresh});
+  const MovieDetail({
+    super.key,
+    required this.item,
+    this.sources = const [],
+    this.onSource,
+  });
   final CatalogItem item;
-  final VoidCallback? onRefresh;
+  final List<CatalogItem> sources;
+  final ValueChanged<CatalogItem>? onSource;
   @override
   State<MovieDetail> createState() => _MovieDetailState();
 }
@@ -35,12 +42,6 @@ class _MovieDetailState extends State<MovieDetail> {
     appBar: AppBar(
       title: const Text('影片详情'),
       actions: [
-        if (widget.onRefresh != null)
-          IconButton(
-            tooltip: '刷新资料',
-            onPressed: widget.onRefresh,
-            icon: const Icon(FLucideIcons.refreshCw),
-          ),
         FavoriteButton(id: widget.item.id, item: widget.item),
         const SizedBox(width: 8),
       ],
@@ -51,6 +52,8 @@ class _MovieDetailState extends State<MovieDetail> {
         final summary = _MovieSummary(
           key: summaryKey,
           item: widget.item,
+          sources: widget.sources,
+          onSource: widget.onSource,
           expanded: expanded,
           split: split,
           onExpand: () => setState(() => expanded = !expanded),
@@ -66,6 +69,7 @@ class _MovieDetailState extends State<MovieDetail> {
           },
           child: CustomScrollView(
             key: scrollKey,
+            physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               if (!split) SliverToBoxAdapter(child: summary),
               ..._previews(widget.item),
@@ -92,7 +96,11 @@ class _MovieDetailState extends State<MovieDetail> {
               children: [
                 Expanded(
                   flex: 42,
-                  child: SingleChildScrollView(child: summary),
+                  child: SingleChildScrollView(
+                    hitTestBehavior: HitTestBehavior.opaque,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    child: summary,
+                  ),
                 ),
                 VerticalDivider(width: 1, color: context.theme.colors.border),
                 Expanded(flex: 58, child: media),
@@ -239,8 +247,12 @@ class _MovieSummary extends ConsumerWidget {
     required this.expanded,
     required this.onExpand,
     required this.split,
+    this.sources = const [],
+    this.onSource,
   });
   final CatalogItem item;
+  final List<CatalogItem> sources;
+  final ValueChanged<CatalogItem>? onSource;
   final bool expanded, split;
   final VoidCallback onExpand;
 
@@ -292,6 +304,36 @@ class _MovieSummary extends ConsumerWidget {
                   label: field.key,
                   value: field.value,
                   link: info?.vendors[field.key],
+                  onTap:
+                      field.key == '来源' &&
+                          sources.length > 1 &&
+                          onSource != null
+                      ? () async {
+                          final revision = ref
+                              .read(supplementSessionProvider)
+                              ?.revision;
+                          final picked = await chooseAppMenu<CatalogItem>(
+                            context,
+                            label: '查看其他来源',
+                            items: [
+                              for (final record in sources)
+                                AppMenuItem(
+                                  value: record,
+                                  label: catalogSource(record.id, full: true)!,
+                                  selected: record.id == item.id,
+                                ),
+                            ],
+                          );
+                          if (context.mounted &&
+                              ref.read(supplementAvailableProvider) &&
+                              ref.read(supplementSessionProvider)?.revision ==
+                                  revision &&
+                              picked != null &&
+                              picked.id != item.id) {
+                            onSource!(picked);
+                          }
+                        }
+                      : null,
                   trailing:
                       {'制作商', '发行商', '系列'}.contains(field.key) &&
                           info?.vendors[field.key]?.id.startsWith('javbus:') ==
@@ -356,10 +398,12 @@ class _MovieField extends StatelessWidget {
     required this.value,
     this.link,
     this.trailing,
+    this.onTap,
   });
   final String label, value;
   final CatalogVendor? link;
   final Widget? trailing;
+  final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
     final content = Padding(
@@ -386,13 +430,13 @@ class _MovieField extends StatelessWidget {
               style: TextStyle(
                 fontSize: 14,
                 height: 1.45,
-                color: link == null
+                color: link == null && onTap == null
                     ? context.theme.colors.foreground
                     : context.theme.colors.primary,
               ),
             ),
           ),
-          if (link != null)
+          if (link != null || onTap != null)
             Padding(
               padding: const EdgeInsets.only(left: 4, top: 2),
               child: Icon(
@@ -409,7 +453,9 @@ class _MovieField extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 48),
       child: Align(alignment: Alignment.centerLeft, child: content),
     );
-    final clickable = link == null
+    final clickable = onTap != null
+        ? InkWell(onTap: onTap, child: row)
+        : link == null
         ? row
         : Semantics(
             link: true,

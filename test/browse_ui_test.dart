@@ -16,7 +16,7 @@ import 'support.dart';
 
 void main() {
   testWidgets(
-    'six tabs browse separately; drafted flags, dates, sort and tags apply together',
+    'five tabs browse separately; drafted flags, dates, sort and tags apply together',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -39,7 +39,7 @@ void main() {
         store: store,
       );
       final header = tester.widget<ModuleHeader>(find.byType(ModuleHeader));
-      expect(header.tabs, ['发现', '有码', 'FC2', '动漫', '类型', '演员']);
+      expect(header.tabs, ['发现', '有码', 'FC2', '类型', '演员']);
       await tap(tester, find.text('FC2'));
       expect(find.text('虚构影片'), findsWidgets);
       final container = ProviderScope.containerOf(
@@ -73,18 +73,7 @@ void main() {
           .queryParameters;
       expect(fields['filter_by'], '3:t:c,m:42:2025::1');
       expect(fields['sort_by'], 'hit');
-      await tap(tester, find.text('动漫'));
-      expect(find.text('虚构动漫'), findsWidgets);
-      expect(find.text('重置'), findsNothing);
-      await tap(tester, find.byTooltip('筛选动漫'));
-      await tap(tester, find.widgetWithText(ContentTag, '含预览图'));
-      await tap(tester, find.byTooltip('关闭筛选'));
-      expect(container.read(browseFilterProvider(4)).conditions, isEmpty);
-      await tap(tester, find.byTooltip('筛选动漫'));
-      await tap(tester, find.widgetWithText(ContentTag, '含预览图'));
-      await tap(tester, find.text('应用筛选'));
-      expect(container.read(browseFilterProvider(4)).flags, ['i']);
-      expect(container.read(browseFilterProvider(3)).flags, ['c', 'm']);
+      expect(find.text('动漫'), findsNothing);
       await tap(tester, find.byTooltip('搜索'));
       await tester.enterText(find.byType(EditableText).first, 'fiction');
       await tap(tester, find.byTooltip('提交搜索'));
@@ -93,7 +82,7 @@ void main() {
             .lastWhere((r) => r.uri.path == '/api/v2/search')
             .uri
             .queryParameters['movie_type'],
-        '4',
+        '3',
       );
       expect(tester.takeException(), isNull);
     },
@@ -157,9 +146,9 @@ void main() {
         );
         await settle(tester);
         final header = tester.widget<ModuleHeader>(find.byType(ModuleHeader));
-        expect(header.controller!.index, 4);
-        await tap(tester, find.text('动漫'));
-        await tap(tester, find.byTooltip('筛选动漫'));
+        expect(header.controller!.index, 3);
+        await tap(tester, find.text('FC2'));
+        await tap(tester, find.byTooltip('筛选FC2'));
         expect(find.text('可播放'), findsNothing);
         expect(find.text('时长'), findsNothing);
         final field = find.byType(TextField);

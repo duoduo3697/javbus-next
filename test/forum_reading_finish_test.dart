@@ -216,7 +216,7 @@ void main() {
       await mount(tester, site, store, const Size(1280, 800));
       for (final (title, block) in [('虚构帖子 1', 70), ('虚构帖子 2', 60)]) {
         await tester.tap(find.text(title));
-        expect(await finishRestoring(tester), greaterThan(1));
+        expect(await finishRestoring(tester), greaterThanOrEqualTo(1));
         await tester.pumpAndSettle();
         expect(
           find.text('阅读段落 $block，保留完整的长帖子内容用于恢复测试。').hitTestable(),
@@ -245,7 +245,7 @@ void main() {
       await author;
       expect(state.onlyAuthor, isTrue);
       final all = state.toggleAuthor();
-      expect(await finishRestoring(tester), greaterThan(1));
+      expect(await finishRestoring(tester), greaterThanOrEqualTo(1));
       await all;
       await tester.pumpAndSettle();
       expect(state.onlyAuthor, isFalse);

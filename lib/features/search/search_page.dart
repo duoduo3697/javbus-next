@@ -50,19 +50,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ? MovieSearchType.fc2
         : switch (widget.initialMovieSource) {
             MovieSource.fc2 => MovieSearchType.fc2,
-            MovieSource.anime => MovieSearchType.anime,
             _ => MovieSearchType.all,
           };
-    range =
-        movieType == MovieSearchType.fc2 || movieType == MovieSearchType.anime
-        ? ref
-                  .read(
-                    browseFilterProvider(
-                      movieType == MovieSearchType.fc2 ? 3 : 4,
-                    ),
-                  )
-                  .flags
-                  .contains('m')
+    range = movieType == MovieSearchType.fc2
+        ? ref.read(browseFilterProvider(3)).flags.contains('m')
               ? MovieRange.magnet
               : MovieRange.all
         : ref.read(movieRangeProvider);

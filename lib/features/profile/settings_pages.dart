@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
@@ -5,6 +7,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/platform_actions.dart';
+import '../../shared/data/catalog_source.dart';
+import '../../shared/data/catalog.dart';
+import '../javdb/supplement_state.dart';
 import '../../shared/data/disk_cache.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
@@ -36,11 +41,36 @@ class BrowsingPage extends StatelessWidget {
   );
 }
 
+final postReadingPositionsProvider =
+    FutureProvider.autoDispose<Map<String, int>>((ref) async {
+      ref.watch(browsingProvider('post'));
+      final values = await ref
+          .read(localStoreProvider)
+          .records('forum-reading/');
+      final result = <String, int>{};
+      for (final entry in values.entries) {
+        try {
+          final value = jsonDecode(entry.value) as Map<String, dynamic>;
+          final floor = value['floor'];
+          if (floor is int && floor > 0 && value['pid'] is String) {
+            result[entry.key.substring('forum-reading/'.length)] = floor;
+          }
+        } on Object {
+          /* Older or damaged positions do not invent floor numbers. */
+        }
+      }
+      return result;
+    });
+
 class HistoryList extends ConsumerWidget {
   const HistoryList({super.key, required this.kind});
   final String kind;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final positions = kind == 'post'
+        ? ref.watch(postReadingPositionsProvider).asData?.value ??
+              <String, int>{}
+        : <String, int>{};
     final list = ref
         .watch(browsingProvider(kind))
         .when(
@@ -129,7 +159,22 @@ class HistoryList extends ConsumerWidget {
                               },
                             );
                             if (kind == 'post' && item != null) {
-                              return PostTile(item: item, trailing: remove);
+                              return PostTile(
+                                item: item,
+                                trailing: remove,
+                                readingPosition: positions[item.id] == null
+                                    ? null
+                                    : '#${positions[item.id]}',
+                                onTap: () async {
+                                  FocusManager.instance.primaryFocus?.unfocus();
+                                  await context.push('/post/${item.id}');
+                                  if (context.mounted) {
+                                    ref.invalidate(
+                                      postReadingPositionsProvider,
+                                    );
+                                  }
+                                },
+                              );
                             }
                             return ListTile(
                               contentPadding: const EdgeInsets.symmetric(
@@ -170,6 +215,18 @@ final _historyTimesProvider =
       return ref.read(localStoreProvider).historyTimes(kind);
     });
 
+final _movieHistorySummariesProvider = FutureProvider.autoDispose
+    .family<Map<String, CatalogItem>, String>((ref, key) async {
+      final current = ref.watch(
+        browsingProvider('movie').select((value) => value.value),
+      );
+      if (current != null && jsonEncode(current) != key) return {};
+      final items = await ref
+          .watch(catalogProvider)
+          .summaries((jsonDecode(key) as List).cast<String>());
+      return {for (final item in items) item.id: item};
+    });
+
 class _MovieHistoryGrid extends ConsumerWidget {
   const _MovieHistoryGrid({required this.ids});
   final List<String> ids;
@@ -177,6 +234,32 @@ class _MovieHistoryGrid extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final size = ref.watch(movieCardSizeProvider);
     final times = ref.watch(_historyTimesProvider('movie')).asData?.value ?? {};
+    final summaries =
+        ref
+            .watch(_movieHistorySummariesProvider(jsonEncode(ids)))
+            .asData
+            ?.value ??
+        {};
+    final showSource = ref.watch(supplementAvailableProvider);
+    final visibleIds = ids
+        .where(
+          (id) =>
+              summaries[id] == null || !isRemovedOnlineContent(summaries[id]!),
+        )
+        .toList();
+    final contents = [
+      for (final id in visibleIds)
+        MovieCardContent(
+          title: summaries[id]?.displayTitle ?? '内容不可用',
+          code: summaries[id]?.movieCode,
+          date: summaries[id]?.releaseDate,
+          tags: [
+            ...?summaries[id]?.resourceTags,
+            if (showSource && catalogSource(id) != null) catalogSource(id)!,
+          ],
+          history: times[id] == null ? null : movieHistoryTime(times[id]!),
+        ),
+    ];
     return ScrollToTop(
       child: LayoutBuilder(
         builder: (context, constraints) => GridView.builder(
@@ -186,20 +269,16 @@ class _MovieHistoryGrid extends ConsumerWidget {
             context,
             constraints.maxWidth,
             size,
-            history: true,
+            contents: contents,
           ).delegate,
-          itemCount: ids.length,
+          itemCount: visibleIds.length,
           itemBuilder: (context, index) {
-            final id = ids[index];
-            final item = ref.watch(catalogSummaryProvider(id)).asData?.value;
+            final id = visibleIds[index];
+            final item = summaries[id];
             return MovieCard(
               key: ValueKey(id),
               id: id,
-              title: item?.displayTitle ?? '内容不可用',
-              code: item?.movieCode,
-              date: item?.releaseDate,
-              tags: item?.resourceTags ?? [],
-              history: times[id] == null ? null : movieHistoryTime(times[id]!),
+              content: contents[index],
               poster: item?.coverUrl != null && item?.pageUrl != null
                   ? CatalogImage(
                       url: item!.coverUrl!,

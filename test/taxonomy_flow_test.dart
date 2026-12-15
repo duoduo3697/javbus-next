@@ -4,6 +4,8 @@ import 'package:jnext/app/app.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
+import 'package:jnext/shared/widgets/catalog_image_provider.dart';
+import 'package:jnext/shared/data/catalog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -53,6 +55,9 @@ Future<void> launch(
         preferencesProvider.overrideWithValue(prefs),
         localStoreProvider.overrideWithValue(repo.store),
         catalogProvider.overrideWithValue(repo),
+        catalogMediaLoaderProvider.overrideWithValue(
+          (_, _) async => throw const CatalogFailure('测试图片不可用'),
+        ),
       ],
       child: const JNextApp(),
     ),

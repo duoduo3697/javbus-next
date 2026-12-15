@@ -113,113 +113,109 @@ class _ShizukuDirectoryPageState extends ConsumerState<ShizukuDirectoryPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Shizuku 目录'),
-      actions: [
-        IconButton(
-          tooltip: '重新检查连接',
-          onPressed: busy ? null : _check,
-          icon: const Icon(FLucideIcons.refreshCw),
-        ),
-      ],
-    ),
+    appBar: AppBar(title: const Text('Shizuku 目录')),
     body: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
-        child: ListView(
-          controller: scroll,
-          padding: const EdgeInsets.all(16),
-          children: [
-            const Text(
-              '只读访问选定目录，视频保留原位置。需要先启动 Shizuku 并允许 JNext 访问；设备重启后需重新启动服务。',
-            ),
-            const SizedBox(height: 16),
-            Text(
-              authorized
-                  ? 'Shizuku 已授权'
-                  : running
-                  ? 'Shizuku 已运行，等待授权'
-                  : '尚未连接 Shizuku，请确认服务已启动后重新检查',
-            ),
-            if (busy)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: LinearProgressIndicator(),
-              ),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(error!),
-              ),
-            if (!authorized) ...[
-              const SizedBox(height: 16),
-              FButton(
-                onPress: busy ? null : _connect,
-                child: const Text('连接并授权'),
-              ),
-              const SizedBox(height: 12),
-              FButton(
-                variant: .outline,
-                onPress: busy ? null : () => _run(platform.openShizuku),
-                child: const Text('打开 Shizuku'),
-              ),
-            ] else ...[
-              const SizedBox(height: 16),
-              FButton(
-                variant: .outline,
-                onPress: busy
-                    ? null
-                    : () => _run(
-                        () => _read(
-                          '$storage/Android/data/com.xunlei.downloadprovider/files/ThunderDownload',
-                        ),
-                      ),
-                child: const Text('前往迅雷下载目录'),
+        child: RefreshIndicator(
+          onRefresh: _check,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            controller: scroll,
+            padding: const EdgeInsets.all(16),
+            children: [
+              const Text(
+                '只读访问选定目录，视频保留原位置。需要先启动 Shizuku 并允许 JNext 访问；设备重启后需重新启动服务。',
               ),
               const SizedBox(height: 16),
-              if (path != null) Text(path!),
-              if (path != null && path != storage)
-                ListTile(
-                  leading: const Icon(FLucideIcons.folderUp),
-                  title: const Text('上一级'),
-                  onTap: busy
-                      ? null
-                      : () => _run(
-                          () =>
-                              _read(path!.substring(0, path!.lastIndexOf('/'))),
-                        ),
-                ),
-              for (final folder in folders)
-                ListTile(
-                  leading: const Icon(FLucideIcons.folder),
-                  title: Text(folder.name),
-                  onTap: busy ? null : () => _run(() => _read(folder.path)),
-                ),
-              if (path != null && folders.isEmpty && !busy && error == null)
+              Text(
+                authorized
+                    ? 'Shizuku 已授权'
+                    : running
+                    ? 'Shizuku 已运行，等待授权'
+                    : '尚未连接 Shizuku，请确认服务已启动后下拉重新检查',
+              ),
+              if (busy)
                 const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Text('没有子目录，可以使用当前目录。'),
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: LinearProgressIndicator(),
                 ),
-              if (next != null)
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(error!),
+                ),
+              if (!authorized) ...[
+                const SizedBox(height: 16),
+                FButton(
+                  onPress: busy ? null : _connect,
+                  child: const Text('连接并授权'),
+                ),
+                const SizedBox(height: 12),
+                FButton(
+                  variant: .outline,
+                  onPress: busy ? null : () => _run(platform.openShizuku),
+                  child: const Text('打开 Shizuku'),
+                ),
+              ] else ...[
+                const SizedBox(height: 16),
                 FButton(
                   variant: .outline,
                   onPress: busy
                       ? null
-                      : () => _run(() => _read(path!, more: true)),
-                  child: const Text('加载更多目录'),
+                      : () => _run(
+                          () => _read(
+                            '$storage/Android/data/com.xunlei.downloadprovider/files/ThunderDownload',
+                          ),
+                        ),
+                  child: const Text('前往迅雷下载目录'),
                 ),
-              const SizedBox(height: 16),
-              FButton(
-                onPress: busy || !selectable ? null : _select,
-                child: const Text('使用此目录'),
-              ),
-              if (!selectable)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: Text('请选择一个具体目录。'),
+                const SizedBox(height: 16),
+                if (path != null) Text(path!),
+                if (path != null && path != storage)
+                  ListTile(
+                    leading: const Icon(FLucideIcons.folderUp),
+                    title: const Text('上一级'),
+                    onTap: busy
+                        ? null
+                        : () => _run(
+                            () => _read(
+                              path!.substring(0, path!.lastIndexOf('/')),
+                            ),
+                          ),
+                  ),
+                for (final folder in folders)
+                  ListTile(
+                    leading: const Icon(FLucideIcons.folder),
+                    title: Text(folder.name),
+                    onTap: busy ? null : () => _run(() => _read(folder.path)),
+                  ),
+                if (path != null && folders.isEmpty && !busy && error == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Text('没有子目录，可以使用当前目录。'),
+                  ),
+                if (next != null)
+                  FButton(
+                    variant: .outline,
+                    onPress: busy
+                        ? null
+                        : () => _run(() => _read(path!, more: true)),
+                    child: const Text('加载更多目录'),
+                  ),
+                const SizedBox(height: 16),
+                FButton(
+                  onPress: busy || !selectable ? null : _select,
+                  child: const Text('使用此目录'),
                 ),
+                if (!selectable)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text('请选择一个具体目录。'),
+                  ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     ),

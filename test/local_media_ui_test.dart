@@ -42,8 +42,9 @@ void main() {
     prefs = await SharedPreferences.getInstance();
   });
   testWidgets(
-    'four-way menu remembers its choice and falls back when supplement is hidden',
+    'three-way menu remembers its choice and falls back when supplement is hidden',
     (tester) async {
+      await prefs.setString('localFilms.scope', 'anime');
       var expanded = true;
       late LocalFilmFilter filter;
       await tester.pumpWidget(
@@ -85,7 +86,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('影片'));
       await tester.pumpAndSettle();
-      for (final label in ['有码', 'FC2', '动漫', '未匹配']) {
+      expect(filter.source, MovieSource.regular);
+      expect(find.text('动漫'), findsNothing);
+      for (final label in ['有码', 'FC2', '未匹配']) {
         expect(find.text(label), findsOneWidget);
       }
       expect(find.text('已匹配'), findsNothing);
@@ -182,17 +185,30 @@ void main() {
 
           await mount(MovieSource.fc2);
           expect(find.byType(MovieCard), findsOneWidget);
+          expect(
+            tester.getSize(find.byType(CustomScrollView).first).width,
+            size.width,
+          );
+          if (size.shortestSide >= 600) {
+            expect(
+              tester.getSize(find.byType(MovieCard)).width,
+              closeTo(180 * 1.3, .1),
+            );
+          }
           expect(find.text('FC2 · 1 部影片'), findsOneWidget);
           expect(find.text('QNB-M174'), findsNothing);
           await mount(MovieSource.anime);
-          expect(find.byType(MovieCard), findsOneWidget);
-          expect(find.text('动漫 · 1 部影片'), findsOneWidget);
+          expect(find.byType(MovieCard), findsNothing);
+          expect(
+            media.matches['javbus:user:one']![anime.id]!.movieSource,
+            MovieSource.anime,
+          );
           await mount(MovieSource.regular);
           expect(find.byType(MovieCard), findsNWidgets(2));
           expect(find.text('部分影片分类待确认，扫描匹配后更新'), findsOneWidget);
           await mount(MovieSource.fc2, expanded: false);
           // Scrolling viewport may build only a subset; total remains all four.
-          expect(find.text('已匹配 · 4 部影片'), findsOneWidget);
+          expect(find.text('已匹配 · 3 部影片'), findsOneWidget);
           expect(
             media.videos.where((v) => v.bindings.isNotEmpty),
             hasLength(4),
@@ -362,6 +378,16 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(MovieCard), findsOneWidget);
           expect(find.text('未匹配 · 1 个文件'), findsOneWidget);
+          expect(
+            tester.getSize(find.byType(CustomScrollView).first).width,
+            size.width,
+          );
+          if (size.shortestSide >= 600) {
+            expect(
+              tester.getSize(find.byType(MovieCard)).width,
+              closeTo(180 * 1.3, .1),
+            );
+          }
           expect(find.textContaining('OTHER-456'), findsNothing);
           await tester.ensureVisible(find.text(video.name));
           await tester.tap(find.byTooltip('管理本地文件').first);
@@ -408,9 +434,9 @@ void main() {
     'manual merged search persists the selected DB category without changing account ownership',
     (tester) async {
       final media = await indexed([video]);
-      final anime = film('javdb:movie:manual', 'DEMO-123', MovieSource.anime);
+      final anime = film('javdb:movie:manual', 'DEMO-123', MovieSource.regular);
       final repo = SearchLanes(
-        (q, p, u) async => q.filter == 'javdb:search:4'
+        (q, p, u) async => q.filter == 'javdb:search:0'
             ? ContentPage([anime], null)
             : const ContentPage([], null),
       );
@@ -439,13 +465,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('搜索影片'));
       await tester.pumpAndSettle();
-      expect(repo.calls, hasLength(4));
+      expect(repo.calls, hasLength(3));
       await tester.tap(find.text(anime.title));
       await tester.pumpAndSettle();
       expect(media.forMovie('javbus:user:one', anime.id), hasLength(1));
       expect(
         media.matches['javbus:user:one']![anime.id]!.movieSource,
-        MovieSource.anime,
+        MovieSource.regular,
       );
       expect(media.matches['javdb:user:one'], isNull);
       expect(tester.takeException(), isNull);

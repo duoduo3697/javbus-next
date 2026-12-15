@@ -191,7 +191,6 @@ void main() {
         expect(tabs.tabs.map((w) => (w as Tab).text), [
           '有码',
           'FC2',
-          '动漫',
           '演员',
           '帖子',
           '图片',
@@ -204,20 +203,19 @@ void main() {
         expect(ids(), ['javdb:movie:normal1']);
         await tap(tester, find.widgetWithText(Tab, 'FC2'));
         expect(ids(), ['javdb:movie:sample']);
-        await tap(tester, find.widgetWithText(Tab, '动漫'));
-        expect(ids(), ['javdb:movie:anime1']);
+        expect(find.widgetWithText(Tab, '动漫'), findsNothing);
         expect(find.byTooltip('筛选收藏'), findsNothing);
         expect(find.text('重置'), findsNothing);
         expect(find.byTooltip('搜索'), findsNothing);
-        tabs.controller!.animateTo(5);
+        tabs.controller!.animateTo(4);
         await settle(tester);
         final lastRect = tester.getRect(find.widgetWithText(Tab, '图片'));
         expect(lastRect.left, greaterThanOrEqualTo(56));
         expect(lastRect.right, lessThanOrEqualTo(size.width - 56));
         await tester.drag(find.byType(TabBarView), Offset(size.width * .7, 0));
         await settle(tester);
-        expect(tabs.controller!.index, 4);
-        tabs.controller!.animateTo(2);
+        expect(tabs.controller!.index, 3);
+        tabs.controller!.animateTo(1);
         await settle(tester);
         await tester.runAsync(f.session.logout);
         await settle(tester);

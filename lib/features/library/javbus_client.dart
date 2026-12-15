@@ -155,7 +155,10 @@ class JavbusClient {
                 const Duration(seconds: 25),
                 onTimeout: () {
                   cancellation.cancel();
-                  throw const CatalogNetworkFailure('网站响应超时，请重试');
+                  throw const CatalogNetworkFailure(
+                    '网站响应超时，请重试',
+                    kind: CatalogFailureKind.timeout,
+                  );
                 },
               );
         } finally {
@@ -193,17 +196,33 @@ class JavbusClient {
             (document.querySelector('title')?.text ?? '')
                 .toLowerCase()
                 .contains('just a moment')) {
-          throw const CatalogFailure('网站要求访问验证，请稍后重试');
+          throw const CatalogFailure(
+            '网站要求访问验证，请稍后重试',
+            kind: CatalogFailureKind.verification,
+          );
         }
         if (!allowLogin &&
             ((target.path == '/forum/member.php' &&
                     target.queryParameters['action'] == 'login') ||
                 document.querySelector('form[id^="loginform"]') != null)) {
           if (onLoginRequired != null) await onLoginRequired!();
-          throw const CatalogAccessFailure('网站要求登录，请重新登录后操作');
+          throw const CatalogAccessFailure(
+            '网站要求登录，请重新登录后操作',
+            kind: CatalogFailureKind.login,
+          );
         }
-        if (status == 429) throw const CatalogFailure('请求过于频繁，请稍后重试');
-        if (status == 403) throw const CatalogAccessFailure('网站暂时拒绝访问，请稍后重试');
+        if (status == 429) {
+          throw const CatalogFailure(
+            '请求过于频繁，请稍后重试',
+            kind: CatalogFailureKind.rateLimited,
+          );
+        }
+        if (status == 403) {
+          throw const CatalogAccessFailure(
+            '网站暂时拒绝访问，请稍后重试',
+            kind: CatalogFailureKind.denied,
+          );
+        }
         if (status != 200 && status != 404) {
           throw CatalogFailure('网站暂时无法访问（$status），请重试');
         }
@@ -226,14 +245,26 @@ class JavbusClient {
         DioExceptionType.connectionTimeout,
         DioExceptionType.receiveTimeout,
       ].contains(error.type)) {
-        throw const CatalogNetworkFailure('网站响应超时，请重试');
+        throw const CatalogNetworkFailure(
+          '网站响应超时，请重试',
+          kind: CatalogFailureKind.timeout,
+        );
       }
       if (error.type == DioExceptionType.connectionError) {
-        throw const CatalogNetworkFailure('网络连接失败，请检查网络后重试');
+        throw const CatalogNetworkFailure(
+          '网络连接失败，请检查网络后重试',
+          kind: CatalogFailureKind.connection,
+        );
       }
-      throw const CatalogFailure('网络连接失败，请检查网络后重试');
+      throw const CatalogFailure(
+        '网络连接失败，请检查网络后重试',
+        kind: CatalogFailureKind.connection,
+      );
     } on FormatException {
-      throw const CatalogFailure('网站响应格式异常，请稍后重试');
+      throw const CatalogFailure(
+        '网站响应格式异常，请稍后重试',
+        kind: CatalogFailureKind.malformed,
+      );
     }
   }
 

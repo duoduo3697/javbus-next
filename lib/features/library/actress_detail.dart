@@ -12,7 +12,7 @@ import '../javdb/supplement_state.dart';
 class ActressDetail extends ConsumerStatefulWidget {
   const ActressDetail({super.key, required this.item, this.onRefresh});
   final CatalogItem item;
-  final VoidCallback? onRefresh;
+  final Future<void> Function()? onRefresh;
   @override
   ConsumerState<ActressDetail> createState() => _ActressDetailState();
 }
@@ -33,12 +33,6 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
       appBar: AppBar(
         title: const Text('演员资料'),
         actions: [
-          if (widget.onRefresh != null)
-            IconButton(
-              tooltip: '刷新资料',
-              onPressed: widget.onRefresh,
-              icon: const Icon(FLucideIcons.refreshCw),
-            ),
           FavoriteButton(id: item.id, item: item),
           const SizedBox(width: 8),
         ],
@@ -49,6 +43,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
           final wide = constraints.maxWidth >= 840 * math.max(1, scale);
           final works = ContentFeed(
             key: worksKey,
+            onRefresh: widget.onRefresh,
             query: FeedQuery(ContentKind.movie, filter: item.id),
             fixedMovieRange: item.id.startsWith('javdb:')
                 ? ref.watch(fc2MovieRangeProvider)
@@ -91,9 +86,16 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                       children: [
                         SizedBox(
                           width: 224,
-                          child: SingleChildScrollView(
-                            key: PageStorageKey('actor-profile-${item.id}'),
-                            child: _ActorProfile(item: item, sidebar: true),
+                          child: RefreshIndicator(
+                            onRefresh: widget.onRefresh ?? () async {},
+                            child: SizedBox.expand(
+                              child: SingleChildScrollView(
+                                hitTestBehavior: HitTestBehavior.opaque,
+                                key: PageStorageKey('actor-profile-${item.id}'),
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                child: _ActorProfile(item: item, sidebar: true),
+                              ),
+                            ),
                           ),
                         ),
                         VerticalDivider(

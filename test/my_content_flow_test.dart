@@ -180,9 +180,10 @@ void main() {
         await tester.tap(find.text('加载更多'));
         await tester.pumpAndSettle();
         expect(find.text('虚构回复摘要'), findsOneWidget);
-        expect(find.text('重试'), findsOneWidget);
+        expect(find.text('后续内容加载失败，再次上滑重试'), findsOneWidget);
+        expect(find.text('重试'), findsNothing);
         f.failSecond = false;
-        await tester.tap(find.text('重试'));
+        await tester.drag(find.byType(ListView).last, const Offset(0, -400));
         await tester.pumpAndSettle();
         expect(find.text('虚构回复摘要'), findsNWidgets(2));
         await tester.tap(find.text('虚构回复摘要').last);

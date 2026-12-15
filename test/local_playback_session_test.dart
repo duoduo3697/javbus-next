@@ -204,6 +204,23 @@ void main() {
     expect(platform.closed, [platform.opened.first]);
     expect(session.current!.id, other.id);
   });
+  test(
+    'retry targets the failed next file and restores its own saved position',
+    () async {
+      await repository.savePosition(other, const Duration(seconds: 12));
+      await session.start(video, [video, other]);
+      platform.fail = other.id;
+      await session.next();
+      expect(session.playbackFailed, true);
+      expect(session.current!.id, video.id);
+      platform.fail = null;
+      await session.retryPlayback();
+      expect(session.current!.id, other.id);
+      expect(players.single.opened.last.start, const Duration(seconds: 12));
+      expect(session.playbackFailed, false);
+      expect(session.error, isNull);
+    },
+  );
   test('failed next file retains current index and its lease', () async {
     await session.start(video, [video, other]);
     platform.fail = other.id;

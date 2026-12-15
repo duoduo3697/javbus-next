@@ -62,6 +62,20 @@ Widget app(ShizukuFixture platform, {bool dark = false, Widget? home}) {
 }
 
 void main() {
+  testWidgets('pull rechecks connection and reloads the current directory', (
+    tester,
+  ) async {
+    final platform = ShizukuFixture();
+    await tester.pumpWidget(app(platform));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('重新检查连接'), findsNothing);
+    expect(platform.calls.length, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, 420));
+    await tester.pumpAndSettle();
+    expect(platform.calls.length, 2);
+    expect(platform.calls.last.path, platform.calls.first.path);
+    expect(platform.calls.last.offset, 0);
+  });
   testWidgets(
     'denied permission can be retried and broad roots cannot be selected',
     (tester) async {

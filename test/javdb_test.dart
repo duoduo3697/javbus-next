@@ -6,6 +6,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/features/javdb/javdb_api.dart';
+import 'package:jnext/features/javdb/javdb_device_auth.dart';
+
+import 'support/javdb_device_store.dart';
+
 import 'package:jnext/features/javdb/javdb_client.dart';
 import 'package:jnext/features/javdb/javdb_images.dart';
 import 'package:jnext/features/javdb/javdb_models.dart';
@@ -56,6 +60,8 @@ Map<String, dynamic> captchaData([String key = 'fixture-challenge']) => {
 JavdbClient transport(Adapter adapter, {DateTime Function()? clock}) {
   final client = JavdbClient(
     deviceUuid: device,
+    deviceStore: FixtureJavdbDeviceStore(),
+    authDeviceInfo: fixtureAuthDeviceInfo,
     dio: Dio()..httpClientAdapter = adapter,
     clock: clock ?? () => now,
   );
@@ -66,15 +72,8 @@ JavdbClient transport(Adapter adapter, {DateTime Function()? clock}) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('request signing matches the upstream captured golden vector', () {
-    expect(
-      JavdbClient.signature(1784134914),
-      '1784134914.lpw6vgqzsp.85b53cc0034eff62f361723615a3b8e3',
-    );
-  });
-
   test(
-    'all 33 endpoint method/path contracts are reachable through the Dart API',
+    'all 34 endpoint method/path contracts are reachable through the Dart API',
     () async {
       final adapter = Adapter((o) {
         if (o.uri.path == '/api/v1/auth/captcha') {
@@ -120,6 +119,7 @@ void main() {
       await api.comments('movie');
       await api.movieRankings();
       await api.actorRankings();
+      await api.actorRecommendations();
       await api.playbackRankings();
       await api.top250();
       for (final kind in JavdbEntity.values) {
@@ -154,6 +154,7 @@ void main() {
         'GET /api/v1/movies/movie/reviews',
         'GET /api/v1/rankings',
         'GET /api/v1/rankings/actors',
+        'GET /api/v1/actors/recommend',
         'GET /api/v1/rankings/playback',
         'GET /api/v1/movies/top',
         'GET /api/v1/users/collected_actors',
@@ -171,7 +172,7 @@ void main() {
         'GET /api/v1/lists/simple',
         'POST /api/v1/lists/list/movie_actions',
       };
-      expect(expected, hasLength(33));
+      expect(expected, hasLength(34));
       expect(
         adapter.calls.map((o) => '${o.method} ${o.uri.path}').toSet(),
         expected,
@@ -185,6 +186,11 @@ void main() {
         (o) => o.uri.path == '/api/v1/movies/tags',
       );
       expect(feed.uri.queryParameters['filter_by'], '3:t:::::');
+      final actorRanking = adapter.calls.singleWhere(
+        (o) => o.uri.path == '/api/v1/rankings/actors',
+      );
+      expect(actorRanking.uri.queryParameters['type'], '0');
+      expect(actorRanking.uri.queryParameters.containsKey('period'), isFalse);
       final login = adapter.calls.singleWhere(
         (o) => o.uri.path == '/api/v1/sessions',
       );
@@ -194,8 +200,13 @@ void main() {
       );
       final fields = Map.fromEntries((login.data as FormData).fields);
       expect(fields['app_version'], 'official');
-      expect(fields['app_version_number'], '1.9.43');
+      expect(fields['app_version_number'], JavdbV2Signing.version);
       expect(fields['captcha_key'], 'fixture-challenge');
+      expect(fields['device_uuid'], device);
+      expect(fields['device_name'], 'Fixture client');
+      expect(fields['device_model'], 'Fixture model');
+      expect(fields['system_version'], 'Fixture system');
+      expect(search.uri.queryParameters.containsKey('device_uuid'), isFalse);
       expect(adapter.calls.last.data['name'], 'remove');
     },
   );
@@ -291,7 +302,7 @@ void main() {
     );
     await expectLater(api.user(), throwsA(isA<JavdbFailure>()));
     expect(adapter.calls, hasLength(1));
-    expect(adapter.calls.single.uri.host, 'javdb.com');
+    expect(adapter.calls.single.uri.host, 'apidd.spthgb.com');
     final html = Adapter(
       (_) => ResponseBody.fromString('<html>challenge</html>', 200),
     );
@@ -446,6 +457,8 @@ void main() {
       expect(
         () => JavdbClient(
           deviceUuid: device,
+          deviceStore: FixtureJavdbDeviceStore(),
+          authDeviceInfo: fixtureAuthDeviceInfo,
           host: Uri.parse('https://other.example'),
         ),
         throwsArgumentError,
@@ -532,6 +545,11 @@ void main() {
               'Authorization': 'fixture-token',
               'Cookie': 'fixture-cookie',
               'jdsignature': 'fixture-signature',
+              'X-JD-Device': 'fixture-device',
+              'X-JD-Ts': '123',
+              'X-JD-Nonce': 'fixture-nonce',
+              'X-JD-Sign': 'fixture-signature-v2',
+              'X-JD-Key': 'fixture-key',
             },
           ),
         )..httpClientAdapter = adapter,
@@ -544,6 +562,7 @@ void main() {
       expect(keys, isNot(contains('authorization')));
       expect(keys, isNot(contains('cookie')));
       expect(keys, isNot(contains('jdsignature')));
+      expect(keys.where((key) => key.startsWith('x-jd-')), isEmpty);
       await expectLater(
         images.fetch(Uri.parse('https://other.example/image.jpg')),
         throwsA(isA<JavdbFailure>()),

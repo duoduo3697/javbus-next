@@ -1,3 +1,4 @@
+import '../../shared/widgets/app_feedback.dart';
 import '../javdb/supplement_favorites.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import '../forum/forum_time.dart';
 import 'profile_repository.dart';
 import 'saved_images_page.dart';
 import 'favorite_filters.dart';
+import '../../shared/data/movie_sources.dart';
 import '../javdb/supplement_state.dart';
 
 class FavoritesPage extends ConsumerStatefulWidget {
@@ -19,7 +21,7 @@ class FavoritesPage extends ConsumerStatefulWidget {
   ConsumerState<FavoritesPage> createState() => _FavoritesPageState();
 }
 
-enum _FavoriteTab { movies, fc2, anime, actors, posts, images }
+enum _FavoriteTab { movies, fc2, actors, posts, images }
 
 class _FavoritesPageState extends ConsumerState<FavoritesPage>
     with TickerProviderStateMixin {
@@ -76,7 +78,6 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage>
               switch (tab) {
                 _FavoriteTab.movies => available ? '有码' : '影片',
                 _FavoriteTab.fc2 => 'FC2',
-                _FavoriteTab.anime => '动漫',
                 _FavoriteTab.actors => '演员',
                 _FavoriteTab.posts => '帖子',
                 _FavoriteTab.images => '图片',
@@ -100,10 +101,6 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage>
                           _FavoriteTab.fc2 => const _FavoriteList(
                             kind: ContentKind.movie,
                             source: MovieSource.fc2,
-                          ),
-                          _FavoriteTab.anime => const _FavoriteList(
-                            kind: ContentKind.movie,
-                            source: MovieSource.anime,
                           ),
                           _FavoriteTab.actors => const _FavoriteList(
                             kind: ContentKind.actress,
@@ -144,7 +141,10 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final savedItems = ref.watch(favoriteItemsProvider(owner));
     final entries = (savedItems.value ?? [])
-        .where((entry) => entry.item.kind == kind)
+        .where(
+          (entry) =>
+              entry.item.kind == kind && !isRemovedOnlineContent(entry.item),
+        )
         .toList();
     final dates = {
       if (kind == ContentKind.post)
@@ -216,95 +216,105 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     }
 
     final list = ScrollToTop(
-      child: RefreshIndicator(
-        onRefresh: refresh,
-        child: CustomScrollView(
-          key: PageStorageKey(
-            widget.source == null || widget.source == MovieSource.regular
-                ? 'favorites-${kind.name}'
-                : 'favorites-${widget.source!.name}',
-          ),
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            if (needsClassification)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('部分旧收藏待归类，下拉同步更新', textAlign: TextAlign.center),
-                ),
-              ),
-            if (sync.isLoading)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('正在同步收藏…', textAlign: TextAlign.center),
-                ),
-              ),
-            if (!syncErrorHandled && sync.asData?.value[kind] != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text('同步未完成，已有内容已保留。下拉重试\n${sync.requireValue[kind]}'),
-                ),
-              ),
-            if ((favorites.isLoading || savedItems.isLoading) &&
-                !savedItems.hasValue)
-              const SliverFillRemaining(
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (favorites.hasError || savedItems.hasError)
-              SliverFillRemaining(
-                child: Center(
-                  child: StatusView(
-                    message: '无法读取本地收藏',
-                    action: '重试',
-                    onAction: refresh,
+      child: ReadFailureBoundary(
+        error: favorites.isLoading || savedItems.isLoading
+            ? null
+            : favorites.error ?? savedItems.error,
+        message: '收藏读取失败，请下拉重试',
+        child: RefreshIndicator(
+          onRefresh: () async {
+            if (favorites.hasError || savedItems.hasError) {
+              ref.invalidate(favoritesProvider);
+              ref.invalidate(favoriteItemsProvider(owner));
+            } else {
+              await refresh();
+            }
+          },
+          child: CustomScrollView(
+            key: PageStorageKey(
+              widget.source == null || widget.source == MovieSource.regular
+                  ? 'favorites-${kind.name}'
+                  : 'favorites-${widget.source!.name}',
+            ),
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              if (needsClassification)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('部分旧收藏待归类，下拉同步更新', textAlign: TextAlign.center),
                   ),
                 ),
-              )
-            else if (items.isEmpty && sync.isLoading)
-              const SliverFillRemaining(
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (items.isEmpty)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: StatusView(message: '暂无收藏')),
-              )
-            else if (kind == ContentKind.post)
-              SliverList.builder(
-                itemCount: items.length,
-                itemBuilder: (context, index) => PostTile(
-                  item: items[index],
-                  showPostDetails: false,
-                  collectedAt: entries[index].collectedAt,
+              if (sync.isLoading)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('正在同步收藏…', textAlign: TextAlign.center),
+                  ),
                 ),
-              )
-            else
-              ItemGrid(
-                items: items,
-                onOpen: groups == null
-                    ? null
-                    : (item) {
-                        final records = groups.values.firstWhere(
-                          (rows) => rows.first.id == item.id,
-                        );
-                        if (records.length == 1) {
-                          openItem(context, item);
-                        } else {
-                          _showFavoriteRecords(context, records);
-                        }
-                      },
-                badges: {
-                  if (groups != null)
-                    for (final records in groups.values)
-                      if (records.length > 1)
-                        records.first.id: '${records.length} 条收藏',
-                },
-              ),
-            if (items.isNotEmpty)
-              const SliverToBoxAdapter(child: SizedBox(height: 80)),
-          ],
+              if (!syncErrorHandled && sync.asData?.value[kind] != null)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: ReadFailureNotice(
+                      error: sync.requireValue[kind]!,
+                      message: '收藏同步未完成，下拉重试',
+                    ),
+                  ),
+                ),
+              if ((favorites.isLoading || savedItems.isLoading) &&
+                  !savedItems.hasValue)
+                const SliverFillRemaining(
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (favorites.hasError || savedItems.hasError)
+                SliverFillRemaining(
+                  child: Center(child: const SizedBox.shrink()),
+                )
+              else if (items.isEmpty && sync.isLoading)
+                const SliverFillRemaining(
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (items.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: StatusView(message: '暂无收藏')),
+                )
+              else if (kind == ContentKind.post)
+                SliverList.builder(
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => PostTile(
+                    item: items[index],
+                    showPostDetails: false,
+                    collectedAt: entries[index].collectedAt,
+                  ),
+                )
+              else
+                ItemGrid(
+                  items: items,
+                  onOpen: groups == null
+                      ? null
+                      : (item) {
+                          final records = groups.values.firstWhere(
+                            (rows) => rows.first.id == item.id,
+                          );
+                          if (records.length == 1) {
+                            openItem(context, item);
+                          } else {
+                            _showFavoriteRecords(context, records);
+                          }
+                        },
+                  badges: {
+                    if (groups != null)
+                      for (final records in groups.values)
+                        if (records.length > 1)
+                          records.first.id: '${records.length} 条收藏',
+                  },
+                ),
+              if (items.isNotEmpty)
+                const SliverToBoxAdapter(child: SizedBox(height: 80)),
+            ],
+          ),
         ),
       ),
     );
@@ -341,7 +351,7 @@ void _showFavoriteRecords(BuildContext context, List<CatalogItem> records) {
                 trailing: FavoriteButton(id: item.id, item: item),
                 onTap: () {
                   Navigator.pop(sheet);
-                  openItem(context, item);
+                  openItem(context, item, sources: MovieSources(records));
                 },
               ),
           ],

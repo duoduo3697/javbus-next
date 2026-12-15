@@ -79,6 +79,38 @@ void main() {
               as SliverGridDelegateWithFixedCrossAxisCount)
           .crossAxisCount;
 
+  testWidgets('all tablet regions use the same three card widths', (
+    tester,
+  ) async {
+    final c = await mount(tester, const Size(1280, 800));
+    final context = tester.element(find.byType(ItemGrid));
+    for (final (size, target) in [
+      (MovieCardSize.small, 140.0),
+      (MovieCardSize.medium, 180.0),
+      (MovieCardSize.large, 240.0),
+    ]) {
+      await c.read(movieCardSizeProvider.notifier).select(size);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(MovieCard).first).width, target);
+      for (final width in [580.0, 720.0, 1280.0]) {
+        final metrics = MovieGridMetrics(
+          context,
+          width,
+          size,
+          contents: const [],
+        );
+        expect(metrics.cell, target, reason: 'region width $width');
+        if (metrics.columns > 1) {
+          expect(
+            metrics.cell * metrics.columns +
+                metrics.spacing * (metrics.columns - 1),
+            closeTo(width - 32, .001),
+          );
+        }
+      }
+    }
+  });
+
   testWidgets('number-only summaries show and announce their number once', (
     tester,
   ) async {

@@ -52,6 +52,9 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
   LocalRepeatMode repeat = LocalRepeatMode.sequential;
   bool background = false, locked = false, loading = false, ready = false;
   String? error;
+  bool playbackFailed = false;
+  LocalVideo? _retryFile;
+  List<LocalVideo>? _retryFiles;
   double initialBrightness = .5;
   bool _disposed = false, _hidden = false;
   final _subscriptions = <StreamSubscription<dynamic>>[];
@@ -121,6 +124,7 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
     platform.onPlaybackPause(
       () => unawaited(value.pause()),
       onUnavailable: (message) {
+        playbackFailed = true;
         error = message;
         _changed();
       },
@@ -143,7 +147,8 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
     _subscriptions.add(
       value.stream.error.listen((_) {
         if (loading) return;
-        error = '播放失败，文件可能不可读或格式不受支持';
+        playbackFailed = true;
+        error = '播放失败，文件可能无法解码；可重试，或返回检查文件和目录授权';
         _publish();
         _changed();
       }),
@@ -163,10 +168,12 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
           _lastSave = now;
           final file = current!;
           unawaited(
-            repository.savePosition(file, position).catchError((Object _) {
-              error = '播放进度未保存，请检查本机存储空间';
-              _changed();
-            }),
+            repository
+                .savePosition(file, position, duration: value.state.duration)
+                .catchError((Object _) {
+                  error = '播放进度未保存，请检查本机存储空间';
+                  _changed();
+                }),
           );
         }
       }),
@@ -200,6 +207,7 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
       await repository.savePosition(
         file,
         value.state.completed ? Duration.zero : value.state.position,
+        duration: value.state.duration,
       );
     }
   }
@@ -220,7 +228,10 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
     int target, {
     bool resume = false,
   }) async {
+    _retryFile = list[target];
+    _retryFiles = list;
     loading = true;
+    playbackFailed = false;
     error = null;
     _publish();
     _changed();
@@ -229,8 +240,8 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
       final file = list[target];
       final access = await platform.open(file);
       acquired = access.lease;
-      final position = resume ? await repository.position(file) : Duration.zero;
       await _save();
+      final position = resume ? await repository.position(file) : Duration.zero;
       _ensurePlayer();
       final rate = player!.state.rate;
       final previous = _leases.toList();
@@ -248,6 +259,9 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
       await _closeLeases(previous);
       await player!.setRate(rate);
       ready = true;
+    } catch (_) {
+      playbackFailed = true;
+      rethrow;
     } finally {
       if (acquired != null) {
         try {
@@ -259,6 +273,13 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
       _changed();
     }
   }
+
+  Future<void> retryPlayback() => _run(() async {
+    final file = _retryFile;
+    final list = _retryFiles;
+    if (file == null || list == null) return;
+    await _load(list, list.indexWhere((v) => v.id == file.id), resume: true);
+  }, '播放仍未完成，请检查文件、目录授权或格式支持');
 
   Future<void> select(int target) => _run(() async {
     if (target >= 0 && target < files.length && target != index) {

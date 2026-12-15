@@ -37,6 +37,14 @@ shasum -a 256 -c SHA256SUMS.txt
 
 历史测试包使用不同签名。不得为验证正式包而卸载、清数据或覆盖既有测试安装；全新安装使用独立空白设备。正式签名之间的升级另以同签名且 versionCode 递增的包验证。签名变更不能承诺无损迁移。
 
+## 原生库压缩约束
+
+Android APK 必须使用 `android/app/build.gradle.kts` 中的 `packaging.jniLibs.useLegacyPackaging = true`，由 Gradle 压缩所有 `.so` 并让安装器解压加载；不手工重打包已签名 APK，不在 Manifest 单独覆盖 `extractNativeLibs`。此约束适用于当前直接分发的 APK；若引入 AAB，须另外检查生成的 APK，不能据此推断 AAB 的行为。
+
+构建后逐项确认 ZIP 中 `lib/` 下所有 `.so` 的 `compress_type` 为 `ZIP_DEFLATED`，并确认合并 Manifest 的 `extractNativeLibs="true"`。继续执行正式签名、ABI、版本及 SHA-256 检查。修改压缩配置后，用同签名普通包保留数据覆盖安装，验证冷启动、真实会话恢复和本地播放器库加载／公开样本播放；设备与解码限制如实记录。
+
+压缩减小下载文件，但安装时会额外解压原生库，安装占用不能按 APK 大小推算；分别记录 APK 字节数与设备上的 APK／原生库占用。机制见 [Android 原生库打包说明](https://developer.android.com/guide/topics/manifest/application-element#extractNativeLibs)。
+
 ## Release 草稿与发布
 
 1. 在本仓库 Releases 创建草稿，标签使用 `v<version>`，目标选择对应的已合并提交。

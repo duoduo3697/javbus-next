@@ -1,0 +1,247 @@
+import 'dart:math' as math;
+
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:jnext/features/profile/settings_pages.dart';
+import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/state/app_state.dart';
+
+import 'support.dart';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:jnext/app/theme.dart';
+import 'package:jnext/shared/widgets/content_tag.dart';
+import 'package:jnext/shared/widgets/movie_cards.dart';
+import 'package:material_ui/material_ui.dart';
+
+class HistoryCatalog extends TestCatalogRepository {
+  final items = List.generate(
+    6,
+    (i) => CatalogItem(
+      id: 'movie-$i',
+      kind: ContentKind.movie,
+      title: '影片 $i',
+      subtitle: '',
+      body: '',
+      resourceTags: i == 0 ? ['高清'] : [],
+    ),
+  );
+  int batchReads = 0;
+  @override
+  Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
+    batchReads++;
+    return items.where((item) => ids.contains(item.id)).toList();
+  }
+
+  @override
+  Future<CatalogItem?> summary(String id) =>
+      throw StateError('Use the local batch read');
+}
+
+void main() {
+  testWidgets(
+    'movie history measures and renders one batch of local summaries',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = MemoryStore(), catalog = HistoryCatalog();
+      for (final item in catalog.items.reversed) {
+        await store.visit(item.id, 'movie');
+      }
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            preferencesProvider.overrideWithValue(prefs),
+            catalogProvider.overrideWithValue(catalog),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.material(AppTheme.light),
+            builder: (_, child) => FTheme(data: AppTheme.light, child: child!),
+            home: const Scaffold(body: HistoryList(kind: 'movie')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(catalog.batchReads, 1);
+      expect(find.text('影片 0'), findsOneWidget);
+      expect(find.text('高清'), findsOneWidget);
+      expect(find.textContaining('浏览于'), findsNothing);
+      await tester.tap(find.byTooltip('删除这条历史').first);
+      await tester.pumpAndSettle();
+      expect(find.text('影片 0'), findsNothing);
+      expect(catalog.batchReads, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final size in const [
+    Size(412, 892),
+    Size(892, 412),
+    Size(800, 1280),
+    Size(1280, 800),
+  ]) {
+    for (final dark in [false, true]) {
+      testWidgets('mixed card rows fit actual content at $size dark=$dark', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final theme = dark ? AppTheme.dark : AppTheme.light;
+        final scroll = ScrollController();
+        addTearDown(scroll.dispose);
+        final labels = ValueNotifier(true);
+        addTearDown(labels.dispose);
+        late MovieGridMetrics metrics;
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.material(theme),
+              builder: (_, child) => FTheme(data: theme, child: child!),
+              home: MediaQuery(
+                data: MediaQueryData(
+                  size: size,
+                  textScaler: const TextScaler.linear(1.3),
+                ),
+                child: Scaffold(
+                  body: ValueListenableBuilder(
+                    valueListenable: labels,
+                    builder: (context, showLabels, _) => LayoutBuilder(
+                      builder: (context, constraints) {
+                        final columns = MovieGridMetrics(
+                          context,
+                          constraints.maxWidth,
+                          MovieCardSize.medium,
+                          contents: const [],
+                        ).columns;
+                        final contents = [
+                          for (var i = 0; i < columns * 4; i++)
+                            MovieCardContent(
+                              title: '影片 $i',
+                              code: i ~/ columns == 2
+                                  ? 'VERY-LONG-CODE-1234567890'
+                                  : null,
+                              date: i ~/ columns == 2 ? '2026-12-14' : null,
+                              tags: showLabels && i == columns
+                                  ? const ['高清', '字幕', '较长类型标签', 'DB']
+                                  : const [],
+                              history: i ~/ columns == 3
+                                  ? '浏览于 2026-12-14 15:30'
+                                  : null,
+                            ),
+                        ];
+                        metrics = MovieGridMetrics(
+                          context,
+                          constraints.maxWidth,
+                          MovieCardSize.medium,
+                          contents: contents,
+                        );
+                        return CustomScrollView(
+                          controller: scroll,
+                          slivers: [
+                            SliverPadding(
+                              padding: const EdgeInsets.all(16),
+                              sliver: SliverGrid.builder(
+                                gridDelegate: metrics.delegate,
+                                itemCount: contents.length,
+                                itemBuilder: (_, i) => MovieCard(
+                                  key: ValueKey('card-$i'),
+                                  id: 'film-$i',
+                                  content: contents[i],
+                                  poster: ColoredBox(
+                                    key: ValueKey('poster-$i'),
+                                    color: theme.colors.muted,
+                                  ),
+                                  onTap: () {},
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final columns = metrics.columns;
+        final plainHeight = metrics.rowHeights.first;
+        final taggedHeight = metrics.rowHeights[1];
+        final metadataHeight = metrics.rowHeights[2];
+        expect(taggedHeight, greaterThan(plainHeight));
+        // Every row starts only 12dp after its tallest visible content. A tag
+        // in row two cannot add phantom space to the plain first row.
+        for (var row = 0; row < 3; row++) {
+          scroll.jumpTo(
+            (16 + metrics.rowOffsets[row + 1] - size.height / 2).clamp(
+              0,
+              scroll.position.maxScrollExtent,
+            ),
+          );
+          await tester.pumpAndSettle();
+          var bottom = 0.0;
+          for (var i = row * columns; i < (row + 1) * columns; i++) {
+            final card = find.byKey(ValueKey('card-$i'), skipOffstage: false);
+            for (final text
+                in find
+                    .descendant(of: card, matching: find.byType(Text))
+                    .evaluate()) {
+              bottom = math.max(
+                bottom,
+                tester
+                    .getBottomRight(
+                      find.byElementPredicate(
+                        (e) => e == text,
+                        skipOffstage: false,
+                      ),
+                    )
+                    .dy,
+              );
+            }
+            for (final tag
+                in find
+                    .descendant(
+                      of: card,
+                      matching: find.byType(ContentTag, skipOffstage: false),
+                      skipOffstage: false,
+                    )
+                    .evaluate()) {
+              bottom = math.max(
+                bottom,
+                tester
+                    .getBottomRight(
+                      find.byElementPredicate(
+                        (e) => e == tag,
+                        skipOffstage: false,
+                      ),
+                    )
+                    .dy,
+              );
+            }
+          }
+          final nextTop = tester
+              .getTopLeft(
+                find.byKey(
+                  ValueKey('card-${(row + 1) * columns}'),
+                  skipOffstage: false,
+                ),
+              )
+              .dy;
+          expect(nextTop - bottom, inInclusiveRange(12.0, 13.01));
+        }
+        labels.value = false;
+        await tester.pumpAndSettle();
+        expect(metrics.rowHeights[0], plainHeight);
+        expect(metrics.rowHeights[1], plainHeight);
+        expect(metrics.rowHeights[2], metadataHeight);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+}

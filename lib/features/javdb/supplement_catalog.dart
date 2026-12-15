@@ -2,12 +2,15 @@ import 'dart:convert';
 
 import '../../shared/data/cache_snapshots.dart';
 import '../../shared/data/catalog.dart';
+import '../../shared/data/movie_resources.dart';
 import '../../shared/data/disk_cache.dart';
 import '../../shared/data/local_store.dart';
+import '../../shared/data/favorite_order.dart';
 import 'javdb_models.dart';
 import 'supplement_session.dart';
 import 'discovery_filter.dart';
 import 'browse_filter.dart';
+import 'actor_browse.dart';
 
 /// Routes supplementary identities into the existing catalog presentation.
 class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
@@ -39,6 +42,41 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     return session.owner!;
   }
 
+  static const _removed = CatalogFailure(
+    '动漫内容已移除',
+    kind: CatalogFailureKind.unavailable,
+  );
+  void _checkQuery(FeedQuery query) {
+    final filter = query.filter ?? '';
+    if (query.movieSource == MovieSource.anime ||
+        filter == 'javdb:search:4' ||
+        isRemovedOnlineScope(filter)) {
+      throw _removed;
+    }
+    if (filter.startsWith('javdb:browse:')) {
+      try {
+        BrowseFilter.parse(filter);
+      } on Object {
+        throw const CatalogFailure('筛选条件已失效，请重置后重试');
+      }
+    }
+  }
+
+  ContentPage _supportedPage(ContentPage page) => ContentPage(
+    page.items.where((item) => !isRemovedOnlineContent(item)).toList(),
+    page.nextPage,
+    nextUrl: page.nextUrl,
+  );
+  static void _checkItem(CatalogItem item) {
+    if (isRemovedOnlineContent(item)) throw _removed;
+  }
+
+  Future<void> _checkDetail(String id) async {
+    if (isRemovedOnlineScope(id)) throw _removed;
+    final known = await summary(id);
+    if (known != null) _checkItem(known);
+  }
+
   bool _extra(FeedQuery q) =>
       q.kind == ContentKind.movie &&
       (q.movieSource != MovieSource.regular ||
@@ -48,15 +86,78 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
       '${id.startsWith('javdb:actress:') ? 'v2' : 'v1'}/supplement/$owner/detail/$id';
 
   Future<List<BrowseTagGroup>> fetchBrowseTags(int zone) async {
-    if (!const [3, 4].contains(zone)) throw const CatalogFailure('分区无效');
+    if (zone != 3) throw const CatalogFailure('分区无效');
     return BrowseTagGroup.parse(
-      await session.read(
-        (api) => api.tags(zone: zone == 3 ? JavdbZone.fc2 : JavdbZone.anime),
-      ),
+      await session.read((api) => api.tags(zone: JavdbZone.fc2)),
     );
   }
 
+  String _actorBrowseKey(String account, ActorBrowseMode mode) =>
+      'v1/supplement/$account/actors/${mode.name}';
+
+  Future<ActorBrowseData?> cachedActorBrowse(ActorBrowseMode mode) async {
+    if (mode == ActorBrowseMode.directory) {
+      throw ArgumentError('The actor directory uses the original feed');
+    }
+    final account = owner, ticket = session.revision;
+    final result = await cache?.decode(
+      _actorBrowseKey(account, mode),
+      ActorBrowseData.decode,
+    );
+    if (account != owner || ticket != session.revision) {
+      throw const CatalogAccessFailure('账号状态已变化');
+    }
+    return result;
+  }
+
+  Future<ActorBrowseData> fetchActorBrowse(ActorBrowseMode mode) async {
+    if (mode == ActorBrowseMode.directory) {
+      throw ArgumentError('The actor directory uses the original feed');
+    }
+    final account = owner, ticket = session.revision;
+    final generation = cache?.generation;
+    final raw = await session.read(
+      (api) => mode == ActorBrowseMode.monthly
+          ? api.actorRankings()
+          : api.actorRecommendations(),
+    );
+    if (account != owner || ticket != session.revision) {
+      throw const CatalogAccessFailure('账号状态已变化');
+    }
+    List<CatalogItem> actors(String key) {
+      // One stable identity per group; a repeated actor in another group stays.
+      final result = <String, CatalogItem>{};
+      for (final row in javdbItems(raw, key)) {
+        final item = actor(row, zone: 0);
+        result.putIfAbsent(item.id, () => item);
+      }
+      return result.values.toList();
+    }
+
+    final result = ActorBrowseData({
+      if (mode == ActorBrowseMode.monthly)
+        ActorGroup.monthly: actors('actors')
+      else
+        for (final group in ActorGroup.values) group: actors(group.apiKey),
+    });
+    for (final group in result.groups.values) {
+      for (final item in group) {
+        _keep(item);
+      }
+    }
+    await cache?.writeJson(
+      _actorBrowseKey(account, mode),
+      result.snapshot(),
+      generation: generation,
+    );
+    if (account != owner || ticket != session.revision) {
+      throw const CatalogAccessFailure('账号状态已变化');
+    }
+    return result;
+  }
+
   void _keep(CatalogItem item) {
+    if (isRemovedOnlineContent(item)) return;
     _recent.remove(item.id);
     _recent[item.id] = item;
     while (_recent.length > 128) {
@@ -74,19 +175,22 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
 
   @override
   Future<ContentPage?> cachedFeed(FeedQuery q, int page, {Uri? pageUrl}) async {
+    _checkQuery(q);
     if (!_extra(q)) {
       return base is CatalogSnapshots
           ? (base as CatalogSnapshots).cachedFeed(q, page, pageUrl: pageUrl)
           : null;
     }
-    return cache?.decode(
+    final saved = await cache?.decode(
       feedCacheKey(owner, q, page, null),
       CacheSnapshots.decodePage,
     );
+    return saved == null ? null : _supportedPage(saved);
   }
 
   @override
   Future<ContentPage> fetch(FeedQuery q, int page, {Uri? pageUrl}) async {
+    _checkQuery(q);
     if (!_extra(q)) return base.fetch(q, page, pageUrl: pageUrl);
     if (page < 0 || pageUrl != null) throw const CatalogFailure('分页地址无效');
     final account = owner;
@@ -97,7 +201,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     final int? searchZone;
     if (q.filter?.startsWith('javdb:search:') == true) {
       searchZone = int.tryParse(q.filter!.substring('javdb:search:'.length));
-      if (!const [0, 3, 4].contains(searchZone) || q.keyword.trim().isEmpty) {
+      if (!const [0, 3].contains(searchZone) || q.keyword.trim().isEmpty) {
         throw const CatalogFailure('搜索范围无效');
       }
     } else {
@@ -147,7 +251,6 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
                 '1' => JavdbZone.uncensored,
                 '2' => JavdbZone.western,
                 '3' => JavdbZone.fc2,
-                '4' => JavdbZone.anime,
                 _ => throw const CatalogFailure('筛选条件无效'),
               };
         if (parts[1] == 'genre') {
@@ -174,18 +277,10 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
         );
       }
       return q.keyword.trim().isEmpty
-          ? api.browse(
-              zone: q.movieSource == MovieSource.anime
-                  ? JavdbZone.anime
-                  : JavdbZone.fc2,
-              flags: flags,
-              page: page + 1,
-            )
+          ? api.browse(zone: JavdbZone.fc2, flags: flags, page: page + 1)
           : api.search(
               q.keyword,
-              zone: q.movieSource == MovieSource.anime
-                  ? JavdbZone.anime
-                  : JavdbZone.fc2,
+              zone: JavdbZone.fc2,
               page: page + 1,
               filter: flags.isEmpty ? null : 'magnets',
             );
@@ -199,14 +294,9 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
         ? searchZone == 3
         : browse != null
         ? browse.zone == 3
-        : q.movieSource == MovieSource.anime
-        ? false
         : q.filter?.split(':').length != 4 || q.filter!.endsWith(':3');
     final rows = javdbItems(data, 'movies');
-    final zoneHint =
-        searchZone ??
-        browse?.zone ??
-        (q.movieSource == MovieSource.anime ? 4 : null);
+    final zoneHint = searchZone ?? browse?.zone;
     if (zoneHint != null &&
         rows.any(
           (row) =>
@@ -218,12 +308,13 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     }
     final items = rows
         .map((row) => movie(row, fc2Only: fc2Only, zoneHint: zoneHint))
+        .where((item) => !isRemovedOnlineContent(item))
         .toList();
     for (final item in items) {
       _keep(item);
     }
     // The API supplies no reliable total; finish only on a confirmed empty page.
-    final result = ContentPage(items, items.isEmpty ? null : page + 1);
+    final result = ContentPage(items, rows.isEmpty ? null : page + 1);
     await cache?.writeJson(
       feedCacheKey(account, q, page, null),
       CacheSnapshots.page(result),
@@ -235,11 +326,20 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   @override
   Future<CatalogItem?> load(String id) async {
     if (!isSupplementCatalogId(id)) return base.load(id);
+    await _checkDetail(id);
     final saved = await cache?.decode(
       _detailKey(id),
       CacheSnapshots.decodeItem,
     );
     if (saved != null && saved.id == id) {
+      _checkItem(saved);
+      // Older snapshots without a partition must be checked against the site;
+      // never reopen an unclassified old animation as a regular film.
+      if (saved.kind == ContentKind.movie &&
+          saved.movieSource == null &&
+          saved.resolvedMovieSource != MovieSource.fc2) {
+        return refreshDetail(id);
+      }
       _keep(saved);
       return saved;
     }
@@ -298,13 +398,14 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     final items = rows
         .take(top ? limit : rows.length)
         .map((row) => movie(row, fc2Only: false))
+        .where((item) => !isRemovedOnlineContent(item))
         .toList();
     for (final item in items) {
       _keep(item);
     }
     final result = ContentPage(
       items,
-      top && items.isNotEmpty && page < 12 && data['has_more'] != false
+      top && rows.isNotEmpty && page < 12 && data['has_more'] != false
           ? page + 1
           : null,
     );
@@ -323,6 +424,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
           ? (base as CatalogSnapshots).refreshDetail(id)
           : base.load(id);
     }
+    await _checkDetail(id);
     final account = owner, generation = cache?.generation;
     final key = _detailKey(id);
     final internal = javdbResourceId(id.split(':')[2]);
@@ -351,10 +453,12 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     } else {
       final raw = await session.read((api) => api.movie(internal));
       if ('${raw['id']}' != internal) throw const CatalogFailure('影片资料不匹配');
-      _reviews[id] = raw['review'] == null ? null : javdbObject(raw['review']);
       item = movie(raw, detail: true, fc2Only: false);
+      _checkItem(item);
+      _reviews[id] = raw['review'] == null ? null : javdbObject(raw['review']);
     }
     if (account != owner) throw const CatalogAccessFailure('账号状态已变化');
+    _checkItem(item);
     _keep(item);
     await cache?.writeJson(
       key,
@@ -365,6 +469,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   }
 
   Future<Map<String, dynamic>?> review(String id, {bool fresh = false}) async {
+    await _checkDetail(id);
     final account = owner;
     if (!fresh && _reviews.containsKey(id)) return _reviews[id];
     final raw = await session.read(
@@ -373,12 +478,14 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     if (account != owner || '${raw['id']}' != id.split(':').last) {
       throw const CatalogAccessFailure('账号状态已变化');
     }
+    _checkItem(movie(raw, fc2Only: false));
     return _reviews[id] = raw['review'] == null
         ? null
         : javdbObject(raw['review']);
   }
 
   Future<void> setWanted(CatalogItem item, bool selected) async {
+    _checkItem(item);
     final account = owner;
     final before = await review(item.id, fresh: true);
     if (account != owner) throw const CatalogAccessFailure('账号状态已变化');
@@ -399,8 +506,10 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
                 )
               : api.deleteReview(item.id.split(':').last, '${before!['id']}'),
         );
-      } on CatalogNetworkFailure {
-        // A write with an unknown result is checked once, never replayed.
+      } on CatalogFailure catch (failure) {
+        if (failure is CatalogAccessFailure) rethrow;
+        // An uncertain reply, including malformed/HTTP errors, is checked
+        // once through a read; the write itself is never replayed.
       }
       final after = await review(item.id, fresh: true);
       if ((after?['status'] == 'want_watch') != selected) {
@@ -409,6 +518,9 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     }
     if (account != owner) throw const CatalogAccessFailure('账号状态已变化');
     await store.setFavorite(item.id, selected, owner: account, summary: item);
+    if (!selected || !wasSelected) {
+      await recordFavoriteAction(store, account, item.id, selected);
+    }
   }
 
   static bool _actorSelected(Map<String, dynamic> data) {
@@ -431,6 +543,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   }
 
   Future<void> setActorFavorite(CatalogItem item, bool selected) async {
+    _checkItem(item);
     final id = javdbActorCollectionId(item.id), internal = id.split(':')[2];
     final account = owner, revision = session.revision;
     void check() {
@@ -456,7 +569,8 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
       try {
         check();
         await session.read((api) => api.collectActor(internal, selected));
-      } on CatalogNetworkFailure {
+      } on CatalogFailure catch (failure) {
+        if (failure is CatalogAccessFailure) rethrow;
         // Unknown writes are read back once, never replayed.
       }
       data = await read();
@@ -473,10 +587,12 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   @override
   Future<List<MovieResource>> fetchResources(CatalogItem item) async {
     if (!isSupplementCatalogId(item.id)) return base.fetchResources(item);
+    _checkItem(item);
+    await _checkDetail(item.id);
     final rows = await session.read(
       (api) => api.magnets(javdbResourceId(item.id.split(':').last)),
     );
-    return [
+    return uniqueMovieResources([
       for (final row in rows)
         MovieResource(
           name: _text(row['name']) ?? item.movieCode ?? item.title,
@@ -488,7 +604,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
             if (row['cnsub'] == true || row['cnsub'] == 1) '字幕',
           ],
         ),
-    ];
+    ]);
   }
 
   @override
@@ -624,7 +740,9 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
       for (final row in raw['relative_movies'] as List? ?? []) {
         try {
           final item = movie(javdbObject(row), fc2Only: fc2, zoneHint: zone);
-          if (seen.add(item.id)) related.add(item);
+          if (!isRemovedOnlineContent(item) && seen.add(item.id)) {
+            related.add(item);
+          }
         } on Object {
           /* An optional bad recommendation cannot discard the film. */
         }

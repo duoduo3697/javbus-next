@@ -33,16 +33,22 @@ class FeedController extends ChangeNotifier {
   Uri? _failedUrl;
   bool _failedRefresh = true;
   List<CatalogItem>? _failedBase;
-  Future<void> retry() => _load(
-    _failedPage,
-    refresh: _failedRefresh,
-    pageUrl: _failedUrl,
-    baseItems: _failedBase,
-  );
+  int get failureRevision => _generation;
+  bool get failedPagination => error != null && !_failedRefresh;
+  Future<void> retry() async {
+    if (loading) return;
+    await _load(
+      _failedPage,
+      refresh: _failedRefresh,
+      pageUrl: _failedUrl,
+      baseItems: _failedBase,
+    );
+  }
+
   Future<void> refresh() => _load(0, refresh: true);
   Future<void> restore() => _load(0, refresh: true, preview: true);
   Future<void> loadMore() async {
-    if (loading || nextPage == null) return;
+    if (loading || nextPage == null || error != null) return;
     await _load(nextPage!, pageUrl: _nextUrl, preview: true);
   }
 
@@ -53,7 +59,7 @@ class FeedController extends ChangeNotifier {
     bool preview = false,
     List<CatalogItem>? baseItems,
   }) async {
-    if (_disposed) return;
+    if (_disposed || (loading && !refresh)) return;
     final generation = ++_generation;
     final previousItems = List<CatalogItem>.of(baseItems ?? items);
     loading = true;
