@@ -36,7 +36,10 @@ jobs:
               if not libraries or any(entry.compress_type != zipfile.ZIP_DEFLATED for entry in libraries):
                   raise SystemExit('APK native libraries must all use ZIP DEFLATE compression')
           PY
-      - uses: actions/upload-artifact@v4
+      - name: Upload main branch debug APK
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
         with:
           name: jnext-android-debug
           path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 3

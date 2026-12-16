@@ -2,6 +2,10 @@
 
 官方源码和 APK 统一位于 [duoduo3697/javbus-next](https://github.com/duoduo3697/javbus-next)。当前采用本机签名与人工发布，不在普通 PR 或 CI 中存放发布密钥。
 
+## CI 调试产物保留
+
+普通分支推送与 PR 继续执行格式、分析、测试、Android 构建及原生库压缩检查；仅 `main` 分支的 push 上传 `jnext-android-debug`，保留 3 天。调试附件属于 GitHub Actions 产物，不作为正式 Release 分发。缩短保留期仅影响之后的新产物，已有旧附件需单独清理。
+
 ## 一次性签名准备
 
 正式签名是后续覆盖更新的身份，应长期保留。密钥和密码只放仓库外，并由维护者另存一份离线备份；只留本机副本不算完成备份。不要上传到 Issue、PR、Release、CI 附件或源码仓库。
