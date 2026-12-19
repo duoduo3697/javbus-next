@@ -156,7 +156,7 @@ class _SiteLinksPageState extends ConsumerState<SiteLinksPage> {
                 },
               ),
               const SizedBox(height: 16),
-              const Text('点标签内的叉号可直接移除备用域名。主页再次公告时会重新收录。清理浏览缓存或退出登录不会清空此列表。'),
+              const Text('移除的域名在主页再次公告时会重新收录。清理浏览缓存或退出登录保留此列表。'),
             ],
           ),
         ),

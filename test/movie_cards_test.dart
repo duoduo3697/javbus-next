@@ -278,7 +278,7 @@ void main() {
     final title = tester.widget<Text>(find.text('长片名在超过一行后渐隐并保持完整无障碍名称 0'));
     expect(title.maxLines, 1);
     expect(title.softWrap, false);
-    expect(title.overflow, TextOverflow.fade);
+    expect(title.overflow, TextOverflow.ellipsis);
     await tester.pump(const Duration(seconds: 3));
     expect(tester.takeException(), isNull);
   });

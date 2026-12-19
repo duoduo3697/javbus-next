@@ -452,8 +452,15 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
     super.dispose();
   }
 
+  void _reloadPins() {
+    final next = _pins();
+    setState(() {
+      pins = next;
+    });
+  }
+
   Future<void> _refresh() async {
-    setState(() => pins = _pins());
+    _reloadPins();
     await (feed.error != null ? feed.retry() : feed.refresh());
     try {
       await pins;
@@ -530,7 +537,7 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
                         return TextButton(
-                          onPressed: () => setState(() => pins = _pins()),
+                          onPressed: _reloadPins,
                           child: const Text('置顶暂不可用，点击重试'),
                         );
                       }

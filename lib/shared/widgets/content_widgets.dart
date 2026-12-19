@@ -249,9 +249,12 @@ class ItemCard extends ConsumerWidget {
     this.onTap,
     this.showReleaseDate = true,
     this.sourceId,
+    this.rank,
+    this.annotation,
   });
   final CatalogItem item;
-  final String? sourceId;
+  final String? sourceId, annotation;
+  final int? rank;
   final VoidCallback? onTap;
   final bool showReleaseDate;
   @override
@@ -266,6 +269,8 @@ class ItemCard extends ConsumerWidget {
         content: MovieCardContent.fromItem(
           item,
           showReleaseDate: showReleaseDate,
+          rank: rank,
+          history: annotation,
           source: ref.watch(supplementAvailableProvider)
               ? catalogSource(sourceId ?? item.id)
               : null,
@@ -341,6 +346,27 @@ class ItemCard extends ConsumerWidget {
                 height: actor ? 1.3 : null,
               ),
             ),
+            if (actor && rank != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                '第 $rank 名',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+            ],
+            if (actor && annotation?.isNotEmpty == true) ...[
+              const SizedBox(height: 4),
+              Text(
+                annotation!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+            ],
             if (actor && source != null) ...[
               const SizedBox(height: 4),
               ContentTag.resource(label: source, compact: true),
@@ -437,69 +463,14 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         sliver: SliverGrid(
           delegate: SliverChildBuilderDelegate(
-            (context, index) => Stack(
+            (context, index) => ItemCard(
               key: ValueKey(items[index].id),
-              children: [
-                ItemCard(
-                  key: ValueKey(items[index].id),
-                  item: items[index],
-                  sourceId: widget.sourceIds[items[index].id],
-                  showReleaseDate: showReleaseDate,
-                  onTap: onOpen == null ? null : () => onOpen!(items[index]),
-                ),
-                if (badges[items[index].id] case final label?)
-                  Positioned(
-                    top: 4,
-                    right: 4,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: context.theme.colors.background,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Text(
-                            label,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (showRank)
-                  Positioned(
-                    top: 4,
-                    left: actors
-                        ? math.max(0, (actorMetrics!.cell - 80) / 2) + 4
-                        : 4,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: context.theme.colors.background,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          child: Text(
-                            actors ? '#${index + 1}' : '${index + 1}',
-                            semanticsLabel: '第 ${index + 1} 名',
-                            style: TextStyle(
-                              color: actors
-                                  ? context.theme.colors.mutedForeground
-                                  : context.theme.colors.primary,
-                              fontSize: actors ? 12 : null,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+              item: items[index],
+              sourceId: widget.sourceIds[items[index].id],
+              showReleaseDate: showReleaseDate,
+              rank: showRank ? index + 1 : null,
+              annotation: badges[items[index].id],
+              onTap: onOpen == null ? null : () => onOpen!(items[index]),
             ),
             childCount: items.length,
           ),
@@ -514,6 +485,8 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
           MediaQuery.of(context),
           Theme.of(context),
           showSource,
+          showRank,
+          badges,
         );
         if (actorMetricsKey != key) {
           actorMetricsKey = key;
@@ -522,6 +495,8 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
             constraints.crossAxisExtent,
             items,
             showSource: showSource,
+            showRank: showRank,
+            annotations: badges,
           );
         }
         return grid(actorMetrics!.delegate);
@@ -542,6 +517,8 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
             showSource,
             showReleaseDate,
             widget.sourceIds,
+            showRank,
+            badges,
           );
           var correction = 0.0;
           if (metricsKey != key) {
@@ -552,12 +529,17 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
               constraints.crossAxisExtent,
               size,
               contents: [
-                for (final item in items)
+                for (var index = 0; index < items.length; index++)
                   MovieCardContent.fromItem(
-                    item,
+                    items[index],
+                    rank: showRank ? index + 1 : null,
+                    history: badges[items[index].id],
                     showReleaseDate: showReleaseDate,
                     source: showSource
-                        ? catalogSource(widget.sourceIds[item.id] ?? item.id)
+                        ? catalogSource(
+                            widget.sourceIds[items[index].id] ??
+                                items[index].id,
+                          )
                         : null,
                   ),
               ],
@@ -605,7 +587,7 @@ class ContentFeed extends ConsumerStatefulWidget {
     this.onRefresh,
     this.initialPage,
     this.initialError,
-    this.emptyMessage = '这里还没有内容\n试试其他关键词吧',
+    this.emptyMessage = '暂无内容',
     this.submission = 0,
     this.groupMoviesByDate = false,
     this.initialMovieRange = MovieRange.all,
@@ -1152,57 +1134,92 @@ class PostTile extends ConsumerWidget {
 }
 
 class FavoriteButton extends ConsumerStatefulWidget {
-  const FavoriteButton({super.key, required this.id, this.item});
+  const FavoriteButton({
+    super.key,
+    required this.id,
+    this.item,
+    this.iconSize = 24,
+    this.controller,
+  });
   final String id;
   final CatalogItem? item;
+  final double iconSize;
+  final FavoriteButtonController? controller;
   @override
   ConsumerState<FavoriteButton> createState() => _FavoriteButtonState();
 }
 
 class _FavoriteButtonState extends ConsumerState<FavoriteButton> {
-  bool busy = false;
+  final localController = FavoriteButtonController();
+  @override
+  void dispose() {
+    localController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (isSupplementCatalogId(widget.id) && widget.item != null) {
-      return SupplementFavoriteButton(item: widget.item!);
+      return SupplementFavoriteButton(
+        item: widget.item!,
+        iconSize: widget.iconSize,
+        controller: widget.controller,
+      );
     }
     final favorites = ref.watch(favoritesProvider);
     final selected =
         !favorites.isLoading &&
         (favorites.asData?.value.contains(widget.id) ?? false);
-    return IconButton(
-      tooltip: busy
-          ? '正在保存收藏'
-          : selected
-          ? '取消收藏'
-          : '收藏',
-      onPressed: busy || favorites.isLoading
-          ? null
-          : () async {
-              setState(() => busy = true);
-              try {
-                if (favorites.hasError) {
-                  await ref.read(favoritesProvider.notifier).refresh();
-                } else {
-                  await ref
-                      .read(favoritesProvider.notifier)
-                      .toggle(widget.id, item: widget.item, value: !selected);
-                }
-              } catch (error) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        error is CatalogFailure ? error.message : '收藏未保存，请重试',
-                      ),
-                    ),
-                  );
-                }
-              } finally {
-                if (mounted) setState(() => busy = false);
-              }
-            },
-      icon: FavoriteIcon(selected: selected, busy: busy),
+    final action = widget.controller ?? localController;
+    return ListenableBuilder(
+      listenable: action,
+      builder: (context, _) {
+        final busy = action.busy;
+        return IconButton(
+          tooltip: busy
+              ? '正在保存收藏'
+              : selected
+              ? '取消收藏'
+              : '收藏',
+          onPressed: busy || favorites.isLoading
+              ? null
+              : () async {
+                  action.setBusy(true);
+                  try {
+                    if (favorites.hasError) {
+                      await ref.read(favoritesProvider.notifier).refresh();
+                    } else {
+                      await ref
+                          .read(favoritesProvider.notifier)
+                          .toggle(
+                            widget.id,
+                            item: widget.item,
+                            value: !selected,
+                          );
+                    }
+                  } catch (error) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            error is CatalogFailure
+                                ? error.message
+                                : '收藏未保存，请重试',
+                          ),
+                        ),
+                      );
+                    }
+                  } finally {
+                    action.setBusy(false);
+                  }
+                },
+          icon: FavoriteIcon(
+            selected: selected,
+            busy: busy,
+            size: widget.iconSize,
+          ),
+        );
+      },
     );
   }
 }

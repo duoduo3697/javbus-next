@@ -103,6 +103,18 @@ class HistoryList extends ConsumerWidget {
                     TextButton(
                       onPressed: ids.isEmpty
                           ? null
+                          : () =>
+                                Navigator.of(context, rootNavigator: true).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        _HistorySelectionPage(kind: kind),
+                                  ),
+                                ),
+                      child: const Text('管理'),
+                    ),
+                    TextButton(
+                      onPressed: ids.isEmpty
+                          ? null
                           : () async {
                               if (!await confirm(
                                 context,
@@ -142,15 +154,24 @@ class HistoryList extends ConsumerWidget {
                                 .watch(catalogSummaryProvider(ids[i]))
                                 .asData
                                 ?.value;
-                            final remove = IconButton(
-                              tooltip: '删除这条历史',
-                              icon: const Icon(FLucideIcons.x, size: 18),
+                            final remove = CardActionButton(
+                              label: '历史操作',
                               onPressed: () async {
                                 try {
-                                  await ref
-                                      .read(localStoreProvider)
-                                      .removeHistory(kind, id: ids[i]);
-                                  ref.invalidate(browsingProvider(kind));
+                                  await showHistoryCardMenu(
+                                    context,
+                                    onOpen: item == null
+                                        ? null
+                                        : () => openItem(context, item),
+                                    onRemove: () async {
+                                      await ref
+                                          .read(localStoreProvider)
+                                          .removeHistory(kind, id: ids[i]);
+                                      if (context.mounted) {
+                                        ref.invalidate(browsingProvider(kind));
+                                      }
+                                    },
+                                  );
                                 } catch (_) {
                                   if (context.mounted) {
                                     inform(context, '删除未完成，请重试');
@@ -203,6 +224,170 @@ class HistoryList extends ConsumerWidget {
   }
 }
 
+class _HistorySelectionPage extends ConsumerStatefulWidget {
+  const _HistorySelectionPage({required this.kind});
+  final String kind;
+  @override
+  ConsumerState<_HistorySelectionPage> createState() =>
+      _HistorySelectionPageState();
+}
+
+class _HistorySelectionPageState extends ConsumerState<_HistorySelectionPage> {
+  final selected = <String>{};
+  bool busy = false;
+  void toggle(String id) {
+    if (busy) return;
+    setState(() {
+      if (!selected.remove(id)) selected.add(id);
+    });
+  }
+
+  Future<void> remove(List<String> ids) async {
+    final targets = ids.where(selected.contains).toList();
+    if (targets.isEmpty || busy) return;
+    if (!await confirm(
+      context,
+      '移除 ${targets.length} 条历史？',
+      '仅移除选中的历史及对应阅读位置，收藏和草稿保留。',
+      action: '移除',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => busy = true);
+    var done = 0;
+    try {
+      for (final id in targets) {
+        await ref.read(localStoreProvider).removeHistory(widget.kind, id: id);
+        selected.remove(id);
+        done++;
+      }
+    } catch (_) {
+      if (mounted) {
+        inform(context, done == 0 ? '移除未完成，请重试' : '已移除 $done 条，剩余记录保留，请重试');
+      }
+    } finally {
+      if (mounted) {
+        ref.invalidate(browsingProvider(widget.kind));
+        setState(() => busy = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final history = ref.watch(browsingProvider(widget.kind));
+    final ids = history.asData?.value ?? <String>[];
+    if (history is AsyncData<List<String>>) selected.retainAll(ids);
+    return PopScope(
+      canPop: !busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('管理历史'),
+          actions: [
+            TextButton(
+              onPressed: busy || ids.isEmpty
+                  ? null
+                  : () => setState(() {
+                      if (selected.length == ids.length) {
+                        selected.clear();
+                      } else {
+                        selected.addAll(ids);
+                      }
+                    }),
+              child: Text(
+                selected.length == ids.length && ids.isNotEmpty ? '取消全选' : '全选',
+              ),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            if (busy) const LinearProgressIndicator(),
+            Expanded(
+              child: history.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (_, _) => StatusView(
+                  message: '历史读取失败',
+                  action: '重试',
+                  onAction: () => ref.invalidate(browsingProvider(widget.kind)),
+                ),
+                data: (ids) => ids.isEmpty
+                    ? const Center(child: Text('还没有浏览历史'))
+                    : widget.kind == 'movie'
+                    ? _MovieHistoryGrid(
+                        ids: ids,
+                        selected: selected,
+                        onToggle: toggle,
+                      )
+                    : PostListSurface(
+                        child: ListView.builder(
+                          itemCount: ids.length,
+                          itemBuilder: (context, index) {
+                            final id = ids[index];
+                            final item = ref
+                                .watch(catalogSummaryProvider(id))
+                                .asData
+                                ?.value;
+                            if (item == null) {
+                              return Material(
+                                color: context.theme.colors.card,
+                                child: ListTile(
+                                  title: const Text('内容不可用'),
+                                  onTap: () => toggle(id),
+                                  trailing: CardSelectionMark(
+                                    selected: selected.contains(id),
+                                  ),
+                                ),
+                              );
+                            }
+                            return PostTile(
+                              item: item,
+                              selected: selected.contains(id),
+                              onTap: () => toggle(id),
+                              trailing: CardSelectionMark(
+                                selected: selected.contains(id),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text('已选 ${selected.length} 项'),
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: busy || ids.isEmpty || selected.isEmpty
+                          ? null
+                          : () => remove(ids),
+                      style: FilledButton.styleFrom(
+                        foregroundColor: context.theme.colors.primaryForeground,
+                        backgroundColor: context.theme.colors.primary,
+                        minimumSize: const Size(84, 48),
+                      ),
+                      child: const Text('移除记录'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 final cacheBytesProvider = FutureProvider.autoDispose<int>(
   (ref) async =>
       (await ref.read(diskCacheProvider)?.size() ?? 0) +
@@ -228,8 +413,10 @@ final _movieHistorySummariesProvider = FutureProvider.autoDispose
     });
 
 class _MovieHistoryGrid extends ConsumerWidget {
-  const _MovieHistoryGrid({required this.ids});
+  const _MovieHistoryGrid({required this.ids, this.selected, this.onToggle});
   final List<String> ids;
+  final Set<String>? selected;
+  final ValueChanged<String>? onToggle;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final size = ref.watch(movieCardSizeProvider);
@@ -250,6 +437,7 @@ class _MovieHistoryGrid extends ConsumerWidget {
     final contents = [
       for (final id in visibleIds)
         MovieCardContent(
+          hasAction: selected == null,
           title: summaries[id]?.displayTitle ?? '内容不可用',
           code: summaries[id]?.movieCode,
           date: summaries[id]?.releaseDate,
@@ -294,16 +482,30 @@ class _MovieHistoryGrid extends ConsumerWidget {
                         color: context.theme.colors.mutedForeground,
                       ),
                     ),
-              onTap: item == null ? null : () => openItem(context, item),
-              trailing: IconButton(
-                tooltip: '删除这条历史',
-                icon: const Icon(FLucideIcons.x, size: 18),
+              selected: selected?.contains(id),
+              onTap: onToggle != null
+                  ? () => onToggle!(id)
+                  : item == null
+                  ? null
+                  : () => openItem(context, item),
+              metadataAction: CardActionButton(
+                label: '历史操作',
                 onPressed: () async {
                   try {
-                    await ref
-                        .read(localStoreProvider)
-                        .removeHistory('movie', id: id);
-                    ref.invalidate(browsingProvider('movie'));
+                    await showHistoryCardMenu(
+                      context,
+                      onOpen: item == null
+                          ? null
+                          : () => openItem(context, item),
+                      onRemove: () async {
+                        await ref
+                            .read(localStoreProvider)
+                            .removeHistory('movie', id: id);
+                        if (context.mounted) {
+                          ref.invalidate(browsingProvider('movie'));
+                        }
+                      },
+                    );
                   } catch (_) {
                     if (context.mounted) inform(context, '删除未完成，请重试');
                   }

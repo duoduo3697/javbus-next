@@ -26,9 +26,15 @@ bool isRemoteContentId(String id) =>
     id.startsWith('javbus:post:');
 
 class CatalogGenre {
-  const CatalogGenre({required this.id, required this.name, this.group});
+  const CatalogGenre({
+    required this.id,
+    required this.name,
+    this.group,
+    this.count,
+  });
   final String id, name;
   final String? group;
+  final int? count;
 }
 
 class CatalogVendor {
@@ -147,17 +153,25 @@ class MovieResource {
   final List<String> tags;
 }
 
+class ActorWorkOptions {
+  const ActorWorkOptions({this.flags = const {}, this.genres = const []});
+  final Map<String, String> flags;
+  final List<CatalogGenre> genres;
+}
+
 class ActressInfo {
   const ActressInfo({
     this.fields = const {},
     this.firstWorks,
     this.worksError,
     this.worksRange = MovieRange.all,
+    this.workOptions,
   });
   final Map<String, String> fields;
   final ContentPage? firstWorks;
   final CatalogFailure? worksError;
   final MovieRange worksRange;
+  final ActorWorkOptions? workOptions;
 }
 
 enum CatalogFailureKind {

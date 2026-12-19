@@ -379,7 +379,7 @@ class _LibrarySearchResultsState extends State<_LibrarySearchResults> {
                           movieControls: const SizedBox.shrink(),
                           emptyMessage: kind == ContentKind.actress
                               ? '没有找到相关演员'
-                              : '这里还没有内容\n试试其他关键词吧',
+                              : '没有找到相关影片',
                         )
                 : const SizedBox.shrink(),
           ),

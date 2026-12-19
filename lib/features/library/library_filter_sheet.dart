@@ -10,6 +10,9 @@ import '../../shared/widgets/filter_summary.dart';
 import '../profile/profile_repository.dart';
 import 'maker_follow_widgets.dart';
 import 'maker_follows.dart';
+import 'bus_genres.dart';
+import 'genre_picker.dart';
+import '../../shared/widgets/filter_panel.dart';
 import '../javdb/supplement_state.dart';
 
 class LibraryFilterButton extends ConsumerWidget {
@@ -31,7 +34,9 @@ class LibraryFilterButton extends ConsumerWidget {
     final count =
         (source == MovieSource.fc2 ? 1 : 0) +
         (range == MovieRange.magnet ? 1 : 0) +
-        (source == MovieSource.regular && selected != null ? 1 : 0);
+        (source == MovieSource.regular
+            ? (selected != null ? 1 : ref.watch(busGenresProvider).tags.length)
+            : 0);
     return IconButton(
       tooltip: count == 0 ? '筛选影片' : '筛选影片，已启用$count项',
       onPressed: () => showLibraryFilters(context, onlyRegular: onlyRegular),
@@ -102,7 +107,19 @@ class LibraryFilterSummary extends ConsumerWidget {
         : ref.watch(movieRangeProvider);
     final series = selected?.startsWith('javbus:series:') == true;
     return FilterSummary(
+      onEdit: () => showLibraryFilters(
+        context,
+        onlyRegular: onlyRegular,
+        onlyFc2: onlyFc2,
+      ),
       conditions: [
+        if (source == MovieSource.regular && selected == null)
+          for (final label in ref.watch(busGenresProvider).tags.values)
+            (
+              label: label,
+              onPressed: () =>
+                  showLibraryFilters(context, onlyRegular: onlyRegular),
+            ),
         if (source == MovieSource.fc2)
           (
             label: 'FC2',
@@ -146,8 +163,17 @@ class LibraryFilterSummary extends ConsumerWidget {
               )
               .select(
                 MovieRange.all,
-                beforePublish: signed && source == MovieSource.regular
-                    ? () => ref.read(makerFollowsProvider.notifier).select(null)
+                beforePublish: source == MovieSource.regular
+                    ? () => ref
+                          .read(busGenresProvider.notifier)
+                          .select(
+                            {},
+                            beforePublish: signed
+                                ? () => ref
+                                      .read(makerFollowsProvider.notifier)
+                                      .select(null)
+                                : null,
+                          )
                     : null,
               );
         } catch (_) {
@@ -180,8 +206,28 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
   late final Map<MovieSource, MovieRange> ranges;
   int? supplementRevision;
   String? selected;
+  late Map<String, String> genres;
   late final String? owner;
   bool applying = false;
+  String genreKeyword = '';
+  bool genreExpanded = false;
+  final genreSearch = TextEditingController();
+  final genreSearchKey = GlobalKey();
+  @override
+  void dispose() {
+    genreSearch.dispose();
+    super.dispose();
+  }
+
+  Widget genreSearchField() => TextField(
+    key: genreSearchKey,
+    controller: genreSearch,
+    decoration: const InputDecoration(
+      hintText: '搜索分类',
+      prefixIcon: Icon(FLucideIcons.search),
+    ),
+    onChanged: (v) => setState(() => genreKeyword = v),
+  );
   final sections = {
     for (final s in LibraryFilterSection.values) s: GlobalKey(),
   };
@@ -198,6 +244,9 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
       MovieSource.fc2: ref.read(fc2MovieRangeProvider),
     };
     range = ranges[source]!;
+    genres = {...ref.read(busGenresProvider).tags};
+    genreExpanded = genres.isNotEmpty;
+
     supplementRevision = ref.read(supplementSessionProvider)?.revision;
     final profile = ref.read(profileProvider).asData?.value;
     owner = profile?.owner;
@@ -234,9 +283,20 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
             beforePublish: () async {
               if (source == MovieSource.regular &&
                   profile?.sessionValid == true) {
-                await ref.read(makerFollowsProvider.notifier).select(selected);
+                await ref
+                    .read(busGenresProvider.notifier)
+                    .select(
+                      genres,
+                      beforePublish: () => ref
+                          .read(makerFollowsProvider.notifier)
+                          .select(selected),
+                    );
+              } else if (source == MovieSource.regular) {
+                await ref.read(busGenresProvider.notifier).select(genres);
               }
-              await ref.read(librarySourceProvider.notifier).select(source);
+              if (ref.read(librarySourceProvider) != source) {
+                await ref.read(librarySourceProvider.notifier).select(source);
+              }
             },
           );
       if (mounted) Navigator.pop(context);
@@ -258,9 +318,6 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(profileProvider).asData?.value;
-    final keyboard = ModalRoute.of(context)?.isCurrent == true
-        ? MediaQuery.viewInsetsOf(context).bottom
-        : 0.0;
     final available = profile?.sessionValid == true && profile?.owner == owner;
     Widget picker(bool series) => KeyedSubtree(
       key:
@@ -280,6 +337,7 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
                         ) ==
                         true) {
                   selected = id;
+                  if (id != null) genres = {};
                 }
               }),
             )
@@ -289,173 +347,111 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
             ),
     );
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 12 + keyboard),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: (MediaQuery.sizeOf(context).height - keyboard) * .85,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '筛选影片',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭筛选面板',
-                    onPressed: applying ? null : () => Navigator.pop(context),
-                    icon: const Icon(FLucideIcons.x),
-                  ),
-                ],
-              ),
-              Flexible(
-                child: RefreshIndicator(
-                  onRefresh: () async {
-                    if (!available ||
-                        applying ||
-                        source != MovieSource.regular) {
-                      return;
-                    }
-                    try {
-                      final follows = ref.read(makerFollowsProvider.notifier);
-                      await follows.refresh();
-                      if (!mounted ||
-                          ref.read(profileProvider).asData?.value.owner !=
-                              owner) {
-                        return;
-                      }
-                      await follows.refresh(series: true);
-                    } catch (_) {
-                      if (context.mounted) {
-                        showAppFeedback(context, '收藏列表更新失败，请下拉重试');
-                      }
-                    }
-                  },
-                  child: SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    hitTestBehavior: HitTestBehavior.opaque,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 16),
-                        if (ref.watch(supplementAvailableProvider) &&
-                            !widget.onlyFc2 &&
-                            !widget.onlyRegular) ...[
-                          const Text(
-                            '影片范围',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              for (final value in const [
-                                MovieSource.regular,
-                                MovieSource.fc2,
-                              ])
-                                ContentTag(
-                                  label: value == MovieSource.fc2
-                                      ? 'FC2'
-                                      : '普通影片',
-                                  selected: source == value,
-                                  onPressed: applying
-                                      ? null
-                                      : () => setState(() {
-                                          ranges[source] = range;
-                                          source = value;
-                                          range = ranges[value]!;
-                                        }),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                        Text(
-                          ref.watch(supplementAvailableProvider)
-                              ? '资源条件'
-                              : '影片范围',
-                          key: sections[LibraryFilterSection.range],
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            for (final value in MovieRange.values)
-                              ContentTag(
-                                label: value == MovieRange.all
-                                    ? '全部影片'
-                                    : '已有磁力',
-                                selected: range == value,
-                                onPressed: applying
-                                    ? null
-                                    : () => setState(() => range = value),
-                              ),
-                          ],
-                        ),
-                        if (source == MovieSource.regular) ...[
-                          const SizedBox(height: 20),
-                          Text(
-                            '制作商与系列二选一，不选则显示全部',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: context.theme.colors.mutedForeground,
-                            ),
-                          ),
-                          picker(false),
-                          Divider(
-                            color: context.theme.colors.border,
-                            height: 1,
-                          ),
-                          picker(true),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  FButton(
-                    variant: .outline,
-                    onPress: applying
+    return FilterPanel(
+      busy: applying,
+      search: source == MovieSource.regular && genreExpanded
+          ? genreSearchField()
+          : null,
+      onRefresh: () async {
+        if (!available || applying || source != MovieSource.regular) {
+          return;
+        }
+        try {
+          final follows = ref.read(makerFollowsProvider.notifier);
+          await follows.refresh();
+          if (!mounted ||
+              ref.read(profileProvider).asData?.value.owner != owner) {
+            return;
+          }
+          await follows.refresh(series: true);
+        } catch (_) {
+          if (context.mounted) {
+            showAppFeedback(context, '收藏列表更新失败，请下拉重试');
+          }
+        }
+      },
+      onReset: () => setState(() {
+        range = MovieRange.all;
+        if (source == MovieSource.regular) {
+          selected = null;
+          genres = {};
+        }
+      }),
+      onApply: apply,
+      body: (compact) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 16),
+          if (ref.watch(supplementAvailableProvider) &&
+              !widget.onlyFc2 &&
+              !widget.onlyRegular) ...[
+            const Text(
+              '影片范围',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final value in const [
+                  MovieSource.regular,
+                  MovieSource.fc2,
+                ])
+                  ContentTag(
+                    label: value == MovieSource.fc2 ? 'FC2' : '普通影片',
+                    selected: source == value,
+                    onPressed: applying
                         ? null
                         : () => setState(() {
-                            range = MovieRange.all;
-                            if (source == MovieSource.regular) selected = null;
+                            ranges[source] = range;
+                            source = value;
+                            range = ranges[value]!;
                           }),
-                    child: const Text('重置'),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FButton(
-                      onPress: applying ? null : apply,
-                      child: Text(applying ? '应用中…' : '应用筛选'),
-                    ),
-                  ),
-                ],
-              ),
+              ],
+            ),
+            const SizedBox(height: 20),
+          ],
+          Wrap(
+            key: sections[LibraryFilterSection.range],
+            spacing: 8,
+            children: [
+              for (final value in MovieRange.values)
+                ContentTag(
+                  label: value == MovieRange.all ? '全部影片' : '已有磁力',
+                  selected: range == value,
+                  onPressed: applying
+                      ? null
+                      : () => setState(() => range = value),
+                ),
             ],
           ),
-        ),
+          if (source == MovieSource.regular) ...[
+            const SizedBox(height: 20),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('分类'),
+              initiallyExpanded: genreExpanded,
+              onExpansionChanged: (v) => setState(() => genreExpanded = v),
+              children: [
+                if (!compact) genreSearchField(),
+                GenreFilterChoices(
+                  scope: 'bus',
+                  tags: genres,
+                  keyword: genreKeyword,
+                  enabled: !applying,
+                  onChanged: (tags) => setState(() {
+                    genres = tags;
+                    if (tags.isNotEmpty) selected = null;
+                  }),
+                ),
+              ],
+            ),
+            picker(false),
+            Divider(color: context.theme.colors.border, height: 1),
+            picker(true),
+          ],
+        ],
       ),
     );
   }

@@ -273,6 +273,22 @@ class JavdbApi {
   Future<Map<String, dynamic>> actorRecommendations() =>
       client.request('/api/v1/actors/recommend');
 
+  Future<Map<String, dynamic>> weeklyRecommendations({int period = -1}) {
+    if (period != -1 && period < 1) throw ArgumentError('Invalid issue');
+    return client.request(
+      '/api/v1/movies/recommend',
+      parameters: {'period': '$period'},
+    );
+  }
+
+  Future<Map<String, dynamic>> recommendationPeriods({
+    int page = 1,
+    int limit = 20,
+  }) => client.request(
+    '/api/v1/movies/recommend_periods',
+    parameters: _paging(page, limit),
+  );
+
   Future<Map<String, dynamic>> playbackRankings({
     JavdbZone zone = JavdbZone.fc2,
     JavdbPeriod period = JavdbPeriod.weekly,
@@ -433,7 +449,7 @@ class JavdbApi {
       status == JavdbWatchStatus.watched ? 'watched' : 'want_watch';
   static void _flags(List<String> flags) {
     if (flags.any(
-      (flag) => !const {'p', 'm', 'c', 's', 'i', 'v'}.contains(flag),
+      (flag) => !const {'p', 'k', 'm', 'l', 'c', 's', 'i', 'v'}.contains(flag),
     )) {
       throw ArgumentError('Invalid JavDB filter flag');
     }

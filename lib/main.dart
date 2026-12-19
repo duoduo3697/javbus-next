@@ -14,6 +14,7 @@ import 'shared/widgets/launch_mark.dart';
 import 'app/session_gate.dart';
 import 'app/startup_profile_gate.dart';
 import 'app/theme.dart';
+import 'app/scroll_behavior.dart';
 import 'features/guest/guest_app.dart';
 import 'features/activation/zip_activation_app.dart';
 import 'features/activation/activation_code.dart';
@@ -171,6 +172,7 @@ class _SessionWaiting extends ConsumerWidget {
   const _SessionWaiting();
   @override
   Widget build(BuildContext context, WidgetRef ref) => MaterialApp(
+    scrollBehavior: appScrollBehavior,
     debugShowCheckedModeBanner: false,
     theme: AppTheme.material(AppTheme.light),
     darkTheme: AppTheme.material(AppTheme.dark),

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/theme.dart';
+import '../../app/scroll_behavior.dart';
 import '../../shared/data/platform_actions.dart';
 import 'zip_extractor.dart';
 import 'activation_code.dart';
@@ -22,6 +23,7 @@ class ZipActivationApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'JNext',
+    scrollBehavior: appScrollBehavior,
     debugShowCheckedModeBanner: false,
     theme: AppTheme.material(AppTheme.light),
     darkTheme: AppTheme.material(AppTheme.dark),

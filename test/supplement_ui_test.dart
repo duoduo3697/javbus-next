@@ -111,7 +111,7 @@ void main() {
       );
       await settle(tester);
       expect(find.text('FC2'), findsNothing);
-      await tester.tap(find.byTooltip('关闭筛选面板'));
+      await tester.tap(find.byTooltip('关闭筛选'));
       await settle(tester);
       await tester.tap(find.text('我的').last);
       await settle(tester);

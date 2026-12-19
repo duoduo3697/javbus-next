@@ -40,10 +40,18 @@ class _Poster extends StatelessWidget {
 }
 
 class _FilmGrid extends ConsumerWidget {
-  const _FilmGrid(this.films, {this.scroll = true, this.history});
+  const _FilmGrid(
+    this.films, {
+    this.scroll = true,
+    this.history,
+    this.selected,
+    this.onToggle,
+  });
   final List<GuestFilm> films;
   final bool scroll;
   final GuestLibrary? history;
+  final Set<String>? selected;
+  final ValueChanged<String>? onToggle;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (films.isEmpty) {
@@ -54,6 +62,7 @@ class _FilmGrid extends ConsumerWidget {
       for (final film in films)
         MovieCardContent(
           title: film.title,
+          hasAction: history != null && selected == null,
           date: '${film.year}',
           tags: film.genres.take(2).toList(),
           history: history?.historyTimes[film.id] == null
@@ -82,7 +91,10 @@ class _FilmGrid extends ConsumerWidget {
               key: ValueKey(film.id),
               id: film.id,
               content: contents[index],
-              onTap: () => context.push('/movie/${film.id}'),
+              selected: selected?.contains(film.id),
+              onTap: onToggle != null
+                  ? () => onToggle!(film.id)
+                  : () => context.push('/movie/${film.id}'),
               poster: Image.asset(
                 film.poster,
                 fit: BoxFit.cover,
@@ -95,14 +107,17 @@ class _FilmGrid extends ConsumerWidget {
                   ),
                 ),
               ),
-              trailing: history == null
+              metadataAction: history == null
                   ? null
-                  : IconButton(
-                      tooltip: '删除这条历史',
-                      icon: const Icon(FLucideIcons.x),
+                  : CardActionButton(
+                      label: '历史操作',
                       onPressed: () async {
                         try {
-                          await history!.removeHistory(id: film.id);
+                          await showHistoryCardMenu(
+                            context,
+                            onOpen: () => context.push('/movie/${film.id}'),
+                            onRemove: () => history!.removeHistory(id: film.id),
+                          );
                         } catch (_) {
                           if (context.mounted) inform(context, '删除未完成，请重试');
                         }
@@ -205,31 +220,11 @@ class _GuestHomeState extends State<_GuestHome>
       (catalog) => TabBarView(
         controller: tabs,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (MediaQuery.sizeOf(context).height > 500)
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 20, 16, 0),
-                  child: Text(
-                    '值得一看',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              Expanded(child: _FilmGrid(catalog.films)),
-            ],
-          ),
+          _FilmGrid(catalog.films),
           ScrollToTop(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
               children: [
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    '按类型发现',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-                  ),
-                ),
                 Wrap(
                   spacing: 12,
                   runSpacing: 12,
@@ -300,13 +295,6 @@ class _GuestDiscovery extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
           children: [
-            const Padding(
-              padding: EdgeInsets.only(bottom: 20),
-              child: Text(
-                '从一份片单开始',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
-              ),
-            ),
             for (final c in catalog.collections)
               Padding(
                 padding: const EdgeInsets.only(bottom: 24),

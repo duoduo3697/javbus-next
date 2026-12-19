@@ -80,18 +80,32 @@ void main() {
       expect(find.widgetWithText(ContentTag, '日榜'), findsNothing);
       await tap(tester, find.text('应用'));
       expect(find.text('30 位'), findsOneWidget);
-      expect(find.text('#1'), findsOneWidget);
+      expect(find.text('第 1 名'), findsOneWidget);
       expect(prefs.getString('actors.browseMode'), 'monthly');
       await tap(tester, find.text('虚构演员 1').first);
-      expect(find.text('演员资料'), findsWidgets);
-      GoRouter.of(tester.element(find.text('演员资料').first)).pop();
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '演员资料',
+        ),
+        findsWidgets,
+      );
+      GoRouter.of(
+        tester.element(
+          find
+              .byWidgetPredicate(
+                (widget) =>
+                    widget is Semantics && widget.properties.label == '演员资料',
+              )
+              .first,
+        ),
+      ).pop();
       await settle(tester);
-      expect(find.text('#1'), findsOneWidget);
+      expect(find.text('第 1 名'), findsOneWidget);
       await tap(tester, find.byTooltip('切换演员浏览方式'));
       await tap(tester, find.widgetWithText(ContentTag, '推荐'));
       await tap(tester, find.text('应用'));
       expect(tester.widget<ItemGrid>(firstGrid).items, hasLength(9));
-      expect(find.text('#1'), findsNothing);
+      expect(find.text('第 1 名'), findsNothing);
       expect(
         f.site.adapter.calls.where(
           (r) => r.uri.path == '/api/v1/actors/recommend',
@@ -106,7 +120,7 @@ void main() {
       await settle(tester);
       expect(find.byTooltip('切换演员浏览方式'), findsNothing);
       expect(find.text('新人'), findsNothing);
-      expect(find.text('#1'), findsNothing);
+      expect(find.text('第 1 名'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -296,7 +310,7 @@ void main() {
           await tap(tester, find.byTooltip('切换演员浏览方式'));
           await tap(tester, find.widgetWithText(ContentTag, '演员月榜'));
           await tap(tester, find.text('应用'));
-          expect(find.text('#1'), findsOneWidget);
+          expect(find.text('第 1 名'), findsOneWidget);
           expect(find.text('30 位'), findsOneWidget);
           expect(tester.takeException(), isNull);
         },

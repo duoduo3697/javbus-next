@@ -367,13 +367,6 @@ class _ActorBrowsePanelState extends ConsumerState<ActorBrowsePanel> {
                   header(
                     '演员月榜',
                     trailing: data == null ? null : count(data.monthly.length),
-                  )
-                else
-                  const SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: Text('推荐', style: TextStyle(fontSize: 14)),
-                    ),
                   ),
                 if (data != null)
                   if (monthly)

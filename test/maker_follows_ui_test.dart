@@ -5,6 +5,7 @@ import 'package:jnext/app/app.dart';
 import 'package:jnext/features/auth/auth_repository.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/features/library/maker_follows.dart';
+import 'package:jnext/features/library/bus_genres.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
@@ -127,6 +128,46 @@ Future<({MakerReviewSite site, ProviderContainer container})> mountMakerLibrary(
 
 void main() {
   testWidgets(
+    'choosing a followed maker replaces category scope only after apply',
+    (tester) async {
+      final (:site, :container) = await mountMakerLibrary(tester);
+      await tester.runAsync(
+        () => container.read(busGenresProvider.notifier).select({'3': '虚构分类'}),
+      );
+      await settle(tester);
+      await tester.tap(find.byTooltip('筛选影片，已启用1项'));
+      await settle(tester);
+      await tester.ensureVisible(find.text('虚构制作商'));
+      await tester.tap(find.text('虚构制作商'));
+      await settle(tester);
+      expect(container.read(busGenresProvider).tags, {'3': '虚构分类'});
+      await tester.tap(find.byTooltip('关闭筛选'));
+      await settle(tester);
+      expect(container.read(busGenresProvider).tags, {'3': '虚构分类'});
+      expect(
+        container.read(makerFollowsProvider).requireValue.selected,
+        isNull,
+      );
+      await tester.tap(find.byTooltip('筛选影片，已启用1项'));
+      await settle(tester);
+      await tester.ensureVisible(find.text('虚构制作商'));
+      await tester.tap(find.text('虚构制作商'));
+      await tester.tap(find.text('应用'));
+      await settle(tester);
+      expect(container.read(busGenresProvider).tags, isEmpty);
+      expect(
+        container.read(makerFollowsProvider).requireValue.selected,
+        'javbus:studio:demo',
+      );
+      expect(
+        site.calls.where((r) => r.uri.path == '/ajax/addfavorite.php'),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'filter-menu pull updates maker and series collections without changing filters or writing',
     (tester) async {
       final (:site, :container) = await mountMakerLibrary(tester);
@@ -157,7 +198,7 @@ void main() {
         container.read(makerFollowsProvider).requireValue.selected,
         selected,
       );
-      expect(find.text('应用筛选'), findsOneWidget);
+      expect(find.text('应用'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -175,7 +216,7 @@ void main() {
       await tester.tap(find.text('虚构制作商'));
       await settle(tester);
       expect(site.calls.any((r) => r.uri.path == '/studio/demo'), isFalse);
-      await tester.tap(find.text('应用筛选'));
+      await tester.tap(find.text('应用'));
       await settle(tester);
       expect(site.calls.any((r) => r.uri.path == '/studio/demo'), isTrue);
       expect(
@@ -196,7 +237,7 @@ void main() {
 
       expect(find.text('我的厂牌 · DEMO'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('关闭筛选面板'));
+      await tester.tap(find.byTooltip('关闭筛选'));
       await settle(tester);
       expect(find.text('制作商：我的厂牌'), findsOneWidget);
       await tester.tap(find.byType(ItemCard).hitTestable().first);
@@ -235,7 +276,7 @@ void main() {
           isNull,
         );
         expect(container.read(movieRangeProvider), MovieRange.all);
-        await tester.tap(find.text('应用筛选'));
+        await tester.tap(find.text('应用'));
         await settle(tester);
         expect(
           container.read(makerFollowsProvider).requireValue.selected,
@@ -247,7 +288,7 @@ void main() {
             .toList();
         expect(calls, hasLength(1));
         expect(calls.single.headers['cookie'], contains('existmag=mag'));
-        expect(find.text('系列：虚构系列'), findsOneWidget);
+        expect(find.text('已有磁力 · 系列：虚构系列'), findsOneWidget);
         final semantics = tester
             .getSemantics(find.byTooltip('筛选影片，已启用2项'))
             .getSemanticsData();
@@ -259,7 +300,7 @@ void main() {
         await settle(tester);
         await tester.tap(find.text('虚构制作商'));
         await settle(tester);
-        await tester.tap(find.byTooltip('关闭筛选面板'));
+        await tester.tap(find.byTooltip('关闭筛选'));
         await settle(tester);
         expect(
           container.read(makerFollowsProvider).requireValue.selected,
@@ -271,7 +312,7 @@ void main() {
           await tester.tap(find.byTooltip('筛选影片，已启用2项'));
           await settle(tester);
           await tester.tap(find.text('重置').last);
-          await tester.tap(find.text('应用筛选'));
+          await tester.tap(find.text('应用'));
         }
         await settle(tester);
         expect(

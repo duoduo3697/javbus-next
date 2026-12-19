@@ -22,6 +22,11 @@ FixtureAdapter adapter() => FixtureAdapter((request) {
       '<div id="waterfall"><a class="movie-box" href="/DEMO-003"><img title="新作品"></a></div>',
     );
   }
+  if (RegExp(r'^/genre/[^/]+/7$').hasMatch(path)) {
+    return body(
+      fixture('list').replaceAll('<a id="next" href="/page/7">下一页</a>', ''),
+    );
+  }
   if (path == '/DEMO-001') {
     return body(fixture('detail').replaceAll('/star/demo-a', '/star/alpha'));
   }
@@ -71,16 +76,15 @@ void main() {
     (tester) async {
       final transport = adapter();
       await launch(tester, transport);
-      await tester.tap(find.text('类型'));
-      await tester.pumpAndSettle();
-      expect(find.text('日常'), findsOneWidget);
-      expect(find.text('导航入口'), findsNothing);
-      await tester.tap(find.text('日常'));
-      await tester.pumpAndSettle();
-      expect(transport.calls.last.uri.path, '/genre/daily');
+      expect(find.widgetWithText(Tab, '类型'), findsNothing);
       await tester.tap(find.byType(ItemCard).hitTestable().first);
       await tester.pumpAndSettle();
-      expect(find.text('影片详情'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '影片详情',
+        ),
+        findsOneWidget,
+      );
       await tester.scrollUntilVisible(
         find.text('林间'),
         300,
@@ -88,7 +92,12 @@ void main() {
       );
       await tester.tap(find.text('林间'));
       await tester.pumpAndSettle();
-      expect(find.text('演员资料'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '演员资料',
+        ),
+        findsOneWidget,
+      );
       expect(
         transport.calls.where((r) => r.uri.path == '/star/alpha'),
         hasLength(1),
@@ -105,13 +114,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
-      expect(find.text('日常'), findsOneWidget);
-      expect(
-        transport.calls.where((r) => r.uri.path == '/genre'),
-        hasLength(1),
-      );
+      expect(transport.calls.where((r) => r.uri.path == '/genre'), isEmpty);
       await tester.tap(find.text('演员'));
       await tester.pumpAndSettle();
       expect(transport.calls.any((r) => r.uri.path == '/actresses'), isTrue);
@@ -122,15 +125,17 @@ void main() {
     tester,
   ) async {
     await launch(tester, adapter(), scale: 1.6);
-    await tester.tap(find.text('类型'));
-    await tester.pumpAndSettle();
-    expect(find.text('剧情与旅行'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    expect(find.widgetWithText(Tab, '类型'), findsNothing);
     await tester.tap(find.text('演员'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(ItemCard).hitTestable().first);
     await tester.pumpAndSettle();
-    expect(find.text('演员资料'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '演员资料',
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

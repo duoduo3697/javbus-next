@@ -403,6 +403,17 @@ class LocalMediaIssue {
   }
 }
 
+class LocalFilmGroup {
+  const LocalFilmGroup(this.id, this.name, this.files);
+  final String id, name;
+  final Set<String> files;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'files': files.toList(),
+  };
+}
+
 class LocalMediaRepository extends ChangeNotifier {
   LocalMediaRepository(this.store, this.platform);
   final LocalStore store;
@@ -410,6 +421,9 @@ class LocalMediaRepository extends ChangeNotifier {
   List<MediaDirectory> directories = const [];
   List<LocalVideo> videos = const [];
   Map<String, Map<String, CatalogItem>> matches = const {};
+  Map<String, List<LocalFilmGroup>> filmGroups = const {};
+  List<LocalFilmGroup> groupsFor(String? owner) =>
+      filmGroups[owner ?? 'device'] ?? const [];
   bool loaded = false, _disposed = false;
   Future<void>? _loading;
   Future<void> _pending = Future.value();
@@ -460,6 +474,38 @@ class LocalMediaRepository extends ChangeNotifier {
         restored[owner.key] = Map.unmodifiable(items);
       }
       matches = Map.unmodifiable(restored);
+      final groups = <String, List<LocalFilmGroup>>{};
+      if (map['filmGroups'] case final Map saved) {
+        for (final entry in saved.entries) {
+          if (entry.key is! String ||
+              (entry.key != 'device' && !_validOwner(entry.key)) ||
+              entry.value is! List) {
+            continue;
+          }
+          final decoded = <LocalFilmGroup>[];
+          for (final value in entry.value as List) {
+            if (value case {
+              'id': final String id,
+              'name': final String name,
+              'files': final List files,
+            }) {
+              if (id.isNotEmpty &&
+                  name.trim().isNotEmpty &&
+                  !decoded.any((g) => g.id == id)) {
+                decoded.add(
+                  LocalFilmGroup(
+                    id,
+                    name.trim(),
+                    files.whereType<String>().toSet(),
+                  ),
+                );
+              }
+            }
+          }
+          groups[entry.key] = decoded;
+        }
+      }
+      filmGroups = _normalizeGroups(groups, videos);
     }
     recent.value = LocalResume.decode(
       (await store.records(_recentKey))[_recentKey],
@@ -478,7 +524,9 @@ class LocalMediaRepository extends ChangeNotifier {
     List<MediaDirectory> roots,
     List<LocalVideo> files, {
     Map<String, Map<String, CatalogItem>>? profiles,
+    Map<String, List<LocalFilmGroup>>? groups,
   }) async {
+    final normalized = _normalizeGroups(groups ?? filmGroups, files);
     final used = <String, Set<String>>{};
     for (final file in files) {
       for (final entry in file.bindings.entries) {
@@ -505,13 +553,118 @@ class LocalMediaRepository extends ChangeNotifier {
                 entry.key: CacheSnapshots.item(entry.value),
             },
         },
+        'filmGroups': {
+          for (final entry in normalized.entries)
+            entry.key: entry.value.map((g) => g.toJson()).toList(),
+        },
       }),
     );
     directories = List.unmodifiable(roots);
     videos = List.unmodifiable(files);
     matches = Map.unmodifiable(kept);
+    filmGroups = normalized;
     _changed();
   }
+
+  // A matched film can have several files. Keep the entire film in one group,
+  // including when separately grouped files are later matched to the same film.
+  static Map<String, List<LocalFilmGroup>> _normalizeGroups(
+    Map<String, List<LocalFilmGroup>> groups,
+    List<LocalVideo> videos,
+  ) {
+    final byFile = {for (final video in videos) video.id: video};
+    final result = <String, List<LocalFilmGroup>>{};
+    for (final entry in groups.entries) {
+      final filmOwners = <String, String>{};
+      final fileOwners = <String, String>{};
+      for (final group in entry.value) {
+        for (final id in group.files) {
+          final video = byFile[id];
+          if (video == null) continue;
+          fileOwners.putIfAbsent(id, () => group.id);
+          final binding = video.bindings[entry.key];
+          if (binding != null) filmOwners.putIfAbsent(binding, () => group.id);
+        }
+      }
+      final members = <String, Set<String>>{};
+      for (final video in videos) {
+        final binding = video.bindings[entry.key];
+        final group = binding == null
+            ? fileOwners[video.id]
+            : filmOwners[binding];
+        if (group != null) {
+          members.putIfAbsent(group, () => <String>{}).add(video.id);
+        }
+      }
+      result[entry.key] = List.unmodifiable([
+        for (final group in entry.value)
+          if (members[group.id]?.isNotEmpty == true)
+            LocalFilmGroup(
+              group.id,
+              group.name,
+              Set.unmodifiable(members[group.id]!),
+            ),
+      ]);
+    }
+    return Map.unmodifiable(result);
+  }
+
+  Future<void> saveFilmGroup(
+    String? owner,
+    String name,
+    Set<String> files, {
+    String? id,
+  }) => _write(() async {
+    await load();
+    final key = owner ?? 'device';
+    if (owner != null && !_validOwner(owner)) throw ArgumentError('无效的账号');
+    final title = name.trim();
+    if (title.isEmpty || title.runes.length > 40) {
+      throw ArgumentError('组名需为 1–40 个字');
+    }
+    final existing = groupsFor(owner);
+    if (id != null && !existing.any((g) => g.id == id)) {
+      throw StateError('影片组已不存在');
+    }
+    final valid = videos.map((v) => v.id).toSet();
+    if (files.isEmpty || !valid.containsAll(files)) {
+      throw StateError('影片记录已变化，请重新选择');
+    }
+    final taken = {
+      for (final g in existing)
+        if (g.id != id) ...g.files,
+    };
+    if (files.any(taken.contains)) throw StateError('影片已属于其他组，请先移出');
+    final group = LocalFilmGroup(
+      id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+      title,
+      Set.unmodifiable(files),
+    );
+    await _save(
+      directories,
+      videos,
+      groups: {
+        ...filmGroups,
+        key: [
+          for (final old in existing)
+            if (old.id == id) group else old,
+          if (id == null) group,
+        ],
+      },
+    );
+  });
+
+  Future<void> dissolveFilmGroup(String? owner, String id) => _write(() async {
+    await load();
+    await _save(
+      directories,
+      videos,
+      groups: {
+        ...filmGroups,
+        owner ?? 'device': groupsFor(owner).where((g) => g.id != id).toList(),
+      },
+    );
+  });
 
   Future<void> add(MediaDirectory directory) => _write(() async {
     await load();

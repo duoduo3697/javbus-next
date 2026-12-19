@@ -112,7 +112,7 @@ class _MovieSearchResultsState extends ConsumerState<MovieSearchResults>
                               if (!search.loading &&
                                   items.isEmpty &&
                                   !search.hasErrors)
-                                const StatusView(message: '没有找到相关影片\n试试其他关键词吧'),
+                                const StatusView(message: '没有找到相关影片'),
                               if (!search.loading && search.hasMore)
                                 FButton(
                                   variant: .ghost,

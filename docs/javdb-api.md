@@ -1,5 +1,9 @@
 # JavDB Dart 协议层
 
+## 每周推荐读取（2026-12-18）
+
+新增 `weeklyRecommendations(period: -1 或真实期号)` 与 `recommendationPeriods(page, limit)`，分别请求 `/api/v1/movies/recommend` 和 `/api/v1/movies/recommend_periods`。前者单期完整返回，不发送影片分页、分区、排序或资源参数；后者用于往期目录分页。沿用现有设备签名与补充会话，只读，不增加依赖或服务端。推荐行缺失类型时，适配层通过现有影片详情确认已支持范围；日期、缓存与验证边界见[每周推荐](weekly-recommendations.md)。下文早期接口计数保留为对应日期的历史记录。
+
 ## V2 设备鉴权迁移（2026-12-15）
 
 普通入口 `0.1.93+94` 按维护者要求删除旧 MD5 `jdsignature`，不保留降级请求。默认 API 使用官方 APK 内置的 `apidd.spthgb.com`，仅另允许同包确认的 `apidd.czssdgz.com`；不自动换域，不跟随重定向。

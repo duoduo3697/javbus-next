@@ -44,8 +44,10 @@ class PageFrame extends StatelessWidget {
     this.bottom,
     this.maxWidth = 960,
     this.leading,
+    this.showTitle = true,
   });
   final String title;
+  final bool showTitle;
   final Widget child;
   final List<Widget> actions;
   final PreferredSizeWidget? bottom;
@@ -54,7 +56,13 @@ class PageFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(title),
+      title: showTitle
+          ? Text(title)
+          : Semantics(
+              namesRoute: true,
+              label: title,
+              child: const SizedBox.shrink(),
+            ),
       leading: leading,
       actions: actions,
       bottom: bottom,

@@ -486,8 +486,39 @@ void main() {
       );
       final before = state.scroll.offset;
       expect(before, greaterThan(0));
+      // The preview is now revealed; paint it before the network completes.
+      await tester.pump(const Duration(milliseconds: 16));
       repository.pending.complete(repository.make(false));
-      await tester.pumpAndSettle();
+      var heldFrames = 0;
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is CircularProgressIndicator &&
+                w.semanticsLabel == '正在恢复阅读位置',
+          ),
+          findsNothing,
+          reason:
+              'An already readable thread must not return to a blank loader',
+        );
+        final held = find.byKey(const ValueKey('reader-held-frame'));
+        if (held.evaluate().isNotEmpty) {
+          heldFrames++;
+          expect(tester.widget<RawImage>(held).image!.width, greaterThan(0));
+          expect(
+            tester.getSize(held),
+            tester.getSize(find.byType(RemotePostReader)),
+          );
+        } else {
+          expect(find.textContaining('缓存段落'), findsWidgets);
+        }
+        if (!state.restoring) break;
+      }
+      expect(heldFrames, greaterThan(0));
+      expect(state.restoring, isFalse);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byKey(const ValueKey('reader-held-frame')), findsNothing);
       expect(state.scroll.offset, greaterThan(0));
       expect(state.reader.floors.first.content.length, greaterThan(70));
       await tester.pump(const Duration(milliseconds: 600));

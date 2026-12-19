@@ -83,12 +83,13 @@ void main() {
         expect(tester.takeException(), isNull);
         await tester.tap(find.text('发现').last);
         await tester.pumpAndSettle();
-        expect(find.text('从一份片单开始'), findsOneWidget);
+        expect(find.text('从一份片单开始'), findsNothing);
+        expect(find.text('周末，轻松看一部'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.tap(find.text('我的').last);
         await tester.pumpAndSettle();
-        expect(find.text('我的影册'), findsOneWidget);
-        expect(find.text('保存在本机'), findsOneWidget);
+        expect(find.text('我的影册'), findsNothing);
+        expect(find.text('收藏、评分和笔记仅保存在本机，不会发布到网站'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }

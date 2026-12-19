@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'javdb_models.dart';
 
-enum BrowseSort { release, oldest, update, score, hit }
+enum BrowseSort { release, oldest, update, score, hit, wantWatch, watched }
 
 class BrowseFilter {
   const BrowseFilter({
@@ -12,7 +12,9 @@ class BrowseFilter {
     this.year,
     this.month,
     this.sort = BrowseSort.release,
+    this.entity,
   });
+  final BrowseEntity? entity;
   final int zone;
   final List<String> flags;
 
@@ -20,21 +22,73 @@ class BrowseFilter {
   final Map<String, String> tags;
   final int? year, month;
   final BrowseSort sort;
-  String get title => 'FC2';
+  String get title => zone == 0 ? '有码' : 'FC2';
   String get sortLabel => sortLabels[sort]!;
-  static const flagLabels = {'m': '已有磁力', 'c': '含字幕', 's': '单体影片', 'i': '含预览图'};
+  static const flagLabels = {
+    'm': '已有磁力',
+    'c': '含字幕',
+    's': '单体影片',
+    'i': '含预览图',
+    'k': 'LTX破解可播放',
+  };
+  static const actorFlagLabels = {
+    'p': '可播放',
+    'k': 'LTX破解可播放',
+    's': '单体作品',
+    'm': '含磁链',
+    'l': '含LTX破解磁链',
+    'c': '含字幕',
+  };
+  bool get isActor => entity?.kind == 'actor';
+  Set<String> get allowedFlags => isActor
+      ? actorFlagLabels.keys.toSet()
+      : entity != null
+      ? {'m', 'c'}
+      : {
+          for (final f in flagLabels.keys)
+            if (f != 'k' || zone == 0) f,
+        };
+  List<BrowseSort> get allowedSorts => isActor
+      ? [
+          BrowseSort.release,
+          BrowseSort.score,
+          BrowseSort.hit,
+          BrowseSort.wantWatch,
+          BrowseSort.watched,
+        ]
+      : entity == null
+      ? [
+          BrowseSort.release,
+          BrowseSort.oldest,
+          BrowseSort.update,
+          BrowseSort.score,
+          BrowseSort.hit,
+        ]
+      : entity?.kind == 'series'
+      ? [BrowseSort.release, BrowseSort.score]
+      : [BrowseSort.release];
   static const sortLabels = {
     BrowseSort.release: '发行日期从新到旧',
     BrowseSort.oldest: '发行日期从旧到新',
     BrowseSort.update: '磁力更新时间',
     BrowseSort.score: '评分',
     BrowseSort.hit: '热度',
+    BrowseSort.wantWatch: '想看人数',
+    BrowseSort.watched: '看过人数',
   };
-  JavdbZone get apiZone => JavdbZone.fc2;
-  String get apiSort => sort == BrowseSort.oldest ? 'release' : sort.name;
+  JavdbZone get apiZone => zone == 0 ? JavdbZone.censored : JavdbZone.fc2;
+  String get apiSort => switch (sort) {
+    BrowseSort.oldest => 'release',
+    BrowseSort.wantWatch => 'want_watch_count',
+    BrowseSort.watched => 'watched_count',
+    _ => sort.name,
+  };
   bool get ascending => sort == BrowseSort.oldest;
-  List<String> get conditions => [
-    for (final f in flags) flagLabels[f]!,
+  List<String> get conditions =>
+      conditionsWithFlags(isActor ? actorFlagLabels : flagLabels);
+  List<String> conditionsWithFlags(Map<String, String> labels) => [
+    for (final f in flags)
+      labels[f] ?? (isActor ? actorFlagLabels : flagLabels)[f]!,
     if (sort != BrowseSort.release) sortLabel,
     if (year != null) '$year 年',
     if (month != null) '$month 月',
@@ -55,8 +109,10 @@ class BrowseFilter {
     year: clearYear ? null : year ?? this.year,
     month: clearMonth ? null : month ?? this.month,
     sort: sort ?? this.sort,
+    entity: entity,
   );
   Map<String, dynamic> toJson() => {
+    if (entity != null) 'entity': entity!.toJson(),
     'zone': zone,
     'flags': [...flags]..sort(),
     'tags': {for (final id in tags.keys.toList()..sort()) id: tags[id]},
@@ -76,9 +132,11 @@ class BrowseFilter {
     final flags = List<String>.from(j['flags'] as List);
     final tags = Map<String, String>.from(j['tags'] as Map);
     final year = j['year'] as int?, month = j['month'] as int?;
-    if (zone != 3 ||
+    if (!const [0, 3].contains(zone) ||
         flags.toSet().length != flags.length ||
-        flags.any((f) => !flagLabels.containsKey(f)) ||
+        flags.any(
+          (f) => !{...flagLabels.keys, ...actorFlagLabels.keys}.contains(f),
+        ) ||
         tags.length > 200 ||
         tags.entries.any(
           (e) =>
@@ -90,13 +148,30 @@ class BrowseFilter {
         (month != null && (month < 1 || month > 12))) {
       throw const FormatException('Invalid browse conditions');
     }
+    final entity = j['entity'] == null ? null : BrowseEntity.parse(j['entity']);
+    final sort = BrowseSort.values.byName(j['sort'] as String);
+    final candidate = BrowseFilter(
+      zone: zone,
+      entity: entity,
+      flags: flags,
+      tags: tags,
+      year: year,
+      month: month,
+      sort: sort,
+    );
+    if (flags.any((f) => !candidate.allowedFlags.contains(f)) ||
+        !candidate.allowedSorts.contains(sort) ||
+        (entity != null && (zone != 0 || year != null || month != null))) {
+      throw const FormatException('Unsupported browse conditions');
+    }
     return BrowseFilter(
+      entity: entity,
       zone: zone,
       flags: flags,
       tags: tags,
       year: year,
       month: month,
-      sort: BrowseSort.values.byName(j['sort'] as String),
+      sort: sort,
     );
   }
 }
@@ -115,6 +190,8 @@ class BrowseTagGroup {
         'subject',
         'role',
         'behavior',
+        'play_method',
+        'category',
         'body',
         'cloth',
         'other',
@@ -130,4 +207,26 @@ class BrowseTagGroup {
           },
         ),
   ];
+}
+
+class BrowseEntity {
+  const BrowseEntity(this.kind, this.id, this.name);
+  final String kind, id, name;
+  Map<String, String> toJson() => {'kind': kind, 'id': id, 'name': name};
+  static BrowseEntity parse(dynamic value) {
+    final j = Map<String, dynamic>.from(value as Map);
+    if (!const ['maker', 'series', 'actor'].contains(j['kind']) ||
+        j['id'] is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(j['id'] as String) ||
+        j['name'] is! String ||
+        (j['name'] as String).isEmpty ||
+        (j['name'] as String).length > 120) {
+      throw const FormatException('Invalid browse entity');
+    }
+    return BrowseEntity(
+      j['kind'] as String,
+      j['id'] as String,
+      j['name'] as String,
+    );
+  }
 }

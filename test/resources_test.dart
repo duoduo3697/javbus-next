@@ -18,6 +18,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'javbus_test.dart' show fixture, page, body, client, FixtureAdapter;
 import 'support.dart';
+import 'resource_search_test.dart' show SearchStub;
+
+import 'package:jnext/features/resource_search/resource_search_repository.dart';
 
 const magnet =
     'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Demo%20%26%20Film&tr=https%3A%2F%2Ftracker.example.test%2Fannounce&tr=udp%3A%2F%2Ftracker.example.test%3A80';
@@ -57,26 +60,50 @@ Future<void> mount(
   WidgetTester tester,
   ResourceRepository repo, {
   double scale = 1,
+  SearchStub? search,
+  CatalogItem? item,
+  Size size = const Size(360, 800),
+  bool dark = false,
+  bool relatedAfter = false,
 }) async {
-  tester.view.physicalSize = const Size(360, 800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   tester.platformDispatcher.textScaleFactorTestValue = scale;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  final resourcesKey = GlobalKey<MovieResourcesSliverState>();
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [catalogProvider.overrideWithValue(repo)],
+      overrides: [
+        catalogProvider.overrideWithValue(repo),
+        resourceSearchRepositoryProvider.overrideWithValue(
+          search ?? SearchStub(),
+        ),
+      ],
       child: MaterialApp(
-        theme: AppTheme.material(AppTheme.light),
+        theme: AppTheme.material(dark ? AppTheme.dark : AppTheme.light),
         home: FTheme(
-          data: AppTheme.light,
+          data: dark ? AppTheme.dark : AppTheme.light,
           child: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                const SliverToBoxAdapter(child: SizedBox(height: 1800)),
-                MovieResourcesSliver(movie: movie()),
-              ],
+            body: NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                resourcesKey.currentState?.handleScroll(n);
+                return false;
+              },
+              child: CustomScrollView(
+                slivers: [
+                  const SliverToBoxAdapter(child: SizedBox(height: 1800)),
+                  MovieResourcesSliver(
+                    key: resourcesKey,
+                    movie: item ?? movie(),
+                  ),
+                  if (relatedAfter)
+                    const SliverToBoxAdapter(
+                      child: SizedBox(height: 1800, child: Text('相关影片占位')),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -284,14 +311,16 @@ void main() {
       await mount(tester, repo);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -1900));
       await tester.pumpAndSettle();
-      expect(find.text('资源加载失败，可在资源标题处重试'), findsOneWidget);
+      expect(find.text('资源加载失败，可下拉重试'), findsOneWidget);
       repo.respond = () async => [];
-      await tester.ensureVisible(find.byTooltip('重试资源加载'));
+      await tester.ensureVisible(find.text('资源加载失败，可下拉重试'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('重试资源加载'));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 350));
+      await tester.pumpAndSettle();
+      expect(repo.calls, 2);
+      await tester.scrollUntilVisible(find.text('暂时没有可用资源'), 100);
       await tester.pumpAndSettle();
       expect(find.text('暂时没有可用资源'), findsOneWidget);
-      expect(repo.calls, 2);
       final pending = Completer<List<MovieResource>>();
       repo.respond = () => pending.future;
       await tester.pumpWidget(const SizedBox());

@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../app/scroll_behavior.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/scroll_to_top.dart';
@@ -199,6 +200,7 @@ class _GuestAppState extends ConsumerState<GuestApp> {
   @override
   Widget build(BuildContext context) => MaterialApp.router(
     title: 'JNext',
+    scrollBehavior: appScrollBehavior,
     scaffoldMessengerKey: messenger,
     debugShowCheckedModeBanner: false,
     routerConfig: router,

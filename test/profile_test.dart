@@ -27,6 +27,17 @@ class TestPlatform extends PlatformActions {
   }
 }
 
+class PartialHistoryStore extends MemoryStore {
+  bool fail = true;
+  @override
+  Future<void> removeHistory(String kind, {String? id}) async {
+    if (fail && id == 'javbus:post:101') {
+      throw StateError('fixture write failure');
+    }
+    await super.removeHistory(kind, id: id);
+  }
+}
+
 Future<void> launch(
   WidgetTester tester,
   MemoryStore store, {
@@ -62,6 +73,41 @@ Future<void> navigate(WidgetTester tester, String path) async {
 }
 
 void main() {
+  testWidgets('history management preserves failed selections and favorites', (
+    tester,
+  ) async {
+    final store = PartialHistoryStore();
+    store.histories['post'] = ['javbus:post:100', 'javbus:post:101'];
+    store.saved.addAll(store.histories['post']!);
+    await launch(tester, store);
+    await navigate(tester, '/me/history');
+    await tester.tap(find.text('帖子'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('管理').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 项'), findsOneWidget);
+    await tester.tap(find.text('移除记录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除').last);
+    await tester.pumpAndSettle();
+    expect(await store.history('post'), ['javbus:post:101']);
+    expect(find.text('已选 1 项'), findsOneWidget);
+    expect(find.textContaining('剩余记录保留'), findsOneWidget);
+    expect(store.saved.length, 2);
+    store.fail = false;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除记录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除').last);
+    await tester.pumpAndSettle();
+    expect(await store.history('post'), isEmpty);
+    expect(store.saved.length, 2);
+    expect(find.byType(PostReader), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   test('retired demo records cannot create an account or enter real guest favorites', () async {
     final store = MemoryStore();
     store.values['profile:session'] = '"mock:demo-0"';
@@ -97,7 +143,9 @@ void main() {
         tester.getSize(find.byType(PostTile)).width,
         lessThanOrEqualTo(760),
       );
-      await tester.tap(find.byTooltip('删除这条历史'));
+      await tester.tap(find.byTooltip('历史操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从历史移除'));
       await tester.pumpAndSettle();
       expect(find.text('还没有浏览历史'), findsOneWidget);
       expect(find.byType(PostReader), findsNothing);

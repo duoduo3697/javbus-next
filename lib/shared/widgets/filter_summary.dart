@@ -7,9 +7,13 @@ class FilterSummary extends StatefulWidget {
     super.key,
     required this.conditions,
     required this.onReset,
+    this.showReset = true,
+    this.onEdit,
   });
   final List<({String label, VoidCallback onPressed})> conditions;
   final VoidCallback onReset;
+  final bool showReset;
+  final VoidCallback? onEdit;
   @override
   State<FilterSummary> createState() => _FilterSummaryState();
 }
@@ -37,6 +41,16 @@ class _FilterSummaryState extends State<FilterSummary> {
   @override
   Widget build(BuildContext context) {
     if (widget.conditions.isEmpty) return const SizedBox.shrink();
+    final labels = <String>{};
+    final unique = widget.conditions.where((c) => labels.add(c.label)).toList();
+    final conditions = widget.onEdit == null
+        ? unique
+        : [
+            (
+              label: unique.map((c) => c.label).join(' · '),
+              onPressed: widget.onEdit!,
+            ),
+          ];
     final color = context.theme.colors.mutedForeground;
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
@@ -64,7 +78,7 @@ class _FilterSummaryState extends State<FilterSummary> {
                   physics: const ClampingScrollPhysics(),
                   child: Row(
                     children: [
-                      for (final condition in widget.conditions)
+                      for (final condition in conditions)
                         TextButton(
                           onPressed: condition.onPressed,
                           style: TextButton.styleFrom(
@@ -74,7 +88,11 @@ class _FilterSummaryState extends State<FilterSummary> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(condition.label),
+                              Text(
+                                condition.label,
+                                maxLines: 1,
+                                softWrap: false,
+                              ),
                               const SizedBox(width: 4),
                               const Icon(FLucideIcons.chevronDown, size: 14),
                             ],
@@ -87,15 +105,17 @@ class _FilterSummaryState extends State<FilterSummary> {
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          TextButton(
-            onPressed: widget.onReset,
-            style: TextButton.styleFrom(
-              foregroundColor: color,
-              minimumSize: const Size(48, 48),
+          if (widget.showReset) ...[
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: widget.onReset,
+              style: TextButton.styleFrom(
+                foregroundColor: color,
+                minimumSize: const Size(48, 48),
+              ),
+              child: const Text('重置'),
             ),
-            child: const Text('重置'),
-          ),
+          ],
         ],
       ),
     );

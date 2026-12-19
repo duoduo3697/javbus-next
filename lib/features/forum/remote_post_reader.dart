@@ -3,6 +3,7 @@ import '../../shared/widgets/app_feedback.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -244,7 +245,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       }
       reader.addListener(_changed);
       keys.clear();
-      setState(() => restoring = true);
+      _beginRestoration();
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
       if (scroll.hasClients) scroll.jumpTo(0);
@@ -267,8 +268,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       if (mounted) {
         setState(() {
           switching = false;
-          restoring = false;
         });
+        _finishRestoration();
       }
     }
   }
@@ -336,7 +337,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       reader.addListener(_changed);
       keys.clear();
       _positionTrusted = true;
-      setState(() => restoring = true);
+      _beginRestoration();
       await WidgetsBinding.instance.endOfFrame;
       if (mounted && scroll.hasClients) scroll.jumpTo(0);
     } on Object catch (error) {
@@ -351,8 +352,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       if (mounted) {
         setState(() {
           returningToFirst = false;
-          restoring = false;
         });
+        _finishRestoration();
         _updateFirstFloorAction();
       }
     }
@@ -368,6 +369,45 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   bool timeVisible = false;
   bool foreground = true;
   bool restoring = true;
+  bool _hasPresentedContent = false;
+  final _contentBoundary = GlobalKey();
+  ui.Image? _heldFrame;
+
+  // Position recovery can span several lazy-layout frames. Keep the last
+  // readable frame on screen instead of exposing either blank content or the
+  // intermediate seek. This image lives only for the current recovery.
+  void _beginRestoration() {
+    if (_heldFrame == null && _hasPresentedContent) {
+      final boundary = _contentBoundary.currentContext?.findRenderObject();
+      if (boundary is RenderRepaintBoundary &&
+          boundary.hasSize &&
+          !boundary.debugNeedsPaint) {
+        _heldFrame = boundary.toImageSync(
+          pixelRatio: math.min(2, MediaQuery.devicePixelRatioOf(context)),
+        );
+      }
+    }
+    setState(() => restoring = true);
+  }
+
+  void _finishRestoration() {
+    if (!mounted) return;
+    final frame = _heldFrame;
+    setState(() {
+      restoring = false;
+      if (reader.item == null) _hasPresentedContent = false;
+      _heldFrame = null;
+    });
+    // A cache response and a fresh response may arrive in the same event turn.
+    // A revealed widget is only capturable after its first visible paint.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !restoring && reader.item != null) {
+        _hasPresentedContent = true;
+      }
+      frame?.dispose();
+    });
+  }
+
   bool _positionTrusted = true, _prepending = false;
   int _seeking = 0, _userScrollEpoch = 0;
   bool _geometryScheduled = false;
@@ -392,16 +432,46 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     _geometryScheduled = true;
     timer?.cancel();
     final epoch = _userScrollEpoch;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       try {
         final target = _geometryAnchor;
-        if (mounted &&
-            epoch == _userScrollEpoch &&
-            !restoring &&
-            !_prepending &&
-            _seeking == 0 &&
-            target != null) {
-          await _restoreAnchor(target.$1, target.$2);
+        if (!mounted ||
+            epoch != _userScrollEpoch ||
+            restoring ||
+            _prepending ||
+            _seeking > 0 ||
+            target == null ||
+            !scroll.hasClients ||
+            scroll.position.isScrollingNotifier.value) {
+          return;
+        }
+        final node = keys[target.$1]?.currentContext?.findRenderObject();
+        final box = viewport.currentContext?.findRenderObject();
+        if (node is! RenderBox ||
+            !node.attached ||
+            !node.hasSize ||
+            box is! RenderBox ||
+            !box.attached ||
+            !box.hasSize) {
+          return;
+        }
+        // Geometry updates only compensate for the current visible anchor.
+        // A full seek first aligns the row to the top and flashes older images
+        // before restoring the intra-row offset on the following frame.
+        final extra = target.$2.clamp(
+          -scroll.position.viewportDimension,
+          math.max(0, node.size.height - 1),
+        );
+        final gap =
+            node.localToGlobal(Offset.zero).dy -
+            box.localToGlobal(Offset.zero).dy +
+            extra;
+        final desired = (scroll.offset + gap).clamp(
+          scroll.position.minScrollExtent,
+          scroll.position.maxScrollExtent,
+        );
+        if ((desired - scroll.offset).abs() >= .5) {
+          scroll.jumpTo(desired.toDouble());
         }
       } finally {
         _geometryAnchor = null;
@@ -509,18 +579,18 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
             (saved?['offset'] as num?)?.toDouble() ?? 0,
           );
         }
-        if (mounted) setState(() => restoring = false);
+        _finishRestoration();
       },
       beforeFresh: () {
         if (!restoring) previewAnchor = _anchor();
-        if (mounted) setState(() => restoring = true);
+        if (mounted) _beginRestoration();
         timer?.cancel();
       },
     );
     if (!mounted) return;
     if (previewAnchor != null && reader.item != null) {
       await _restoreAnchor(previewAnchor!.$1, previewAnchor!.$2);
-      if (mounted) setState(() => restoring = false);
+      _finishRestoration();
       return;
     }
     final pid =
@@ -543,7 +613,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         inform(context, '目标楼层已删除或当前不可见，已保留原阅读记录');
       }
     }
-    if (mounted) setState(() => restoring = false);
+    _finishRestoration();
   }
 
   Future<void> _refreshCurrent() async {
@@ -554,7 +624,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     }
     timer?.cancel();
     final anchor = _anchor();
-    restoring = true;
+    _beginRestoration();
     try {
       final floor = anchor == null
           ? null
@@ -563,11 +633,14 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                 .firstOrNull;
       final page = floor?.pageUri ?? reader.current;
       if (page != null) await reader.refreshPage(page);
-      if (mounted && reader.item != null && anchor != null) {
+      if (mounted &&
+          reader.error == null &&
+          reader.item != null &&
+          anchor != null) {
         await _restoreAnchor(anchor.$1, anchor.$2);
       }
     } finally {
-      if (mounted) setState(() => restoring = false);
+      _finishRestoration();
     }
   }
 
@@ -703,12 +776,17 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         await reader.earlier(beforeFresh: beforeFresh);
       }
       final target = anchor;
-      if (!mounted || target == null || reader.item == null) return;
-      setState(() => restoring = true);
+      if (!mounted ||
+          reader.error != null ||
+          target == null ||
+          reader.item == null) {
+        return;
+      }
+      _beginRestoration();
       await _restoreAnchor(target.$1, target.$2);
     } finally {
       _prepending = false;
-      if (mounted) setState(() => restoring = false);
+      _finishRestoration();
     }
   }
 
@@ -815,12 +893,6 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         if (ctx != null && ctx.mounted) {
           final node = ctx.findRenderObject();
           if (node == null || !node.attached) return false;
-          await scroll.position.ensureVisible(
-            node,
-            alignment: 0,
-            duration: Duration.zero,
-          );
-          if (!mounted || !ctx.mounted || !scroll.hasClients) return false;
           // Lazy slivers may correct their estimated offsets on the next
           // layout. Verify the actual anchor after each correction.
           for (var correction = 0; correction < 4; correction++) {
@@ -912,6 +984,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     timeTimer?.cancel();
+    _heldFrame?.dispose();
     timeTicks.dispose();
     timer?.cancel();
     _save();
@@ -1052,14 +1125,14 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     final submitted = result;
     if (kind != ForumWriteKind.reply && !submitted.moderated && floor != null) {
       final anchor = _anchor();
-      restoring = true;
+      _beginRestoration();
       try {
         await reader.refreshFloor(floor.id, page);
         if (mounted && anchor != null) await _seek(anchor.$1, anchor.$2);
       } catch (_) {
         if (mounted) inform(context, '已提交到网站，楼层暂未刷新，请稍后下拉刷新');
       } finally {
-        restoring = false;
+        _finishRestoration();
       }
     }
     if (!mounted) return;
@@ -1085,12 +1158,12 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                 onPressed: () async {
                   if (onlyAuthor) await toggleAuthor();
                   if (!mounted) return;
-                  restoring = true;
+                  _beginRestoration();
                   try {
                     await reader.refresh(pageUrl: submitted.page);
                     if (mounted) await _seek('${submitted.pid}:-1', 0);
                   } finally {
-                    if (mounted) setState(() => restoring = false);
+                    _finishRestoration();
                   }
                 },
               )
@@ -1835,9 +1908,27 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   child: Stack(
                     children: [
                       Positioned.fill(
-                        child: Offstage(offstage: restoring, child: content),
+                        child: Offstage(
+                          offstage:
+                              restoring &&
+                              (!_hasPresentedContent || _heldFrame != null),
+                          child: RepaintBoundary(
+                            key: _contentBoundary,
+                            child: content,
+                          ),
+                        ),
                       ),
-                      if (restoring)
+                      if (_heldFrame case final frame?)
+                        Positioned.fill(
+                          child: ExcludeSemantics(
+                            child: RawImage(
+                              key: const ValueKey('reader-held-frame'),
+                              image: frame,
+                              fit: BoxFit.fill,
+                            ),
+                          ),
+                        ),
+                      if (restoring && !_hasPresentedContent)
                         const Center(
                           child: SizedBox.square(
                             dimension: 22,
