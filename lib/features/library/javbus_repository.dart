@@ -27,6 +27,7 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   final DiskCache? cache;
   final Future<void> Function(JavbusPage)? observePage;
   String get _owner => client.accountOwner ?? 'public';
+  (String, int) get _session => (_owner, client.sessionRevision);
   final Map<String, CatalogItem> _recent = {};
 
   @override
@@ -56,10 +57,14 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
     FeedQuery query,
     int page, {
     Uri? pageUrl,
-  }) async => cache?.decode(
-    feedCacheKey(_owner, query, page, pageUrl),
-    CacheSnapshots.decodePage,
-  );
+  }) async {
+    final session = _session;
+    final saved = await cache?.decode(
+      feedCacheKey(_owner, query, page, pageUrl),
+      CacheSnapshots.decodePage,
+    );
+    return session == _session ? saved : null;
+  }
 
   @override
   Future<List<MovieResource>> fetchResources(CatalogItem movie) async {
@@ -292,6 +297,7 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
     final selected = ids.toList();
     if (selected.isEmpty) return [];
+    final session = _session;
     final recentItems = {for (final id in selected) id: ?find(id)};
     final missing = [
       for (final id in selected)
@@ -301,6 +307,7 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
     final saved = missing.isEmpty
         ? const <String, String>{}
         : await store.readRecords(missing);
+    if (session != _session) return [];
     final result = <CatalogItem>[];
     for (final id in selected) {
       final recent = recentItems[id];

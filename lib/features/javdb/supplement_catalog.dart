@@ -27,14 +27,21 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   final _recent = <String, CatalogItem>{};
   final _reviews = <String, Map<String, dynamic>?>{};
   final _recommendationPeriods = <int, RecommendationPeriod>{};
-  int _revision = -1;
+  (String?, int) get _session => (session.owner, session.revision);
+  (String?, int)? _lastSession;
+
+  void _requireCurrent((String?, int) ticket) {
+    if (!session.available || ticket != _session) {
+      throw const CatalogAccessFailure('账号状态已变化');
+    }
+  }
 
   void _changed() {
-    if (_revision != session.revision || !session.available) {
+    if (_lastSession != _session || !session.available) {
       _recent.clear();
       _reviews.clear();
       _recommendationPeriods.clear();
-      _revision = session.revision;
+      _lastSession = _session;
     }
   }
 
@@ -317,10 +324,12 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
           ? (base as CatalogSnapshots).cachedFeed(q, page, pageUrl: pageUrl)
           : null;
     }
+    final ticket = _session;
     final saved = await cache?.decode(
       feedCacheKey(owner, q, page, null),
       CacheSnapshots.decodePage,
     );
+    _requireCurrent(ticket);
     return saved == null ? null : _supportedPage(saved);
   }
 
@@ -488,11 +497,14 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   @override
   Future<CatalogItem?> load(String id) async {
     if (!isSupplementCatalogId(id)) return base.load(id);
+    final ticket = _session;
     await _checkDetail(id);
+    _requireCurrent(ticket);
     final saved = await cache?.decode(
       _detailKey(id),
       CacheSnapshots.decodeItem,
     );
+    _requireCurrent(ticket);
     if (saved != null && saved.id == id) {
       _checkItem(saved);
       // Older snapshots without a partition must be checked against the site;
@@ -587,7 +599,9 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
           ? (base as CatalogSnapshots).refreshDetail(id)
           : base.load(id);
     }
+    final ticket = _session;
     await _checkDetail(id);
+    _requireCurrent(ticket);
     final account = owner, generation = cache?.generation;
     final key = _detailKey(id);
     final internal = javdbResourceId(id.split(':')[2]);
@@ -633,7 +647,9 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   }
 
   Future<Map<String, dynamic>?> review(String id, {bool fresh = false}) async {
+    final ticket = _session;
     await _checkDetail(id);
+    _requireCurrent(ticket);
     final account = owner;
     if (!fresh && _reviews.containsKey(id)) return _reviews[id];
     final raw = await session.read(
@@ -781,13 +797,13 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   @override
   Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
     final all = ids.toList();
+    final ticket = _session;
     final normal = await base.summaries(
       all.where((id) => !isSupplementCatalogId(id)),
     );
     final extra = all.where(isSupplementCatalogId).toList();
     final result = {for (final item in normal) item.id: item};
-    if (extra.isNotEmpty && session.available) {
-      final revision = session.revision;
+    if (extra.isNotEmpty && session.available && ticket == _session) {
       final missing = <String>{};
       for (final id in extra) {
         if (_recent[id] case final recent?) {
@@ -803,7 +819,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
       final records = missing.isEmpty
           ? const <String, String>{}
           : await store.readRecords(missing.map((id) => 'catalog-summary/$id'));
-      if (!session.available || revision != session.revision) return normal;
+      if (!session.available || ticket != _session) return normal;
       for (final id in missing) {
         try {
           final raw = records['catalog-summary/$id'];

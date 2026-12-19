@@ -136,7 +136,9 @@ class DiskCache {
     _indexBytes = utf8.encode(data).length;
   }
 
-  Future<Uint8List?> read(String key) => _serial(() async {
+  Future<Uint8List?> read(String key) => _serial(() => _read(key));
+
+  Future<Uint8List?> _read(String key) async {
     try {
       final root = await _open();
       final name = _entries[key];
@@ -152,7 +154,7 @@ class DiskCache {
       _used.remove(key);
       return null;
     }
-  });
+  }
 
   Future<void> write(
     String key,
@@ -205,30 +207,24 @@ class DiskCache {
     return _requests[key] = request;
   }
 
-  Future<Map<String, dynamic>?> readJson(String key) async {
-    final bytes = await read(key);
-    if (bytes == null) return null;
-    try {
-      return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    } on Object {
-      await remove(key);
-      return null;
-    }
-  }
+  Future<Map<String, dynamic>?> readJson(String key) =>
+      decode(key, (json) => json);
 
   Future<T?> decode<T>(
     String key,
     T Function(Map<String, dynamic>) decode,
-  ) async {
-    final json = await readJson(key);
-    if (json == null) return null;
+  ) => _serial(() async {
+    final bytes = await _read(key);
+    if (bytes == null) return null;
     try {
-      return decode(json);
+      return decode(jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>);
     } on Object {
-      await remove(key);
+      // Discard only the corrupt file, before any queued replacement runs.
+      // Explicit invalidation also fences pending downloads, so avoid it here.
+      await _discard(key, prefix: false);
       return null;
     }
-  }
+  });
 
   Future<void> writeJson(
     String key,
@@ -249,33 +245,35 @@ class DiskCache {
     } else {
       _requests.remove(target);
     }
-    return _serial(() async {
-      try {
-        final root = await _open();
-        final keys = prefix
-            ? _entries.keys.where((key) => key.startsWith(target)).toList()
-            : [target];
-        final removed = <String>[];
-        for (final key in keys) {
-          final name = _entries.remove(key);
-          if (name == null) continue;
-          removed.add(name);
-          _sizes.remove(key);
-          _used.remove(key);
-        }
-        if (removed.isEmpty) return;
-        await _index(root);
-        for (final name in removed) {
-          try {
-            await File('${root.path}/$name').delete();
-          } on FileSystemException {
-            // Missing files are fine. Unindexed files are swept on next open.
-          }
-        }
-      } on Object {
-        // Cache I/O must not prevent rebuilding data from the network.
+    return _serial(() => _discard(target, prefix: prefix));
+  }
+
+  Future<void> _discard(String target, {required bool prefix}) async {
+    try {
+      final root = await _open();
+      final keys = prefix
+          ? _entries.keys.where((key) => key.startsWith(target)).toList()
+          : [target];
+      final removed = <String>[];
+      for (final key in keys) {
+        final name = _entries.remove(key);
+        if (name == null) continue;
+        removed.add(name);
+        _sizes.remove(key);
+        _used.remove(key);
       }
-    });
+      if (removed.isEmpty) return;
+      await _index(root);
+      for (final name in removed) {
+        try {
+          await File('${root.path}/$name').delete();
+        } on FileSystemException {
+          // Missing files are fine. Unindexed files are swept on next open.
+        }
+      }
+    } on Object {
+      // Cache I/O must not prevent rebuilding data from the network.
+    }
   }
 
   Future<int> size() => _serial(() async {

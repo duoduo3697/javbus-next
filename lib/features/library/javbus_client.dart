@@ -57,6 +57,7 @@ class JavbusClient {
   int favoriteWrites = 0;
   final _pending = <CancelToken>{};
   int _epoch = 0;
+  int get sessionRevision => _epoch;
   void replaceCookies(DefaultCookieJar cookies, {String? owner}) {
     _epoch++;
     favoriteRevision++;

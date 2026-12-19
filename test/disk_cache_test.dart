@@ -98,6 +98,14 @@ void main() {
       expect(await cache.read('new'), [4]);
     },
   );
+  test('a failed decode cannot evict a queued replacement', () async {
+    await cache.writeJson('row', {'old': true});
+    final pending = cache.decode('row', (json) => json['value'] as int);
+    await cache.writeJson('row', {'value': 2});
+    expect(await pending, isNull);
+    expect(await cache.readJson('row'), {'value': 2});
+  });
+
   test('lowering the global limit trims existing files immediately', () async {
     cache = DiskCache(() async => root, maxBytes: 10 * cacheGigabyte);
     await cache.write('large', [1]);

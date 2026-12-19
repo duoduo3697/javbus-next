@@ -18,6 +18,9 @@ import 'package:jnext/shared/state/feed_controller.dart';
 
 import 'package:jnext/features/search/movie_search_controller.dart';
 
+import 'package:jnext/features/javdb/supplement_catalog.dart';
+
+import 'supplement_test.dart' show supplement;
 import 'support.dart';
 import 'javbus_test.dart' show client, fixture, body, FixtureAdapter;
 import 'forum_live_test.dart' show ForumFixtureSite;
@@ -126,6 +129,12 @@ class _SearchFeed extends SnapshotFeed {
       query.filter == null ? await pending.future : const ContentPage([], null);
 }
 
+class _DelayedBase extends TestCatalogRepository {
+  final pending = Completer<List<CatalogItem>>();
+  @override
+  Future<List<CatalogItem>> summaries(Iterable<String> ids) => pending.future;
+}
+
 void main() {
   late Directory root;
   late DiskCache cache;
@@ -136,6 +145,88 @@ void main() {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+
+  test('Bus ignores a feed read that finishes after account change', () async {
+    const query = FeedQuery(ContentKind.movie);
+    final repo = JavbusCatalogRepository(MemoryStore(), cache: cache);
+    addTearDown(repo.client.close);
+    repo.client.accountOwner = 'account-a';
+    await cache.writeJson(
+      feedCacheKey('account-a', query, 0, null),
+      CacheSnapshots.page(const ContentPage([], null)),
+    );
+    final page = repo.cachedFeed(query, 0);
+    repo.client.accountOwner = 'account-b';
+    expect(await page, isNull);
+  });
+
+  test('supplement cache reads cannot repopulate a new session', () async {
+    final f = await supplement();
+    final item = SupplementCatalog.movie(f.site.movie());
+    final owner = f.session.owner!;
+    const query = FeedQuery(ContentKind.movie, movieSource: MovieSource.fc2);
+    await cache.writeJson(
+      'v1/supplement/$owner/detail/${item.id}',
+      CacheSnapshots.item(item),
+    );
+    await cache.writeJson(
+      feedCacheKey(owner, query, 0, null),
+      CacheSnapshots.page(ContentPage([item], null)),
+    );
+    final opened = Completer<void>(), resume = Completer<Directory>();
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+      cache: DiskCache(() {
+        opened.complete();
+        return resume.future;
+      }),
+    );
+    addTearDown(repo.dispose);
+    final detail = repo.load(item.id);
+    await opened.future;
+    final page = repo.cachedFeed(query, 0);
+    await f.session.logout();
+    f.site.user = '202';
+    await f.session.login(
+      username: 'fixture-user',
+      password: 'fixture-secret',
+      challenge: await f.session.captcha(),
+      answer: 'abc',
+    );
+    expect(f.session.owner, isNot(owner));
+    resume.complete(root);
+    final rejected = throwsA(isA<CatalogAccessFailure>());
+    await Future.wait([
+      expectLater(detail, rejected),
+      expectLater(page, rejected),
+    ]);
+    expect(repo.find(item.id), isNull);
+  });
+
+  test(
+    'supplement summaries keep the session from before the base read',
+    () async {
+      final f = await supplement();
+      final item = SupplementCatalog.movie(f.site.movie());
+      final store = MemoryStore(), base = _DelayedBase();
+      await store.visit(item.id, 'movie', summary: item);
+      final repo = SupplementCatalog(base, f.session, store);
+      addTearDown(repo.dispose);
+      final result = repo.summaries(['javbus:movie:ABC-123', item.id]);
+      await f.session.logout();
+      f.site.user = '202';
+      await f.session.login(
+        username: 'fixture-user',
+        password: 'fixture-secret',
+        challenge: await f.session.captcha(),
+        answer: 'abc',
+      );
+      base.pending.complete([]);
+      expect(await result, isEmpty);
+    },
+  );
 
   test(
     'same source and ID refresh the preview without switching sources',
