@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../shared/data/catalog.dart';
-import '../../shared/widgets/app_menu.dart';
+import '../../shared/widgets/filter_panel.dart';
 
 enum LocalFilmScope { matched, regular, fc2, pending }
 
@@ -90,11 +90,11 @@ class LocalFilmFilter extends ChangeNotifier {
     if (target != index || !repeated) return;
     final context = anchor.currentContext;
     if (context == null) return;
-    final choice = await chooseAppMenu<LocalFilmScope>(
+    final choice = await chooseFilterOption<LocalFilmScope>(
       context,
-      anchor: context,
-      label: '本地影片筛选',
-      items: [
+      title: '影片',
+      value: scope,
+      options: [
         for (final value
             in _expanded
                 ? [
@@ -103,11 +103,7 @@ class LocalFilmFilter extends ChangeNotifier {
                     LocalFilmScope.pending,
                   ]
                 : [LocalFilmScope.matched, LocalFilmScope.pending])
-          AppMenuItem(
-            value: value,
-            label: _labels[value]!,
-            selected: scope == value,
-          ),
+          (value, _labels[value]!),
       ],
     );
     if (context.mounted && tabs.index == index && choice != null) {

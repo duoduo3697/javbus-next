@@ -1,3 +1,5 @@
+import 'package:jnext/shared/widgets/filter_panel.dart';
+
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -63,7 +65,7 @@ Future<void> category(WidgetTester tester, String text) async {
   await tap(
     tester,
     find.descendant(
-      of: find.byType(AppMenuList<MovieSearchType>),
+      of: find.byType(FilterChoices<MovieSearchType>),
       matching: find.text(text),
     ),
   );

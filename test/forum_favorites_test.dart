@@ -127,10 +127,12 @@ class ForumFavoriteFixture {
 
 class CountingSummaryStore extends MemoryStore {
   int summaryReads = 0;
+  final requested = <String>{};
   @override
-  Future<Map<String, String>> records(String prefix) {
-    if (prefix.startsWith('catalog-summary/')) summaryReads++;
-    return super.records(prefix);
+  Future<Map<String, String>> readRecords(Iterable<String> keys) {
+    summaryReads++;
+    requested.addAll(keys);
+    return super.readRecords(keys);
   }
 }
 
@@ -205,6 +207,7 @@ void main() {
     });
     final repo = JavbusCatalogRepository(store);
     final items = await repo.summaries(['javbus:post:101']);
+    expect(store.requested, {'catalog-summary/javbus:post:101'});
     expect(items.single.title, '帖子 101');
     expect(store.summaryReads, 1);
     repo.client.close();

@@ -310,7 +310,6 @@ class CacheSnapshots {
 abstract interface class CatalogSnapshots {
   Future<ContentPage?> cachedFeed(FeedQuery query, int page, {Uri? pageUrl});
   Future<CatalogItem?> refreshDetail(String id);
-  Future<List<CatalogGenre>> refreshGenres();
 }
 
 abstract interface class ForumSnapshots {

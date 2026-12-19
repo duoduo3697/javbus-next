@@ -288,7 +288,8 @@ void main() {
             .toList();
         expect(calls, hasLength(1));
         expect(calls.single.headers['cookie'], contains('existmag=mag'));
-        expect(find.text('已有磁力 · 系列：虚构系列'), findsOneWidget);
+        expect(find.text('已有磁力'), findsOneWidget);
+        expect(find.text('系列：虚构系列'), findsOneWidget);
         final semantics = tester
             .getSemantics(find.byTooltip('筛选影片，已启用2项'))
             .getSemanticsData();
@@ -335,6 +336,8 @@ void main() {
       await settle(tester);
       await tester.ensureVisible(find.text('收藏的系列'));
       await tester.ensureVisible(find.text('虚构系列'));
+      await settle(tester);
+      await tester.tap(find.text('虚构系列'));
       await settle(tester);
       await tester.ensureVisible(find.byTooltip('修改显示名').first);
       await tester.tap(find.byTooltip('修改显示名').first);

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/content_tag.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_images.dart';
 import 'site_notices.dart';
@@ -99,16 +100,16 @@ class _SiteNoticeListState extends ConsumerState<SiteNoticeList>
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               child: Row(
                 children: [
-                  ChoiceChip(
-                    label: const Text('全部'),
+                  ContentTag(
+                    label: '全部',
                     selected: !unreadOnly,
-                    onSelected: (_) => setState(() => unreadOnly = false),
+                    onPressed: () => setState(() => unreadOnly = false),
                   ),
                   const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: const Text('未读'),
+                  ContentTag(
+                    label: '未读',
                     selected: unreadOnly,
-                    onSelected: (_) => setState(() => unreadOnly = true),
+                    onPressed: () => setState(() => unreadOnly = true),
                   ),
                 ],
               ),

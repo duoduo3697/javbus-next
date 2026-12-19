@@ -3,7 +3,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
-import '../../shared/widgets/app_menu.dart';
+
 import '../../shared/widgets/content_tag.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/filter_summary.dart';
@@ -54,11 +54,10 @@ class SupplementBrowseFeed extends ConsumerWidget {
       groupMoviesByDate:
           filter.sort == BrowseSort.release || filter.sort == BrowseSort.oldest,
       movieControls: FilterSummary(
-        onEdit: () => showBrowseFilters(context, zone),
-        conditions: [
-          for (final label in filter.conditions)
-            (label: label, onPressed: () => showBrowseFilters(context, zone)),
-        ],
+        conditions: browseSummary(
+          filter,
+          (group) => showBrowseFilters(context, zone, group),
+        ),
         onReset: () async {
           try {
             await ref
@@ -77,32 +76,60 @@ class SupplementBrowseFeed extends ConsumerWidget {
   }
 }
 
-Future<void> showBrowseFilters(BuildContext context, int zone) =>
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: context.theme.colors.background,
-      constraints: const BoxConstraints(maxWidth: 560),
-      builder: (_) => _BrowseSheet(zone: zone),
-    );
+List<({String label, VoidCallback onPressed})> browseSummary(
+  BrowseFilter filter,
+  ValueChanged<String> open, {
+  ActorWorkOptions? actorOptions,
+}) {
+  final labels = filter.isActor
+      ? BrowseFilter.actorFlagLabels
+      : BrowseFilter.flagLabels;
+  final single = actorOptions?.flags.containsKey('s') == true
+      ? actorOptions?.genres.where((g) => g.id == '28').firstOrNull
+      : null;
+  final resources = [
+    for (final flag in labels.keys)
+      if (filter.flags.contains(flag) && !(flag == 's' && single != null))
+        actorOptions?.flags[flag] ?? labels[flag]!,
+  ];
+  final genres = [
+    if (single != null && filter.flags.contains('s')) single.name,
+    ...filter.tags.values,
+  ];
+  final date = [
+    if (filter.year != null) '${filter.year} 年',
+    if (filter.month != null) '${filter.month} 月',
+  ];
+  return [
+    if (resources.isNotEmpty)
+      (label: resources.join(' · '), onPressed: () => open('资源')),
+    if (filter.sort != BrowseSort.release)
+      (label: filter.sortLabel, onPressed: () => open('排序')),
+    if (date.isNotEmpty) (label: date.join(' · '), onPressed: () => open('年月')),
+    if (genres.isNotEmpty)
+      (label: genres.join('、'), onPressed: () => open('分类')),
+  ];
+}
+
+Future<void> showBrowseFilters(
+  BuildContext context,
+  int zone, [
+  String? group,
+]) => showFilterPanel<void>(
+  context,
+  builder: (_) => _BrowseSheet(zone: zone, initialGroup: group),
+);
 
 Future<BrowseFilter?> editBrowseFilters(
   BuildContext context,
   BrowseFilter initial, {
   required Future<void> Function(BrowseFilter) onApply,
   ActorWorkOptions? actorOptions,
-}) => showModalBottomSheet<BrowseFilter>(
-  context: context,
-  useRootNavigator: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: context.theme.colors.background,
-  constraints: const BoxConstraints(maxWidth: 560),
+  String? initialGroup,
+}) => showFilterPanel<BrowseFilter>(
+  context,
   builder: (_) => _BrowseSheet(
+    initialGroup: initialGroup,
     zone: initial.zone,
     initial: initial,
     onApply: onApply,
@@ -113,10 +140,12 @@ Future<BrowseFilter?> editBrowseFilters(
 class _BrowseSheet extends ConsumerStatefulWidget {
   const _BrowseSheet({
     required this.zone,
+    this.initialGroup,
     this.initial,
     this.onApply,
     this.actorOptions,
   });
+  final String? initialGroup;
   final ActorWorkOptions? actorOptions;
   final BrowseFilter? initial;
   final Future<void> Function(BrowseFilter)? onApply;
@@ -145,7 +174,7 @@ class _BrowseSheetState extends ConsumerState<_BrowseSheet> {
   }
 
   final search = TextEditingController();
-  final searchKey = GlobalKey();
+  bool? yearOpen;
   String keyword = '';
   @override
   void dispose() {
@@ -153,15 +182,62 @@ class _BrowseSheetState extends ConsumerState<_BrowseSheet> {
     super.dispose();
   }
 
-  Widget searchField() => TextField(
-    key: searchKey,
-    controller: search,
-    decoration: const InputDecoration(
-      hintText: '搜索分类',
-      prefixIcon: Icon(FLucideIcons.search),
-    ),
-    onChanged: (v) => setState(() => keyword = v),
-  );
+  Widget dateOptions(Map<String, String> years, Map<String, String> months) {
+    Widget toggle(bool year) {
+      final value = year ? draft.year : draft.month;
+      final unit = year ? '年' : '月';
+      return TextButton(
+        onPressed: saving
+            ? null
+            : () => setState(() => yearOpen = yearOpen == year ? null : year),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: Text(value == null ? '全部$unit份' : '$value $unit')),
+            const SizedBox(width: 8),
+            Icon(
+              yearOpen == year
+                  ? FLucideIcons.chevronUp
+                  : FLucideIcons.chevronDown,
+              size: 16,
+            ),
+          ],
+        ),
+      );
+    }
+
+    final year = yearOpen == true;
+    final value = year ? draft.year : draft.month;
+    final choices = year ? years : months;
+    final unit = year ? '年' : '月';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(spacing: 16, children: [toggle(true), toggle(false)]),
+        if (yearOpen != null)
+          FilterChoices<int?>(
+            value: value,
+            options: [
+              (null, '全部$unit份'),
+              for (final entry in choices.entries)
+                if (int.tryParse(entry.key) != null)
+                  (int.parse(entry.key), '${int.parse(entry.key)} $unit'),
+              if (value != null && !choices.containsKey('$value'))
+                (value, '$value $unit'),
+            ],
+            onChanged: saving
+                ? null
+                : (v) => setState(() {
+                    draft = year
+                        ? draft.copyWith(year: v, clearYear: v == null)
+                        : draft.copyWith(month: v, clearMonth: v == null);
+                    yearOpen = null;
+                  }),
+          ),
+      ],
+    );
+  }
+
   Future<void> apply() async {
     setState(() => saving = true);
     try {
@@ -204,193 +280,111 @@ class _BrowseSheetState extends ConsumerState<_BrowseSheet> {
         singleGenre != null;
     return FilterPanel(
       busy: saving,
-      search: searchField(),
+      initialGroup: widget.initialGroup,
       onReset: () => setState(() {
         draft = BrowseFilter(zone: widget.zone, entity: draft.entity);
+        yearOpen = null;
         search.clear();
         keyword = '';
       }),
       onApply: valid ? apply : null,
-      body: (compact) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
+      groups: [
+        FilterGroup(
+          title: '资源',
+          child: Wrap(
             spacing: 8,
-            runSpacing: 4,
             children: [
-              if (draft.isActor) ...[
-                ContentTag(
-                  label: '全部',
-                  selected: draft.flags.isEmpty,
-                  onPressed: saving
-                      ? null
-                      : () => setState(() => draft = draft.copyWith(flags: [])),
-                ),
-                for (final entry
-                    in (widget.actorOptions?.flags ?? const <String, String>{})
-                        .entries)
-                  if (draft.allowedFlags.contains(entry.key) &&
-                      !(mergeSingle && entry.key == 's'))
-                    ContentTag(
-                      label: entry.value,
-                      selected: draft.flags.contains(entry.key),
-                      onPressed: saving
-                          ? null
-                          : () => setState(() {
-                              final flags = [...draft.flags];
-                              flags.contains(entry.key)
-                                  ? flags.remove(entry.key)
-                                  : flags.add(entry.key);
-                              draft = draft.copyWith(flags: flags);
-                            }),
-                    ),
-              ] else ...[
-                for (final magnet in [false, true])
+              for (final entry
+                  in (draft.isActor
+                          ? widget.actorOptions?.flags ??
+                                const <String, String>{}
+                          : BrowseFilter.flagLabels)
+                      .entries)
+                if (draft.allowedFlags.contains(entry.key) &&
+                    !(mergeSingle && entry.key == 's'))
                   ContentTag(
-                    label: magnet ? '已有磁力' : '全部影片',
-                    selected: draft.flags.contains('m') == magnet,
+                    label: entry.value,
+                    selected: draft.flags.contains(entry.key),
+                    trailingIcon: draft.flags.contains(entry.key)
+                        ? FLucideIcons.check
+                        : null,
                     onPressed: saving
                         ? null
-                        : () => setState(
-                            () => draft = draft.copyWith(
-                              flags: [
-                                ...draft.flags.where((f) => f != 'm'),
-                                if (magnet) 'm',
-                              ],
-                            ),
-                          ),
+                        : () => setState(() {
+                            final flags = [...draft.flags];
+                            if (!flags.remove(entry.key)) flags.add(entry.key);
+                            draft = draft.copyWith(flags: flags);
+                          }),
                   ),
-                for (final entry in BrowseFilter.flagLabels.entries)
-                  if (entry.key != 'm' &&
-                      draft.allowedFlags.contains(entry.key))
-                    ContentTag(
-                      label: entry.value,
-                      selected: draft.flags.contains(entry.key),
-                      onPressed: saving
-                          ? null
-                          : () => setState(() {
-                              final flags = [...draft.flags];
-                              flags.contains(entry.key)
-                                  ? flags.remove(entry.key)
-                                  : flags.add(entry.key);
-                              draft = draft.copyWith(flags: flags);
-                            }),
-                    ),
-              ],
             ],
           ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              if (draft.allowedSorts.length > 1)
-                AppMenuSelect<BrowseSort>(
-                  label: '排序',
-                  value: draft.sort,
-                  options: [
-                    for (final e in BrowseFilter.sortLabels.entries)
-                      if (draft.allowedSorts.contains(e.key))
-                        (
-                          e.key,
-                          switch (e.key) {
-                            BrowseSort.release => '最新发行',
-                            BrowseSort.oldest => '最早发行',
-                            BrowseSort.update => '磁力更新',
-                            BrowseSort.score => '评分',
-                            BrowseSort.hit => '热度',
-                            BrowseSort.wantWatch => '想看人数',
-                            BrowseSort.watched => '看过人数',
-                          },
-                        ),
-                  ],
-                  onChanged: (v) {
-                    if (!saving) {
-                      setState(() => draft = draft.copyWith(sort: v));
-                    }
-                  },
-                ),
-              if (draft.entity == null) ...[
-                AppMenuSelect<String>(
-                  label: '年份',
-                  value: draft.year?.toString() ?? '',
-                  options: [
-                    ('', '全部年份'),
-                    for (final e in years.entries) (e.key, '${e.value} 年'),
-                    if (draft.year != null &&
-                        !years.containsKey('${draft.year}'))
-                      ('${draft.year}', '${draft.year} 年'),
-                  ],
-                  onChanged: (v) {
-                    if (!saving) {
-                      setState(
-                        () => draft = draft.copyWith(
-                          year: int.tryParse(v),
-                          clearYear: v.isEmpty,
-                        ),
-                      );
-                    }
-                  },
-                ),
-                AppMenuSelect<String>(
-                  label: '月份',
-                  value: draft.month?.toString() ?? '',
-                  options: [
-                    ('', '全部月份'),
-                    for (final e in months.entries) (e.key, '${e.value} 月'),
-                    if (draft.month != null &&
-                        !months.containsKey('${draft.month}'))
-                      ('${draft.month}', '${draft.month} 月'),
-                  ],
-                  onChanged: (v) {
-                    if (!saving) {
-                      setState(
-                        () => draft = draft.copyWith(
-                          month: int.tryParse(v),
-                          clearMonth: v.isEmpty,
-                        ),
-                      );
-                    }
-                  },
-                ),
+        ),
+        if (draft.allowedSorts.length > 1)
+          FilterGroup(
+            title: '排序',
+            child: FilterChoices<BrowseSort>(
+              value: draft.sort,
+              options: [
+                for (final sort in draft.allowedSorts)
+                  (sort, BrowseFilter.sortLabels[sort]!),
               ],
-            ],
-          ),
-          if (!compact) ...[const SizedBox(height: 16), searchField()],
-          GenreFilterChoices(
-            scope: 'db:${draft.zone}',
-            directory: draft.isActor
-                ? widget.actorOptions?.genres ?? const []
-                : null,
-            tags: {
-              ...draft.tags,
-              if (mergeSingle && draft.flags.contains('s'))
-                '28': singleGenre.name,
-            },
-            keyword: keyword,
-            enabled: !saving,
-            onChanged: (tags) => setState(() {
-              draft = draft.copyWith(
-                tags: {
-                  for (final e in tags.entries)
-                    if (!mergeSingle || e.key != '28') e.key: e.value,
-                },
-                flags: mergeSingle
-                    ? [
-                        ...draft.flags.where((f) => f != 's'),
-                        if (tags.containsKey('28')) 's',
-                      ]
-                    : draft.flags,
-              );
-            }),
-          ),
-          if (!valid)
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: Text('账号状态已变化，请关闭后重试'),
+              onChanged: saving
+                  ? null
+                  : (v) => setState(() => draft = draft.copyWith(sort: v)),
             ),
-        ],
-      ),
+          ),
+        if (draft.entity == null)
+          FilterGroup(
+            title: '年月',
+            fullWidth: true,
+            child: dateOptions(years, months),
+          ),
+        FilterGroup(
+          title: '分类',
+          fullWidth: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilterSearch(
+                controller: search,
+                onChanged: (v) => setState(() => keyword = v),
+              ),
+              GenreFilterChoices(
+                scope: 'db:${draft.zone}',
+                directory: draft.isActor
+                    ? widget.actorOptions?.genres ?? const []
+                    : null,
+                tags: {
+                  ...draft.tags,
+                  if (mergeSingle && draft.flags.contains('s'))
+                    '28': singleGenre.name,
+                },
+                keyword: keyword,
+                enabled: !saving,
+                onChanged: (tags) => setState(() {
+                  draft = draft.copyWith(
+                    tags: {
+                      for (final e in tags.entries)
+                        if (!mergeSingle || e.key != '28') e.key: e.value,
+                    },
+                    flags: mergeSingle
+                        ? [
+                            ...draft.flags.where((f) => f != 's'),
+                            if (tags.containsKey('28')) 's',
+                          ]
+                        : draft.flags,
+                  );
+                }),
+              ),
+              if (!valid)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text('账号状态已变化，请关闭后重试'),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

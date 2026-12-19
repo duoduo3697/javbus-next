@@ -14,7 +14,21 @@ Future<void> matchLocalVideos({
 }) async {
   final checked = <String, CatalogItem?>{}, restored = <String>{};
   var failed = false;
-  for (final video in [...media.videos]) {
+  final pending = Map<LocalVideo, CatalogItem>.identity();
+  final elapsed = Stopwatch()..start();
+  Future<void> flush() async {
+    if (pending.isEmpty) return;
+    await media.applyMatches(owner, pending, isCurrent: isCurrent);
+    pending.clear();
+    elapsed.reset();
+  }
+
+  // Bound pending work and checkpoint slow network scans without a timer.
+  for (final video in media.videos) {
+    if (pending.isNotEmpty &&
+        (pending.length >= 64 || elapsed.elapsed.inSeconds >= 2)) {
+      await flush();
+    }
     if (!isCurrent()) return;
     final binding = video.bindings[owner];
     if (binding != null) {
@@ -33,13 +47,7 @@ Future<void> matchLocalVideos({
           if (item != null &&
               item.id == binding &&
               localMovieSource(item) != null) {
-            await media.bind(
-              video.id,
-              owner,
-              binding,
-              summary: item,
-              isCurrent: isCurrent,
-            );
+            pending[video] = item;
           }
         } on CatalogFailure {
           failed = true;
@@ -47,8 +55,10 @@ Future<void> matchLocalVideos({
       }
       continue;
     }
-    if (!video.available || video.codes.length != 1) continue;
-    final code = video.codes.single;
+    if (!video.available) continue;
+    final codes = video.codes;
+    if (codes.length != 1) continue;
+    final code = codes.single;
     if (!checked.containsKey(code)) {
       checked[code] = null;
       try {
@@ -102,14 +112,9 @@ Future<void> matchLocalVideos({
     }
     if (checked[code] case final CatalogItem item?) {
       if (!isCurrent()) return;
-      await media.bind(
-        video.id,
-        owner,
-        item.id,
-        summary: item,
-        isCurrent: isCurrent,
-      );
+      pending[video] = item;
     }
   }
+  await flush();
   if (failed) throw const CatalogFailure('部分影片匹配未完成，请重试或手动确认');
 }

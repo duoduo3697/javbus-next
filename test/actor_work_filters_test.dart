@@ -195,7 +195,7 @@ void main() {
       await tap(tester, find.widgetWithText(ContentTag, '含磁链'));
       await tap(tester, find.widgetWithText(ContentTag, '虚构分类'));
       await tap(tester, find.widgetWithText(ContentTag, '单体作品'));
-      await tap(tester, find.text('最新发行'));
+      expect(find.widgetWithText(ContentTag, '发行日期从新到旧'), findsOneWidget);
       await tap(tester, find.text('想看人数'));
       await tap(tester, find.text('应用'));
       final after = BrowseFilter.parse(

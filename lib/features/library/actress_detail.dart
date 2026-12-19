@@ -13,7 +13,7 @@ import '../javdb/browse_filter.dart';
 import '../javdb/browse_page.dart';
 import '../../shared/widgets/filter_summary.dart';
 import '../../shared/widgets/filter_panel.dart';
-import '../../shared/widgets/content_tag.dart';
+
 import '../../shared/widgets/app_feedback.dart';
 import '../../shared/widgets/favorite_icon.dart';
 
@@ -75,7 +75,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
       if (ref.read(movieRangeProvider) == MovieRange.magnet) 'm',
     ],
   );
-  Future<void> edit() async {
+  Future<void> edit([String? group]) async {
     if (!dbActor) {
       await editRange();
       return;
@@ -83,6 +83,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
     final result = await editBrowseFilters(
       context,
       currentFilter(),
+      initialGroup: group,
       actorOptions: widget.item.actressInfo?.workOptions,
       onApply: (value) async {
         if (!mounted || ticket != sessionTicket()) {
@@ -139,17 +140,13 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
     var draft = ref.read(rangeProvider);
     var busy = false;
     final provider = rangeProvider;
-    await showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: context.theme.colors.background,
-      constraints: const BoxConstraints(maxWidth: 560),
+    await showFilterPanel<void>(
+      context,
+      simple: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (_, update) => FilterPanel(
           busy: busy,
+          title: '资源',
           onReset: () => update(() => draft = MovieRange.all),
           onApply: () async {
             update(() => busy = true);
@@ -161,20 +158,18 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
               if (sheetContext.mounted) update(() => busy = false);
             }
           },
-          body: (_) => Padding(
-            padding: const EdgeInsets.only(top: 20),
-            child: Wrap(
-              spacing: 8,
-              children: [
-                for (final value in MovieRange.values)
-                  ContentTag(
-                    label: value == MovieRange.all ? '全部影片' : '已有磁力',
-                    selected: draft == value,
-                    onPressed: busy ? null : () => update(() => draft = value),
-                  ),
-              ],
+          groups: [
+            FilterGroup(
+              child: FilterChoices<MovieRange>(
+                value: draft,
+                options: const [
+                  (MovieRange.all, '全部影片'),
+                  (MovieRange.magnet, '已有磁力'),
+                ],
+                onChanged: busy ? null : (value) => update(() => draft = value),
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -275,18 +270,14 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                   emptyMessage: '暂时没有可见作品',
                   movieControls: filter != null
                       ? FilterSummary(
-                          onEdit: edit,
-                          conditions: [
-                            for (final label in filter.conditionsWithFlags(
-                              item.actressInfo?.workOptions?.flags ??
-                                  BrowseFilter.actorFlagLabels,
-                            ))
-                              (label: label, onPressed: edit),
-                          ],
+                          conditions: browseSummary(
+                            filter,
+                            edit,
+                            actorOptions: item.actressInfo?.workOptions,
+                          ),
                           onReset: reset,
                         )
                       : FilterSummary(
-                          onEdit: edit,
                           conditions: [
                             if (ref.watch(rangeProvider) == MovieRange.magnet)
                               (label: '已有磁力', onPressed: edit),

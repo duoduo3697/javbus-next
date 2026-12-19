@@ -41,13 +41,12 @@ class _FilterSummaryState extends State<FilterSummary> {
   @override
   Widget build(BuildContext context) {
     if (widget.conditions.isEmpty) return const SizedBox.shrink();
-    final labels = <String>{};
-    final unique = widget.conditions.where((c) => labels.add(c.label)).toList();
+
     final conditions = widget.onEdit == null
-        ? unique
+        ? widget.conditions
         : [
             (
-              label: unique.map((c) => c.label).join(' · '),
+              label: widget.conditions.map((c) => c.label).join(' · '),
               onPressed: widget.onEdit!,
             ),
           ];

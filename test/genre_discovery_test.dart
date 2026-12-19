@@ -148,7 +148,7 @@ void main() {
       await tap(tester, find.widgetWithText(ContentTag, '日常'));
       await tap(tester, find.byTooltip('关闭筛选'));
       expect(find.text('剧情'), findsOneWidget);
-      expect(find.text('剧情 · 日常'), findsNothing);
+      expect(find.text('剧情、日常'), findsNothing);
       await tap(tester, find.text('剧情'));
       await tap(tester, find.widgetWithText(ContentTag, '日常'));
       await tester.enterText(find.byType(TextField), '不存在');
@@ -156,7 +156,7 @@ void main() {
       expect(find.text('已选'), findsOneWidget);
       expect(find.widgetWithText(ContentTag, '日常'), findsOneWidget);
       await tap(tester, find.text('应用'));
-      expect(find.text('剧情 · 日常'), findsOneWidget);
+      expect(find.text('剧情、日常'), findsOneWidget);
       final container = ProviderScope.containerOf(
         tester.element(find.byType(ContentFeed)),
       );
@@ -174,7 +174,7 @@ void main() {
       );
       await tap(tester, find.byType(ItemCard).first);
       await tap(tester, find.byType(BackButton));
-      expect(find.text('剧情 · 日常'), findsOneWidget);
+      expect(find.text('剧情、日常'), findsOneWidget);
       await tap(tester, find.text('重置'));
       expect(find.text('全部影片'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -231,7 +231,7 @@ void main() {
         expect(last.uri.queryParameters['filter_by'], '$zone:t::42,43:::');
         expect(last.uri.queryParameters['page'], '2');
         expect(base.queries, isEmpty);
-        await tap(tester, find.text('虚构标签 · 虚构标签二'));
+        await tap(tester, find.text('虚构标签、虚构标签二'));
         final before = f.site.adapter.calls.length;
         await tester.runAsync(f.session.logout);
         await settle(tester);

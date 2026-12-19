@@ -354,7 +354,7 @@ void main() {
       await mount(tester, repo, scale: 1.6);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -1900));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('全部'));
+      await tester.ensureVisible(find.widgetWithText(TextButton, '高清'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, '高清'));
       await tester.pumpAndSettle();
@@ -372,8 +372,8 @@ void main() {
       expect(find.text('2 / 4 项'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('仅字幕'), 100);
       expect(find.text('仅字幕'), findsOneWidget);
-      await tester.ensureVisible(find.text('全部'));
-      await tester.tap(find.text('全部'));
+      await tester.ensureVisible(find.text('重置'));
+      await tester.tap(find.text('重置'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('文件名含高清字幕但无标签'), 100);
       expect(find.text('文件名含高清字幕但无标签'), findsOneWidget);

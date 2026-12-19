@@ -7,7 +7,7 @@ import 'package:jnext/features/local_media/local_media_repository.dart';
 import 'package:jnext/shared/data/catalog.dart';
 
 import 'local_media_test.dart'
-    show MediaPlatformFixture, root, video, other, movie;
+    show TestMediaBindings, MediaPlatformFixture, root, video, other, movie;
 import 'support.dart';
 import 'unified_search_test.dart' show film, SearchLanes;
 
@@ -58,7 +58,73 @@ class BoundSummaryCatalog extends TestCatalogRepository {
   }
 }
 
+class _CountingStore extends MemoryStore {
+  int writes = 0;
+  @override
+  Future<void> writeRecord(String key, String? data) {
+    if (key == 'local-media/index-v1') writes++;
+    return super.writeRecord(key, data);
+  }
+}
+
 void main() {
+  test('matching many segments batches durable index writes', () async {
+    final store = _CountingStore();
+    final media = await indexed([
+      for (var i = 0; i < 200; i++) file('DEMO-123.mp4', 'file$i'),
+    ], store);
+    store.writes = 0;
+    final catalog = SearchLanes(
+      (q, p, u) async => q.filter == null
+          ? const ContentPage([movie], null)
+          : const ContentPage([], null),
+    );
+    await match(media, catalog);
+    expect(catalog.calls, hasLength(3));
+    expect(store.writes, lessThanOrEqualTo(5));
+    final reloaded = LocalMediaRepository(store, media.platform);
+    await reloaded.load();
+    expect(reloaded.forMovie(owner, movie.id), hasLength(200));
+    expect(reloaded.matches[owner]!.keys, [movie.id]);
+  });
+
+  test(
+    'manual corrections and removed files win over pending matches',
+    () async {
+      final media = await indexed([video, other]);
+      final result = Completer<ContentPage>();
+      final catalog = SearchLanes(
+        (q, p, u) async => q.filter == null
+            ? await result.future
+            : const ContentPage([], null),
+      );
+      final pending = match(media, catalog);
+      await media.bind(video.id, owner, 'javbus:movie:TEST-222');
+      result.complete(const ContentPage([movie], null));
+      await pending;
+      expect(media.videos.first.bindings[owner], 'javbus:movie:TEST-222');
+      expect(media.videos.last.bindings[owner], movie.id);
+      final stale = media.videos.last;
+      await media.remove(root);
+      await media.applyMatches(owner, {stale: movie}, isCurrent: () => true);
+      expect(media.videos, isEmpty);
+      expect(media.matches, isEmpty);
+    },
+  );
+
+  test('a later failed lookup still saves earlier complete matches', () async {
+    final media = await indexed([video, file('TEST-456.mp4', 'two')]);
+    final catalog = SearchLanes((q, p, u) async {
+      if (q.keyword == 'TEST-456') throw const CatalogFailure('offline');
+      return q.filter == null
+          ? const ContentPage([movie], null)
+          : const ContentPage([], null);
+    });
+    await expectLater(match(media, catalog), throwsA(isA<CatalogFailure>()));
+    expect(media.videos.first.bindings[owner], movie.id);
+    expect(media.videos.last.bindings, isEmpty);
+  });
+
   test('anime alphabetic codes are local-only candidates; metadata determines category', () {
     expect(localMovieCodes('QNB_M174.mp4', ''), {'QNB-M174'});
     expect(localMovieCodes('1080p.HEVC-H265.mp4', ''), isEmpty);

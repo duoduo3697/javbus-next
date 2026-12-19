@@ -27,6 +27,7 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   final DiskCache? cache;
   final Future<void> Function(JavbusPage)? observePage;
   String get _owner => client.accountOwner ?? 'public';
+  (String, int) get _session => (_owner, client.sessionRevision);
   final Map<String, CatalogItem> _recent = {};
 
   @override
@@ -38,10 +39,9 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
             CacheSnapshots.decodeGenre(g as Map<String, dynamic>),
         ],
       ) ??
-      await refreshGenres();
+      await _refreshGenres();
 
-  @override
-  Future<List<CatalogGenre>> refreshGenres() async {
+  Future<List<CatalogGenre>> _refreshGenres() async {
     final generation = cache?.generation;
     final result = JavbusParser.genres(
       await client.get(Uri.parse('$javbusOrigin/genre')),
@@ -57,10 +57,14 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
     FeedQuery query,
     int page, {
     Uri? pageUrl,
-  }) async => cache?.decode(
-    feedCacheKey(_owner, query, page, pageUrl),
-    CacheSnapshots.decodePage,
-  );
+  }) async {
+    final session = _session;
+    final saved = await cache?.decode(
+      feedCacheKey(_owner, query, page, pageUrl),
+      CacheSnapshots.decodePage,
+    );
+    return session == _session ? saved : null;
+  }
 
   @override
   Future<List<MovieResource>> fetchResources(CatalogItem movie) async {
@@ -293,13 +297,20 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
     final selected = ids.toList();
     if (selected.isEmpty) return [];
-    // One local read for a large collection, with no network or per-row SQLite calls.
-    final saved = selected.any(isRemoteContentId)
-        ? await store.records('catalog-summary/')
-        : <String, String>{};
+    final session = _session;
+    final recentItems = {for (final id in selected) id: ?find(id)};
+    final missing = [
+      for (final id in selected)
+        if (isRemoteContentId(id) && !recentItems.containsKey(id))
+          'catalog-summary/$id',
+    ];
+    final saved = missing.isEmpty
+        ? const <String, String>{}
+        : await store.readRecords(missing);
+    if (session != _session) return [];
     final result = <CatalogItem>[];
     for (final id in selected) {
-      final recent = find(id);
+      final recent = recentItems[id];
       if (recent != null) {
         result.add(recent);
         continue;

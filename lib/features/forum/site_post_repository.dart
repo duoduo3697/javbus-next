@@ -354,8 +354,7 @@ class SitePostRepository {
     account.auth.check(f.revision);
     final owner = account.auth.user!.owner;
     if (f.used || f.owner != owner) throw const CatalogFailure('发帖表单已失效，请重新读取');
-    if ((await store.records(pendingKey(owner)))
-        .containsKey(pendingKey(owner))) {
+    if (await store.readRecord(pendingKey(owner)) != null) {
       throw const SiteMutationFailure(
         '上次提交结果待核对，请先查看我的主题或站内草稿',
         uncertain: true,

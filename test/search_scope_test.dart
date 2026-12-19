@@ -1,3 +1,4 @@
+import 'package:jnext/shared/widgets/filter_panel.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -25,11 +26,11 @@ class SearchCatalog extends TestCatalogRepository {
 Future<void> select(WidgetTester tester, String label) async {
   await tester.tap(find.byTooltip('选择搜索范围'));
   await tester.pumpAndSettle();
-  expect(find.byType(AppMenuList<SearchScope>), findsOneWidget);
+  expect(find.byType(FilterChoices<SearchScope>), findsOneWidget);
   final trigger = tester.getRect(find.byType(AppMenuSelect<SearchScope>));
-  final popup = tester.getRect(find.byKey(const ValueKey('app-menu-surface')));
-  expect(popup.width, closeTo(trigger.width, .01));
-  expect(popup.left, closeTo(trigger.left, .01));
+  expect(find.byType(FilterPanel), findsOneWidget);
+  expect(find.text('应用'), findsNothing);
+  expect(find.text('重置'), findsNothing);
   expect(
     trigger.left,
     closeTo(tester.getRect(find.byType(FTextField)).left, .01),
@@ -40,14 +41,14 @@ Future<void> select(WidgetTester tester, String label) async {
   );
   expect(
     find.descendant(
-      of: find.byType(AppMenuList<SearchScope>),
+      of: find.byType(FilterChoices<SearchScope>),
       matching: find.byIcon(FLucideIcons.check),
     ),
     findsNothing,
   );
   await tester.tap(
     find.descendant(
-      of: find.byType(AppMenuList<SearchScope>),
+      of: find.byType(FilterChoices<SearchScope>),
       matching: find.text(label),
     ),
   );
@@ -201,7 +202,7 @@ void main() {
           expect(tester.takeException(), isNull);
           await tester.tap(
             find.descendant(
-              of: find.byType(AppMenuList<SearchScope>),
+              of: find.byType(FilterChoices<SearchScope>),
               matching: find.text('论坛'),
             ),
           );

@@ -42,7 +42,9 @@ class ContentTag extends StatelessWidget {
          _ => ContentTagTone.neutral,
        },
        soft = true,
-       trailingIcon = null,
+       trailingIcon = selected == true && onPressed != null
+           ? FLucideIcons.check
+           : null,
        onDeleted = null,
        enabled = true,
        reserveDeleteSpace = false,
@@ -175,6 +177,10 @@ class ContentTag extends StatelessWidget {
                     color: selected == true ? ink : colors.mutedForeground,
                   ),
                 ),
+                if (trailingIcon != null) ...[
+                  const SizedBox(width: 6),
+                  Icon(trailingIcon, size: 12, color: colors.mutedForeground),
+                ],
               ],
             )
           : trailingIcon == null

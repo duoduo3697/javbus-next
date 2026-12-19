@@ -150,6 +150,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     if (!widget.fc2Only)
                       AppMenuSelect<SearchScope>(
                         label: '选择搜索范围',
+                        filterTitle: '来源',
                         value: scope,
                         outlined: false,
                         options: [
@@ -218,6 +219,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           if (extra && !widget.fc2Only)
                             AppMenuSelect<MovieSearchType>(
                               label: '影片范围',
+                              filterTitle: '影片类型',
                               value: selectedType,
                               outlined: false,
                               options: [

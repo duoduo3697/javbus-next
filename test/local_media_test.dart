@@ -12,6 +12,11 @@ import 'package:jnext/features/auth/auth_repository.dart';
 import 'package:jnext/features/auth/auth_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+extension TestMediaBindings on LocalMediaRepository {
+  List<LocalVideo> forMovie(String owner, String movie) =>
+      videos.where((v) => v.bindings[owner] == movie).toList();
+}
+
 class ExistingSessionFixture extends AuthRepository {
   ExistingSessionFixture() : super(store: MemorySession());
   int verifications = 0;

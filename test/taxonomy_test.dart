@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:jnext/features/library/genre_controller.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jnext/features/library/genre_picker.dart';
+import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/features/library/javbus_parser.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/shared/data/catalog.dart';
@@ -229,24 +231,33 @@ void main() {
     repo.client.close();
     reopened.client.close();
   });
-  test('genre refresh discards stale responses, keeps data on failure and is safe after disposal', () async {
+  test('live genre provider ignores late results and retains data on refresh failure', () async {
     final repo = ControlledGenres();
-    final state = GenreController(repo);
-    final old = state.refresh();
-    final latest = state.refresh();
-    repo.calls[1].complete([const CatalogGenre(id: 'new', name: '新目录')]);
+    final container = ProviderContainer(
+      overrides: [catalogProvider.overrideWithValue(repo)],
+    );
+    final provider = genreDirectoryProvider('bus');
+    container.listen(provider, (_, _) {});
+    final old = repo.calls.single;
+    final latest = container.refresh(provider.future);
+    repo.calls.last.complete([const CatalogGenre(id: 'new', name: '新目录')]);
     await latest;
-    repo.calls[0].complete([const CatalogGenre(id: 'old', name: '旧目录')]);
-    await old;
-    expect(state.items.single.id, 'new');
-    final failed = state.refresh();
-    repo.calls[2].completeError(const CatalogFailure('断网'));
-    await failed;
-    expect(state.items.single.id, 'new');
-    expect(state.error, isA<CatalogFailure>());
-    final disposed = state.refresh();
-    state.dispose();
-    repo.calls[3].complete([]);
-    await disposed;
+    old.complete([const CatalogGenre(id: 'old', name: '旧目录')]);
+    await container.pump();
+    expect(container.read(provider).requireValue.single.id, 'new');
+
+    final failed = container.refresh(provider.future);
+    repo.calls.last.completeError(const CatalogFailure('断网'));
+    await expectLater(failed, throwsA(isA<CatalogFailure>()));
+    expect(container.read(provider).value!.single.id, 'new');
+    expect(container.read(provider).hasError, isTrue);
+
+    container.invalidate(provider);
+    await container.pump();
+    final disposed = repo.calls.last;
+    expect(disposed.isCompleted, isFalse);
+    container.dispose();
+    disposed.complete([]);
+    await Future<void>.delayed(Duration.zero);
   });
 }

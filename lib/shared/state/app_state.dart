@@ -294,8 +294,7 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
           await recordFavoriteAction(store, requestedOwner, id, selected);
         }
         final key = 'favorite-order/$requestedOwner/${kind.name}';
-        final recent =
-            (await store.records(key))[key]?.split('\n') ?? <String>[];
+        final recent = (await store.readRecord(key))?.split('\n') ?? <String>[];
         recent.remove(id);
         if (selected) recent.insert(0, id);
         // Retain compatibility with the site's historical sequence.

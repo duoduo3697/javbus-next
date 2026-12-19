@@ -440,7 +440,7 @@ class LocalMediaRepository extends ChangeNotifier {
     throw e;
   });
   Future<void> _load() async {
-    final data = (await store.records(_key))[_key];
+    final data = await store.readRecord(_key);
     if (data != null) {
       final map = jsonDecode(data) as Map<String, dynamic>;
       directories = (map['directories'] as List)
@@ -507,9 +507,7 @@ class LocalMediaRepository extends ChangeNotifier {
       }
       filmGroups = _normalizeGroups(groups, videos);
     }
-    recent.value = LocalResume.decode(
-      (await store.records(_recentKey))[_recentKey],
-    );
+    recent.value = LocalResume.decode(await store.readRecord(_recentKey));
     loaded = true;
     _changed();
   }
@@ -720,6 +718,38 @@ class LocalMediaRepository extends ChangeNotifier {
     ]);
   });
 
+  /// Only apply results for the exact file objects scanned. A rescan, manual
+  /// correction or removal replaces them while the network request is pending.
+  Future<void> applyMatches(
+    String owner,
+    Map<LocalVideo, CatalogItem> pending, {
+    required bool Function() isCurrent,
+  }) => _write(() async {
+    await load();
+    if (!isCurrent() || _disposed) return;
+    if (!_validOwner(owner)) throw ArgumentError('无效的账号');
+    final files = videos.toList();
+    final summaries = <String, CatalogItem>{};
+    for (final (index, video) in videos.indexed) {
+      final item = pending[video];
+      if (item == null) continue;
+      if (item.kind != ContentKind.movie || !_validBinding(owner, item.id)) {
+        throw ArgumentError('无效的影片关联');
+      }
+      summaries.putIfAbsent(item.id, () => _summary(item));
+      files[index] = video.copy(bindings: {...video.bindings, owner: item.id});
+    }
+    if (summaries.isEmpty) return;
+    await _save(
+      directories,
+      files,
+      profiles: {
+        ...matches,
+        owner: {...?matches[owner], ...summaries},
+      },
+    );
+  });
+
   Future<void> bind(
     String id,
     String owner,
@@ -772,12 +802,8 @@ class LocalMediaRepository extends ChangeNotifier {
     releaseDate: item.releaseDate,
     resourceTags: item.resourceTags,
   );
-  List<LocalVideo> forMovie(String owner, String movie) =>
-      videos.where((v) => v.bindings[owner] == movie).toList();
   Future<Duration> position(LocalVideo video) async {
-    final value = (await store.records(
-      'local-media/progress/',
-    ))['local-media/progress/${video.id}'];
+    final value = await store.readRecord('local-media/progress/${video.id}');
     return Duration(milliseconds: int.tryParse(value ?? '') ?? 0);
   }
 

@@ -5,7 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_feedback.dart';
-import '../../shared/widgets/content_tag.dart';
+import '../../shared/widgets/filter_panel.dart';
+import '../../shared/widgets/filter_summary.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/movie_cards.dart';
 import '../../shared/widgets/scroll_to_top.dart';
@@ -50,19 +51,16 @@ class ActorBrowseFilterButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
     tooltip: '切换演员浏览方式',
-    onPressed: () => showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: context.theme.colors.background,
-      constraints: const BoxConstraints(maxWidth: 560),
-      builder: (_) => const _ActorBrowseSheet(),
-    ),
+    onPressed: () => _editMode(context),
     icon: const Icon(FLucideIcons.slidersHorizontal),
   );
 }
+
+Future<void> _editMode(BuildContext context) => showFilterPanel<void>(
+  context,
+  simple: true,
+  builder: (_) => const _ActorBrowseSheet(),
+);
 
 class _ActorBrowseSheet extends ConsumerStatefulWidget {
   const _ActorBrowseSheet();
@@ -80,97 +78,38 @@ class _ActorBrowseSheetState extends ConsumerState<_ActorBrowseSheet> {
   @override
   Widget build(BuildContext context) {
     ref.watch(supplementStatusProvider);
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * .8,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '浏览方式',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭演员筛选',
-                    onPressed: saving ? null : () => Navigator.pop(context),
-                    icon: const Icon(FLucideIcons.x),
-                  ),
-                ],
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final mode in ActorBrowseMode.values)
-                        ContentTag(
-                          label: mode.label,
-                          selected: draft == mode,
-                          onPressed: saving || !valid
-                              ? null
-                              : () => setState(() => draft = mode),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  FButton(
-                    variant: .outline,
-                    onPress: saving || !valid
-                        ? null
-                        : () => setState(
-                            () => draft = ActorBrowseMode.recommendations,
-                          ),
-                    child: const Text('重置'),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FButton(
-                      onPress: saving || !valid
-                          ? null
-                          : () async {
-                              setState(() => saving = true);
-                              try {
-                                await ref
-                                    .read(actorBrowseModeProvider.notifier)
-                                    .select(draft);
-                                if (context.mounted && valid) {
-                                  Navigator.pop(context);
-                                }
-                              } catch (_) {
-                                if (context.mounted) {
-                                  showAppFeedback(context, '浏览方式未保存，请重试');
-                                }
-                              } finally {
-                                if (mounted) setState(() => saving = false);
-                              }
-                            },
-                      child: Text(saving ? '正在保存…' : '应用'),
-                    ),
-                  ),
-                ],
-              ),
+    return FilterPanel(
+      title: '浏览方式',
+      busy: saving,
+      groups: [
+        FilterGroup(
+          child: FilterChoices<ActorBrowseMode>(
+            value: draft,
+            options: [
+              for (final mode in ActorBrowseMode.values) (mode, mode.label),
             ],
+            onChanged: saving || !valid
+                ? null
+                : (mode) => setState(() => draft = mode),
           ),
         ),
-      ),
+      ],
+      onReset: valid
+          ? () => setState(() => draft = ActorBrowseMode.recommendations)
+          : null,
+      onApply: !valid
+          ? null
+          : () async {
+              setState(() => saving = true);
+              try {
+                await ref.read(actorBrowseModeProvider.notifier).select(draft);
+                if (context.mounted && valid) Navigator.pop(context);
+              } catch (_) {
+                if (context.mounted) showAppFeedback(context, '浏览方式未保存，请重试');
+              } finally {
+                if (mounted) setState(() => saving = false);
+              }
+            },
     );
   }
 }
@@ -189,11 +128,18 @@ class ActorBrowsePage extends ConsumerWidget {
 }
 
 class _ActorDirectory extends StatelessWidget {
-  const _ActorDirectory();
+  const _ActorDirectory({this.filtered = false});
+  final bool filtered;
   @override
-  Widget build(BuildContext context) => const ContentFeed(
-    key: PageStorageKey('actresses'),
-    query: FeedQuery(ContentKind.actress),
+  Widget build(BuildContext context) => ContentFeed(
+    key: const PageStorageKey('actresses'),
+    query: const FeedQuery(ContentKind.actress),
+    headerSlivers: [
+      if (filtered)
+        const SliverToBoxAdapter(
+          child: _ActorSummary(ActorBrowseMode.directory),
+        ),
+    ],
     emptyMessage: '暂时没有演员资料',
   );
 }
@@ -223,12 +169,36 @@ class _ActorBrowseBodyState extends ConsumerState<_ActorBrowseBody>
             child: !visited.contains(value)
                 ? const SizedBox.shrink()
                 : value == ActorBrowseMode.directory
-                ? const _ActorDirectory()
+                ? const _ActorDirectory(filtered: true)
                 : ActorBrowsePanel(mode: value),
           ),
       ],
     );
   }
+}
+
+class _ActorSummary extends ConsumerWidget {
+  const _ActorSummary(this.mode, {this.total});
+  final ActorBrowseMode mode;
+  final int? total;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => FilterSummary(
+    conditions: [
+      (
+        label: total == null ? mode.label : '${mode.label} · $total 位',
+        onPressed: () => _editMode(context),
+      ),
+    ],
+    onReset: () async {
+      try {
+        await ref
+            .read(actorBrowseModeProvider.notifier)
+            .select(ActorBrowseMode.recommendations);
+      } catch (_) {
+        if (context.mounted) showAppFeedback(context, '浏览方式未保存，请重试');
+      }
+    },
+  );
 }
 
 class ActorBrowsePanel extends ConsumerStatefulWidget {
@@ -364,9 +334,11 @@ class _ActorBrowsePanelState extends ConsumerState<ActorBrowsePanel> {
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
                 if (monthly)
-                  header(
-                    '演员月榜',
-                    trailing: data == null ? null : count(data.monthly.length),
+                  SliverToBoxAdapter(
+                    child: _ActorSummary(
+                      widget.mode,
+                      total: data?.monthly.length,
+                    ),
                   ),
                 if (data != null)
                   if (monthly)
