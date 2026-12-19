@@ -718,6 +718,38 @@ class LocalMediaRepository extends ChangeNotifier {
     ]);
   });
 
+  /// Only apply results for the exact file objects scanned. A rescan, manual
+  /// correction or removal replaces them while the network request is pending.
+  Future<void> applyMatches(
+    String owner,
+    Map<LocalVideo, CatalogItem> pending, {
+    required bool Function() isCurrent,
+  }) => _write(() async {
+    await load();
+    if (!isCurrent() || _disposed) return;
+    if (!_validOwner(owner)) throw ArgumentError('无效的账号');
+    final files = videos.toList();
+    final summaries = <String, CatalogItem>{};
+    for (final (index, video) in videos.indexed) {
+      final item = pending[video];
+      if (item == null) continue;
+      if (item.kind != ContentKind.movie || !_validBinding(owner, item.id)) {
+        throw ArgumentError('无效的影片关联');
+      }
+      summaries.putIfAbsent(item.id, () => _summary(item));
+      files[index] = video.copy(bindings: {...video.bindings, owner: item.id});
+    }
+    if (summaries.isEmpty) return;
+    await _save(
+      directories,
+      files,
+      profiles: {
+        ...matches,
+        owner: {...?matches[owner], ...summaries},
+      },
+    );
+  });
+
   Future<void> bind(
     String id,
     String owner,
