@@ -18,6 +18,7 @@ import '../features/forum/site_post_repository.dart';
 import '../features/forum/site_post_composer.dart';
 import '../shared/data/forum_models.dart';
 import '../features/library/library_page.dart';
+import '../features/library/genre_movies_page.dart';
 import '../features/library/detail_page.dart';
 import '../features/profile/profile_page.dart';
 import '../features/profile/favorites_page.dart';
@@ -35,6 +36,7 @@ import '../features/search/search_page.dart';
 import '../shared/state/app_state.dart';
 import '../shared/widgets/content_widgets.dart';
 import 'theme.dart';
+import 'scroll_behavior.dart';
 import '../features/javdb/supplement_page.dart';
 
 class JNextApp extends ConsumerStatefulWidget {
@@ -166,7 +168,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       ),
       GoRoute(
         path: '/genre/:name',
-        builder: (_, state) => MovieCollectionPage(
+        builder: (_, state) => GenreMoviesPage(
           filter: state.pathParameters['name']!,
           title: state.uri.queryParameters['title'],
         ),
@@ -251,6 +253,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
     ref.watch(loginFavoriteSyncProvider);
     return MaterialApp.router(
       title: 'JNext',
+      scrollBehavior: appScrollBehavior,
       scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,
       routerConfig: router,

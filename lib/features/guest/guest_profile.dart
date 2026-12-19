@@ -15,7 +15,17 @@ class _GuestSaved extends StatelessWidget {
             _ => '收藏',
           },
           actions: [
-            if (kind == 'history')
+            if (kind == 'history') ...[
+              TextButton(
+                onPressed: library.history.isEmpty
+                    ? null
+                    : () => Navigator.of(context, rootNavigator: true).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => _GuestHistorySelectionPage(library),
+                        ),
+                      ),
+                child: const Text('管理'),
+              ),
               IconButton(
                 tooltip: '清空历史',
                 icon: const Icon(FLucideIcons.trash2),
@@ -34,6 +44,7 @@ class _GuestSaved extends StatelessWidget {
                   }
                 },
               ),
+            ],
           ],
           child: _libraryBody(library, (catalog) {
             final films = kind == 'history'
@@ -57,7 +68,7 @@ class _GuestSaved extends StatelessWidget {
                     'ratings' => '还没有评分',
                     'notes' => '还没有观影笔记',
                     'history' => '还没有浏览历史',
-                    _ => '还没有收藏，去看看喜欢的电影吧',
+                    _ => '还没有收藏',
                   },
                 ),
               );
@@ -79,7 +90,7 @@ class _GuestSaved extends StatelessWidget {
                     title: Text(f.title),
                     subtitle: Text(
                       kind == 'ratings'
-                          ? '${e.rating} 星 · 我的评分'
+                          ? '${e.rating} 星'
                           : kind == 'notes'
                           ? e.note
                           : '${f.year} · ${f.genres.firstOrNull ?? '电影'}',
@@ -254,22 +265,7 @@ class _GuestMeState extends ConsumerState<_GuestMe>
                     color: context.theme.colors.mutedForeground,
                   ),
                   const SizedBox(width: 16),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '我的影册',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        SizedBox(height: 6),
-                        Text('记录自己的观影时光'),
-                      ],
-                    ),
-                  ),
+                  const Spacer(),
                   FButton(
                     variant: .outline,
                     onPress: () => context.push('/me/login'),
@@ -342,7 +338,7 @@ class _GuestMeState extends ConsumerState<_GuestMe>
                 ],
               ),
               Text(
-                '保存在本机',
+                '收藏、评分和笔记仅保存在本机，不会发布到网站',
                 style: TextStyle(
                   fontSize: 12,
                   color: context.theme.colors.mutedForeground,
@@ -352,7 +348,7 @@ class _GuestMeState extends ConsumerState<_GuestMe>
               if (library.history.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
-                  child: StatusView(message: '还没有观影记录\n从喜欢的电影开始'),
+                  child: StatusView(message: '还没有观影记录'),
                 ),
               _setting(
                 context,
@@ -485,5 +481,135 @@ class _GuestData extends StatelessWidget {
         ),
       ],
     ),
+  );
+}
+
+class _GuestHistorySelectionPage extends StatefulWidget {
+  const _GuestHistorySelectionPage(this.library);
+  final GuestLibrary library;
+  @override
+  State<_GuestHistorySelectionPage> createState() =>
+      _GuestHistorySelectionPageState();
+}
+
+class _GuestHistorySelectionPageState
+    extends State<_GuestHistorySelectionPage> {
+  final selected = <String>{};
+  bool busy = false;
+  Future<void> remove() async {
+    final targets = widget.library.history.where(selected.contains).toList();
+    if (targets.isEmpty || busy) return;
+    if (!await confirm(
+      context,
+      '移除 ${targets.length} 条历史？',
+      '仅移除选中的访客影视历史，收藏、评分和笔记保留。',
+      action: '移除',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => busy = true);
+    var done = 0;
+    try {
+      for (final id in targets) {
+        await widget.library.removeHistory(id: id);
+        selected.remove(id);
+        done++;
+      }
+    } catch (_) {
+      if (mounted) {
+        inform(context, done == 0 ? '移除未完成，请重试' : '已移除 $done 条，剩余记录保留，请重试');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.library,
+    builder: (context, _) {
+      final catalog = widget.library.catalog;
+      final films = catalog == null
+          ? <GuestFilm>[]
+          : widget.library.history
+                .map(catalog.film)
+                .whereType<GuestFilm>()
+                .toList();
+      selected.retainAll(widget.library.history);
+      return PopScope(
+        canPop: !busy,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('管理历史'),
+            actions: [
+              TextButton(
+                onPressed: busy || films.isEmpty
+                    ? null
+                    : () => setState(() {
+                        if (selected.length == films.length) {
+                          selected.clear();
+                        } else {
+                          selected.addAll(films.map((f) => f.id));
+                        }
+                      }),
+                child: Text(
+                  selected.length == films.length && films.isNotEmpty
+                      ? '取消全选'
+                      : '全选',
+                ),
+              ),
+            ],
+          ),
+          body: Column(
+            children: [
+              if (busy) const LinearProgressIndicator(),
+              Expanded(
+                child: films.isEmpty
+                    ? const Center(child: Text('还没有浏览历史'))
+                    : _FilmGrid(
+                        films,
+                        history: widget.library,
+                        selected: selected,
+                        onToggle: (id) {
+                          if (!busy) {
+                            setState(() {
+                              if (!selected.remove(id)) selected.add(id);
+                            });
+                          }
+                        },
+                      ),
+              ),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text('已选 ${selected.length} 项'),
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: busy || selected.isEmpty ? null : remove,
+                        style: FilledButton.styleFrom(
+                          foregroundColor:
+                              context.theme.colors.primaryForeground,
+                          backgroundColor: context.theme.colors.primary,
+                          minimumSize: const Size(84, 48),
+                        ),
+                        child: const Text('移除记录'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
   );
 }

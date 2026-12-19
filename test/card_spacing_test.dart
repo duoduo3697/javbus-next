@@ -68,7 +68,9 @@ void main() {
       expect(find.text('影片 0'), findsOneWidget);
       expect(find.text('高清'), findsOneWidget);
       expect(find.textContaining('浏览于'), findsNothing);
-      await tester.tap(find.byTooltip('删除这条历史').first);
+      await tester.tap(find.byTooltip('历史操作').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从历史移除'));
       await tester.pumpAndSettle();
       expect(find.text('影片 0'), findsNothing);
       expect(catalog.batchReads, 2);
@@ -174,9 +176,9 @@ void main() {
         final plainHeight = metrics.rowHeights.first;
         final taggedHeight = metrics.rowHeights[1];
         final metadataHeight = metrics.rowHeights[2];
-        expect(taggedHeight, greaterThan(plainHeight));
-        // Every row starts only 12dp after its tallest visible content. A tag
-        // in row two cannot add phantom space to the plain first row.
+        expect(taggedHeight, greaterThanOrEqualTo(plainHeight));
+        // Metadata reserves at least 48dp, keeping actions reachable and rows aligned.
+        // Every following row starts 12dp after that measured card band.
         for (var row = 0; row < 3; row++) {
           scroll.jumpTo(
             (16 + metrics.rowOffsets[row + 1] - size.height / 2).clamp(
@@ -233,7 +235,16 @@ void main() {
                 ),
               )
               .dy;
-          expect(nextTop - bottom, inInclusiveRange(12.0, 13.01));
+          final cardBottom = tester
+              .getBottomRight(
+                find.byKey(
+                  ValueKey('card-${row * columns}'),
+                  skipOffstage: false,
+                ),
+              )
+              .dy;
+          expect(bottom, lessThanOrEqualTo(cardBottom + 1));
+          expect(nextTop - cardBottom, inInclusiveRange(12.0, 13.01));
         }
         labels.value = false;
         await tester.pumpAndSettle();

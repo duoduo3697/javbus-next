@@ -199,7 +199,7 @@ class LocalPlaybackBanner extends ConsumerWidget {
         return ListTile(
           leading: const Icon(Icons.headphones),
           title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: const Text('后台播放 · 点击返回播放器'),
+          subtitle: const Text('后台播放'),
           onTap: () => unawaited(playLocalVideo(context, file)),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,

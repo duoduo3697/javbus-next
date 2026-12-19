@@ -11,6 +11,8 @@ import '../state/app_state.dart';
 import '../data/catalog.dart';
 import '../data/catalog_source.dart';
 import 'content_tag.dart';
+import 'card_affordances.dart';
+export 'card_affordances.dart';
 
 const _titleStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
 const _codeStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w600);
@@ -58,6 +60,8 @@ class MovieCardContent {
     this.date,
     this.tags = const [],
     this.history,
+    this.rank,
+    this.hasAction = false,
   });
 
   factory MovieCardContent.fromItem(
@@ -65,17 +69,26 @@ class MovieCardContent {
     bool showReleaseDate = true,
     String? source,
     String? history,
+    int? rank,
+    bool hasAction = false,
   }) => MovieCardContent(
     title: item.displayTitle,
     code: item.movieCode,
     date: showReleaseDate ? item.releaseDate : null,
     tags: [...item.resourceTags, ?source],
     history: history,
+    rank: rank,
+    hasAction: hasAction,
   );
 
   final String title;
   final String? code, date, history;
   final List<String> tags;
+  final int? rank;
+  final bool hasAction;
+
+  double textWidth(double cell) =>
+      math.max(0, cell - (hasAction ? CardAffordance.actionExtent : 0));
 
   String? get displayCode =>
       code?.trim().toUpperCase() == title.trim().toUpperCase() ? null : code;
@@ -140,10 +153,15 @@ class MovieGridMetrics extends _CardGridMetrics {
       return result;
     }
 
-    double wrapHeight(List<Size> children, double gap, double runGap) {
+    double wrapHeight(
+      List<Size> children,
+      double gap,
+      double runGap, {
+      double? width,
+    }) {
       var x = 0.0, line = 0.0, height = 0.0;
       for (final child in children) {
-        if (x > 0 && x + gap + child.width > cell + .001) {
+        if (x > 0 && x + gap + child.width > (width ?? cell) + .001) {
           height += line + runGap;
           x = 0;
           line = 0;
@@ -155,19 +173,23 @@ class MovieGridMetrics extends _CardGridMetrics {
     }
 
     double contentHeight(MovieCardContent content) {
+      final width = content.textWidth(cell);
+      Size text(String value, TextStyle style, {int? maxLines}) =>
+          measure(value, style, width: width, maxLines: maxLines);
       final metadata = [
         if (content.displayCode?.isNotEmpty ?? false)
-          measure(content.displayCode!, _codeStyle),
-        if (content.date?.isNotEmpty ?? false)
-          measure(content.date!, _dateStyle),
+          text(content.displayCode!, _codeStyle),
+        if (content.date?.isNotEmpty ?? false) text(content.date!, _dateStyle),
       ];
       final tags = [
         for (final tag in content.tags)
-          tagSizes.putIfAbsent(tag, () => _compactTagSize(context, tag, cell)),
+          tagSizes.putIfAbsent(
+            '$width:$tag',
+            () => _compactTagSize(context, tag, width),
+          ),
       ];
-      return cell * 1.25 +
-          MovieCardLayout.posterGap +
-          measure(content.title, _titleStyle, maxLines: 1).height +
+      final infoHeight =
+          text(content.title, _titleStyle, maxLines: 1).height +
           (metadata.isEmpty
               ? 0
               : MovieCardLayout.metadataGap +
@@ -175,6 +197,7 @@ class MovieGridMetrics extends _CardGridMetrics {
                       metadata,
                       MovieCardLayout.metadataSpacing,
                       MovieCardLayout.metadataRunSpacing,
+                      width: width,
                     )) +
           (tags.isEmpty
               ? 0
@@ -183,11 +206,15 @@ class MovieGridMetrics extends _CardGridMetrics {
                       tags,
                       MovieCardLayout.tagSpacing,
                       MovieCardLayout.tagRunSpacing,
+                      width: width,
                     )) +
           (content.history?.isNotEmpty != true
               ? 0
               : MovieCardLayout.sectionGap +
-                    measure(content.history!, _dateStyle).height);
+                    text(content.history!, _dateStyle).height);
+      return cell * 1.25 +
+          MovieCardLayout.posterGap +
+          math.max(CardAffordance.metadataMinHeight, infoHeight);
     }
 
     setRows(contents.map(contentHeight).toList());
@@ -201,6 +228,8 @@ class ActorGridMetrics extends _CardGridMetrics {
     double width,
     List<CatalogItem> items, {
     required bool showSource,
+    bool showRank = false,
+    Map<String, String> annotations = const {},
   }) {
     final scale = math.max(
       1.0,
@@ -210,8 +239,24 @@ class ActorGridMetrics extends _CardGridMetrics {
     spacing = 16;
     cell = math.max(0, (width - 32 - spacing * (columns - 1)) / columns);
     setRows([
-      for (final item in items)
+      for (var index = 0; index < items.length; index++)
         (() {
+          final item = items[index];
+          double captionHeight(String text) {
+            final painter = TextPainter(
+              text: TextSpan(
+                text: text,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.merge(const TextStyle(fontSize: 12)),
+              ),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout(maxWidth: cell);
+            final height = painter.height;
+            painter.dispose();
+            return height;
+          }
+
           final painter = TextPainter(
             text: TextSpan(
               text: item.displayTitle,
@@ -233,6 +278,10 @@ class ActorGridMetrics extends _CardGridMetrics {
           return 80 +
               10 +
               height +
+              (showRank ? 4 + captionHeight('第 ${index + 1} 名') : 0) +
+              (annotations[item.id]?.isNotEmpty == true
+                  ? 4 + captionHeight(annotations[item.id]!)
+                  : 0) +
               (showSource && catalogSource(item.id) != null
                   ? 4 +
                         _compactTagSize(
@@ -361,38 +410,66 @@ class MovieCard extends StatelessWidget {
     required this.content,
     required this.poster,
     required this.onTap,
-    this.trailing,
+    this.onLongPress,
+    this.metadataAction,
     this.trimPosterBorder = true,
+    this.selected,
+    this.enabled = true,
   });
   final String id;
   final MovieCardContent content;
   final Widget poster;
-  final VoidCallback? onTap;
-  final Widget? trailing;
-  final bool trimPosterBorder;
+  final VoidCallback? onTap, onLongPress;
+  final Widget? metadataAction;
+  final bool trimPosterBorder, enabled;
+  final bool? selected;
 
   @override
   Widget build(BuildContext context) => Builder(
     builder: (context) {
-      final title = content.title,
-          date = content.date,
-          history = content.history;
-      final displayTags = content.tags;
-      final displayCode = content.displayCode;
+      final colors = context.theme.colors;
       final gestures = context
           .findAncestorStateOfType<_MovieCardGesturesState>();
       gestures?.hint();
+      Widget title = Text(
+        content.title,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: _titleStyle.copyWith(color: colors.foreground),
+      );
+      if (content.rank case final rank?) {
+        title = Row(
+          children: [
+            Text(
+              '$rank',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: rank <= 3 ? colors.primary : colors.mutedForeground,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(child: title),
+          ],
+        );
+      }
       return MetaData(
         metaData: _MovieAnchor(context),
         child: Semantics(
+          explicitChildNodes: true,
+          onTap: enabled ? onTap : null,
           label: [
-            title,
-            displayCode,
-            date,
-            ...displayTags,
-            history,
+            if (content.rank != null) '第 ${content.rank} 名',
+            content.title,
+            content.displayCode,
+            content.date,
+            ...content.tags,
+            content.history,
           ].whereType<String>().where((v) => v.isNotEmpty).join('，'),
           button: true,
+          selected: selected,
+          enabled: enabled,
           customSemanticsActions: movieTablet(context) && gestures != null
               ? {
                   const CustomSemanticsAction(label: '增大卡片'): () =>
@@ -402,155 +479,192 @@ class MovieCard extends StatelessWidget {
                 }
               : null,
           child: _MovieReflow(
-            child: Material(
-              color: context.theme.colors.background,
-              child: InkWell(
-                onTap: onTap,
-                child: Stack(
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        AspectRatio(
-                          aspectRatio: .8,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                // Site thumbnails may include a narrow white frame.
-                                // Crop only the presentation; cache and viewer keep the original.
-                                ClipRect(
-                                  child: Transform.scale(
-                                    scale: trimPosterBorder ? 1.05 : 1,
-                                    child: IgnorePointer(child: poster),
-                                  ),
-                                ),
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  height: 24,
-                                  child: IgnorePointer(
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            context.theme.colors.background
-                                                .withValues(alpha: 0),
-                                            context.theme.colors.background,
-                                          ],
+            child: LayoutBuilder(
+              builder: (context, constraints) => Material(
+                color: colors.background,
+                child: InkWell(
+                  excludeFromSemantics: true,
+                  onTap: enabled ? onTap : null,
+                  onLongPress: enabled ? onLongPress : null,
+                  borderRadius: BorderRadius.circular(
+                    CardAffordance.posterRadius,
+                  ),
+                  child: Stack(
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AspectRatio(
+                            aspectRatio: .8,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                CardAffordance.posterRadius,
+                              ),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  ClipRect(
+                                    child: Transform.scale(
+                                      scale: trimPosterBorder ? 1.05 : 1,
+                                      child: IgnorePointer(
+                                        child: Opacity(
+                                          opacity: enabled ? 1 : .36,
+                                          child: poster,
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: MovieCardLayout.posterGap),
-                        ExcludeSemantics(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                title,
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.fade,
-                                style: _titleStyle.copyWith(
-                                  color: context.theme.colors.foreground,
-                                ),
-                              ),
-                              if ((displayCode?.isNotEmpty ?? false) ||
-                                  (date?.isNotEmpty ?? false)) ...[
-                                const SizedBox(
-                                  height: MovieCardLayout.metadataGap,
-                                ),
-                                Wrap(
-                                  spacing: MovieCardLayout.metadataSpacing,
-                                  runSpacing:
-                                      MovieCardLayout.metadataRunSpacing,
-                                  children: [
-                                    if (displayCode?.isNotEmpty ?? false)
-                                      Text(
-                                        displayCode!,
-                                        style: _codeStyle.copyWith(
-                                          color: context
-                                              .theme
-                                              .colors
-                                              .mutedForeground,
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    bottom: 0,
+                                    height: 24,
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [
+                                              colors.background.withValues(
+                                                alpha: 0,
+                                              ),
+                                              colors.background,
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    if (date?.isNotEmpty ?? false)
-                                      Text(
-                                        date!,
-                                        style: _dateStyle.copyWith(
-                                          color: context
-                                              .theme
-                                              .colors
-                                              .mutedForeground,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                              if (displayTags.isNotEmpty) ...[
-                                const SizedBox(
-                                  height: MovieCardLayout.sectionGap,
-                                ),
-                                Wrap(
-                                  spacing: MovieCardLayout.tagSpacing,
-                                  runSpacing: MovieCardLayout.tagRunSpacing,
-                                  children: [
-                                    for (final tag in displayTags)
-                                      ContentTag.resource(
-                                        label: tag,
-                                        compact: true,
-                                      ),
-                                  ],
-                                ),
-                              ],
-                              if (history?.isNotEmpty ?? false) ...[
-                                const SizedBox(
-                                  height: MovieCardLayout.sectionGap,
-                                ),
-                                Text(
-                                  history!,
-                                  style: TextStyle(
-                                    color: context.theme.colors.mutedForeground,
-                                    fontSize: 12,
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (trailing != null)
-                      Positioned(
-                        top: 2,
-                        right: 2,
-                        child: Theme(
-                          data: Theme.of(context).copyWith(
-                            iconButtonTheme: IconButtonThemeData(
-                              style: IconButton.styleFrom(
-                                foregroundColor:
-                                    context.theme.colors.foreground,
-                                backgroundColor:
-                                    context.theme.colors.background,
+                                  if (selected == true)
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: DecoratedBox(
+                                          key: ValueKey(
+                                            'card-selection-border-$id',
+                                          ),
+                                          decoration: BoxDecoration(
+                                            border: Border.all(
+                                              color: colors.primary,
+                                              width: CardAffordance
+                                                  .selectionBorder,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              CardAffordance.posterRadius,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (selected != null && enabled)
+                                    Positioned(
+                                      top: 10,
+                                      right: 10,
+                                      child: CardSelectionMark(
+                                        selected: selected!,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ),
-                          child: trailing!,
-                        ),
+                          const SizedBox(height: MovieCardLayout.posterGap),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minHeight: CardAffordance.metadataMinHeight,
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                right: content.hasAction
+                                    ? CardAffordance.actionExtent
+                                    : 0,
+                              ),
+                              child: ExcludeSemantics(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    title,
+                                    if (content.displayCode?.isNotEmpty ==
+                                            true ||
+                                        content.date?.isNotEmpty == true) ...[
+                                      const SizedBox(
+                                        height: MovieCardLayout.metadataGap,
+                                      ),
+                                      Wrap(
+                                        spacing:
+                                            MovieCardLayout.metadataSpacing,
+                                        runSpacing:
+                                            MovieCardLayout.metadataRunSpacing,
+                                        children: [
+                                          if (content.displayCode?.isNotEmpty ==
+                                              true)
+                                            Text(
+                                              content.displayCode!,
+                                              style: _codeStyle.copyWith(
+                                                color: colors.mutedForeground,
+                                              ),
+                                            ),
+                                          if (content.date?.isNotEmpty == true)
+                                            Text(
+                                              content.date!,
+                                              style: _dateStyle.copyWith(
+                                                color: colors.mutedForeground,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                    if (content.tags.isNotEmpty) ...[
+                                      const SizedBox(
+                                        height: MovieCardLayout.sectionGap,
+                                      ),
+                                      Wrap(
+                                        spacing: MovieCardLayout.tagSpacing,
+                                        runSpacing:
+                                            MovieCardLayout.tagRunSpacing,
+                                        children: [
+                                          for (final tag in content.tags)
+                                            ContentTag.resource(
+                                              label: tag,
+                                              compact: true,
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                    if (content.history?.isNotEmpty ==
+                                        true) ...[
+                                      const SizedBox(
+                                        height: MovieCardLayout.sectionGap,
+                                      ),
+                                      Text(
+                                        content.history!,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.mutedForeground,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                  ],
+                      if (metadataAction != null && selected == null)
+                        Positioned(
+                          top:
+                              constraints.maxWidth * 1.25 +
+                              MovieCardLayout.posterGap,
+                          right: 0,
+                          child: SizedBox.square(
+                            dimension: CardAffordance.actionExtent,
+                            child: metadataAction!,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

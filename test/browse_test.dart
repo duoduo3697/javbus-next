@@ -48,6 +48,8 @@ class BrowseSite extends RankingSite {
       final row = movie(
         anime && !wrongBrowseZone
             ? (page == 1 ? 'anime1' : 'anime2')
+            : filter?.first == '0'
+            ? (page == 1 ? 'normal1' : 'normal2')
             : (page == 1 ? 'sample' : 'other'),
       );
       row['has_cnsub'] = true;
@@ -182,7 +184,7 @@ void main() {
       );
     },
   );
-  test('independent preferences restore canonical tags and preserve the old FC2 magnet preference', () async {
+  test('main FC2 preferences preserve basic options and do not hide old category conditions', () async {
     SharedPreferences.setMockInitialValues({
       'library.fc2.movieRange': 'magnet',
     });
@@ -213,7 +215,7 @@ void main() {
           fresh.read(browseFilterProvider(3)).key.substring(13),
         ),
       )['tags'],
-      {'42': '虚构标签'},
+      <String, String>{'42': '虚构标签'},
     );
   });
 }

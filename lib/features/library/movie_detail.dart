@@ -15,6 +15,7 @@ import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/content_tag.dart';
 import 'movie_gallery.dart';
 import 'movie_resources.dart';
+import 'movie_detail_layout.dart';
 import '../../shared/widgets/app_menu.dart';
 
 class MovieDetail extends StatefulWidget {
@@ -33,14 +34,17 @@ class MovieDetail extends StatefulWidget {
 
 class _MovieDetailState extends State<MovieDetail> {
   bool expanded = false;
-  final summaryKey = GlobalKey(),
-      scrollKey = GlobalKey(),
-      resourcesKey = GlobalKey();
+  final summaryKey = GlobalKey(), scrollKey = GlobalKey();
+  final resourcesKey = GlobalKey<MovieResourcesSliverState>();
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('影片详情'),
+      title: Semantics(
+        namesRoute: true,
+        label: '影片详情',
+        child: const SizedBox.shrink(),
+      ),
       actions: [
         FavoriteButton(id: widget.item.id, item: widget.item),
         const SizedBox(width: 8),
@@ -59,12 +63,9 @@ class _MovieDetailState extends State<MovieDetail> {
           onExpand: () => setState(() => expanded = !expanded),
         );
         final related = widget.item.movieInfo?.relatedMovies ?? <CatalogItem>[];
-        final media = NotificationListener<OverscrollIndicatorNotification>(
+        final media = NotificationListener<ScrollNotification>(
           onNotification: (notification) {
-            // Stretching the poster grid can expose bright clipped image edges.
-            if (notification.depth == 0 && !notification.leading) {
-              notification.disallowIndicator();
-            }
+            resourcesKey.currentState?.handleScroll(notification);
             return false;
           },
           child: CustomScrollView(
@@ -76,9 +77,11 @@ class _MovieDetailState extends State<MovieDetail> {
               MovieResourcesSliver(key: resourcesKey, movie: widget.item),
               if (related.isNotEmpty) ...[
                 SliverToBoxAdapter(
-                  child: const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 24, 16, 8),
-                    child: _Heading('相关影片'),
+                  child: const MovieDetailInset(
+                    child: Padding(
+                      padding: EdgeInsets.only(top: 24, bottom: 8),
+                      child: MovieDetailHeading('相关影片'),
+                    ),
                   ),
                 ),
                 ItemGrid(items: related),
@@ -120,15 +123,13 @@ class _MovieDetailState extends State<MovieDetail> {
         child: _detailWidth(
           const Padding(
             padding: EdgeInsets.only(top: 20, bottom: 12),
-            child: _Heading('预览图'),
+            child: MovieDetailHeading('预览图'),
           ),
         ),
       ),
       SliverLayoutBuilder(
         builder: (context, constraints) => SliverPadding(
-          padding: EdgeInsets.symmetric(
-            horizontal: math.max(20, (constraints.crossAxisExtent - 680) / 2),
-          ),
+          padding: EdgeInsets.symmetric(horizontal: movieDetailInset),
           sliver: SliverGrid.builder(
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
@@ -164,25 +165,7 @@ class _MovieDetailState extends State<MovieDetail> {
   }
 }
 
-Widget _detailWidth(Widget child) => Center(
-  child: ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 720),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: SizedBox(width: double.infinity, child: child),
-    ),
-  ),
-);
-
-class _Heading extends StatelessWidget {
-  const _Heading(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-  );
-}
+Widget _detailWidth(Widget child) => MovieDetailInset(child: child);
 
 class _MovieCover extends ConsumerWidget {
   const _MovieCover({required this.item});
@@ -349,7 +332,7 @@ class _MovieSummary extends ConsumerWidget {
             if (info != null &&
                 (info.actresses.isNotEmpty || info.performers.isNotEmpty)) ...[
               const SizedBox(height: 16),
-              const _Heading('演员'),
+              const MovieDetailHeading('演员'),
               const SizedBox(height: 8),
               _MovieCast(
                 item: item,
@@ -360,7 +343,7 @@ class _MovieSummary extends ConsumerWidget {
             ],
             if (item.tags.isNotEmpty) ...[
               const SizedBox(height: 16),
-              const _Heading('类型'),
+              const MovieDetailHeading('类型'),
               const SizedBox(height: 4),
               Wrap(
                 spacing: 8,

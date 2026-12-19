@@ -128,7 +128,7 @@ void main() {
           ),
         );
         await showLinks(tester, platform, dark: dark);
-        expect(find.text('本页链接 · 4'), findsOneWidget);
+        expect(find.text('已加载链接 · 4'), findsOneWidget);
         await tester.tap(find.text('复制全部（3）'));
         await tester.pumpAndSettle();
         expect(copied!.split('\n'), [

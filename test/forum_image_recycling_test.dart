@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,68 @@ import 'package:jnext/features/forum/remote_post_reader.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
 
 void main() {
+  testWidgets(
+    'a newly sized lower image never flashes an already visible image upward',
+    (tester) async {
+      final bytes = (await tester.runAsync(() => bitmap(750, 900)))!;
+      final delayed = Completer<Uint8List>();
+      final markup = List.generate(
+        8,
+        (i) =>
+            '<p>虚构段落$i</p><img src="https://images.example.test/jump-$i.png">',
+      ).join();
+      final site = ForumFixtureSite()
+        ..threadMarkup = threadFixture(next: false)
+            .replaceFirst('<p>虚构首楼正文 <b>重点内容</b></p>', markup);
+      addTearDown(site.transport.close);
+      await mount(
+        tester,
+        site,
+        MemoryStore(),
+        const Size(1280, 800),
+        media: (uri, _) => uri.path.endsWith('jump-1.png')
+            ? delayed.future
+            : Future.value(bytes),
+      );
+      await tester.tap(find.byType(PostTile).first);
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      final reader = tester.state<RemotePostReaderState>(
+        find.byType(RemotePostReader),
+      );
+      reader.scroll.jumpTo(450);
+      await tester.pump();
+      await tester.pump();
+      final original = reader.scroll.offset;
+      final offsets = <double>[];
+      void record() => offsets.add(reader.scroll.offset);
+      reader.scroll.addListener(record);
+      delayed.complete(bytes);
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      reader.scroll.removeListener(record);
+      expect(
+        reader.imageSizes.keys,
+        contains('https://images.example.test/jump-1.png'),
+      );
+      expect(
+        offsets,
+        everyElement(closeTo(original, .5)),
+        reason: 'Sizing content below the viewport must not align the current row to its start and then jump back.',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
+
   testWidgets('a recycled image retains its measured height while remounting', (
     tester,
   ) async {

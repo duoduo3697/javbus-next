@@ -50,12 +50,14 @@ class _GuestDetailState extends State<_GuestDetail> {
     if (f == null) {
       return const PageFrame(
         title: '作品详情',
+        showTitle: false,
         child: Center(child: StatusView(message: '没有找到作品')),
       );
     }
     final entry = widget.library.entry(f.id);
     return PageFrame(
       title: '作品详情',
+      showTitle: false,
       actions: [
         IconButton(
           tooltip: entry.favorite ? '取消收藏' : '收藏',
@@ -183,7 +185,7 @@ class _GuestDetailState extends State<_GuestDetail> {
             ],
           ),
           Text(
-            entry.rating == 0 ? '还没有评分 · 仅保存在本机' : '${entry.rating} 星 · 仅保存在本机',
+            entry.rating == 0 ? '还没有评分' : '${entry.rating} 星',
             style: TextStyle(
               fontSize: 12,
               color: context.theme.colors.mutedForeground,
@@ -204,12 +206,7 @@ class _GuestDetailState extends State<_GuestDetail> {
               ),
             ],
           ),
-          if (entry.note.isEmpty)
-            Text(
-              '记录一些自己的想法',
-              style: TextStyle(color: context.theme.colors.mutedForeground),
-            )
-          else
+          if (entry.note.isNotEmpty)
             SelectableText(entry.note, style: const TextStyle(height: 1.8)),
           const SizedBox(height: 28),
           ExpansionTile(
@@ -310,14 +307,6 @@ class _NoteEditorState extends State<_NoteEditor> {
             decoration: const InputDecoration(
               labelText: '写下你的观影感受',
               alignLabelWithHint: true,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '仅保存在本机，不会发布到网站',
-            style: TextStyle(
-              fontSize: 12,
-              color: context.theme.colors.mutedForeground,
             ),
           ),
           if (initial.isNotEmpty)

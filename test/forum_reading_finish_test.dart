@@ -98,7 +98,10 @@ Future<int> finishRestoring(WidgetTester tester) async {
     if (state.reader.item != null && state.restoring) {
       hidden++;
       expect(find.byKey(ValueKey('reader-${state.widget.id}')), findsNothing);
-      if (state.restoring) {
+      final held = find.byKey(const ValueKey('reader-held-frame'));
+      if (held.evaluate().isNotEmpty) {
+        expect(tester.widget<RawImage>(held).image!.width, greaterThan(0));
+      } else {
         expect(
           find.byWidgetPredicate(
             (widget) =>

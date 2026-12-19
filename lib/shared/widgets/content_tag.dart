@@ -26,6 +26,7 @@ class ContentTag extends StatelessWidget {
     this.enabled = true,
     this.reserveDeleteSpace = false,
     this.maxLines,
+    this.count,
   }) : assert(onPressed == null || onDeleted == null);
 
   ContentTag.resource({
@@ -45,9 +46,11 @@ class ContentTag extends StatelessWidget {
        onDeleted = null,
        enabled = true,
        reserveDeleteSpace = false,
-       maxLines = null;
+       maxLines = null,
+       count = null;
 
   final String label;
+  final int? count;
   final VoidCallback? onPressed;
   final bool compact;
   final bool? selected;
@@ -159,7 +162,22 @@ class ContentTag extends StatelessWidget {
           ? compactPadding
           : const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: decoration,
-      child: trailingIcon == null
+      child: count != null
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: text),
+                const SizedBox(width: 6),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: selected == true ? ink : colors.mutedForeground,
+                  ),
+                ),
+              ],
+            )
+          : trailingIcon == null
           ? text
           : Row(
               mainAxisSize: MainAxisSize.min,

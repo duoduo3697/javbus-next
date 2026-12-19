@@ -162,7 +162,40 @@ void main() {
       });
       await tester.pump();
       expect(find.text(source.title), findsOneWidget);
-      expect(find.text(source.author), findsOneWidget);
+      expect(find.text(source.author), findsNothing);
+      await tester.tap(find.byTooltip('图片操作'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(source.author), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('图片操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('多选图片'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 1 项'), findsOneWidget);
+      ScaffoldMessenger.of(tester.element(find.byType(Scaffold).last))
+          .clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移出收藏'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除').last);
+      await tester.pump(const Duration(milliseconds: 300));
+      for (var attempt = 0; attempt < 100; attempt++) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        });
+        await tester.pump(const Duration(milliseconds: 20));
+        if ((await tester.runAsync(() => repo.list('javbus:guest')))!.isEmpty &&
+            find.byType(LinearProgressIndicator).evaluate().isEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+          break;
+        }
+      }
+      expect(await tester.runAsync(() => repo.list('javbus:guest')), isEmpty);
+      await tester.pumpAndSettle();
+      expect(find.text('已选 0 项'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -316,7 +349,12 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.text('虚构图片主题'), findsOneWidget);
-        expect(find.text('虚构作者'), findsOneWidget);
+        expect(find.text('虚构作者'), findsNothing);
+        await tester.tap(find.byTooltip('图片操作'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('虚构作者'), findsOneWidget);
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
         expect(find.textContaining('仅存于'), findsNothing);
         expect(find.textContaining('项媒体'), findsNothing);
         expect(find.text('GIF'), findsOneWidget);

@@ -107,7 +107,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('识别下载链接'));
         await tester.pumpAndSettle();
-        expect(find.text('本页链接 · 3'), findsOneWidget);
+        expect(find.text('已加载链接 · 3'), findsOneWidget);
         expect(find.text('复制全部（3）'), findsOneWidget);
         expect(site.adapter.calls.length, requests);
         await tester.tap(find.byTooltip('关闭'));
@@ -221,7 +221,7 @@ void main() {
       final calls = site.adapter.calls.length;
       await tester.tap(find.byTooltip('识别下载链接'));
       await tester.pumpAndSettle();
-      expect(find.text('本页链接 · 2'), findsOneWidget);
+      expect(find.text('已加载链接 · 2'), findsOneWidget);
       expect(site.adapter.calls.length, calls);
       expect(find.text('复制并打开'), findsNothing);
       final link = find.text(first).last;
@@ -236,7 +236,7 @@ void main() {
       await tester.tap(find.text(second).last);
       await tester.pumpAndSettle();
       expect(find.textContaining('未找到可处理此类链接的应用'), findsOneWidget);
-      expect(find.text('本页链接 · 2'), findsOneWidget);
+      expect(find.text('已加载链接 · 2'), findsOneWidget);
     },
   );
 
@@ -310,7 +310,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('识别下载链接'));
       await tester.pumpAndSettle();
-      expect(find.text('当前已加载内容中未发现下载链接或疑似 BT 哈希'), findsOneWidget);
+      expect(find.text('未发现下载链接或疑似 BT 哈希'), findsOneWidget);
       expect(find.textContaining('复制全部'), findsNothing);
       expect(tester.takeException(), isNull);
     });

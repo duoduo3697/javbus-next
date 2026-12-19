@@ -27,6 +27,8 @@ import 'package:go_router/go_router.dart';
 import 'local_player_page.dart';
 import 'local_resume_banner.dart';
 
+part 'local_film_group_pages.dart';
+
 class LocalMediaPage extends ConsumerStatefulWidget {
   const LocalMediaPage({
     super.key,
@@ -35,9 +37,12 @@ class LocalMediaPage extends ConsumerStatefulWidget {
     this.nested = false,
     this.onShowPending,
     this.source,
+    this.groupId,
+    this.groupOwner,
   });
   final bool management, pendingOnly, nested;
   final MovieSource? source;
+  final String? groupId, groupOwner;
   final VoidCallback? onShowPending;
   @override
   ConsumerState<LocalMediaPage> createState() => _LocalMediaPageState();
@@ -265,7 +270,11 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
     }
   }
 
-  Future<void> _fileMenu(LocalVideo video) async {
+  Future<void> _fileMenu(
+    LocalVideo video, {
+    List<AppMenuItem<String>> extra = const [],
+    Future<void> Function(String)? onExtra,
+  }) async {
     final account = owner;
     final binding = account == null ? null : video.bindings[account];
     final action = await chooseAppMenu<String>(
@@ -278,6 +287,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
           icon: FLucideIcons.play,
           enabled: video.available,
         ),
+        ...extra,
         if (account != null) ...[
           if (binding != null)
             const AppMenuItem(
@@ -300,6 +310,10 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       ],
     );
     if (!mounted) return;
+    if (action != null && extra.any((item) => item.value == action)) {
+      await onExtra?.call(action);
+      return;
+    }
     if (action == 'play') {
       await playLocalVideo(context, video, playlist: _playbackFiles());
       return;
@@ -389,6 +403,13 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       for (final file in repository.videos)
         if (file.available &&
             _visible(file, account) &&
+            (widget.groupId == null ||
+                repository
+                    .groupsFor(account)
+                    .any(
+                      (g) =>
+                          g.id == widget.groupId && g.files.contains(file.id),
+                    )) &&
             (widget.pendingOnly || seen.add(file.bindings[account] ?? file.id)))
           selected != null &&
                   account != null &&
@@ -426,6 +447,248 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       ],
     );
     if (mounted && file != null) await _fileMenu(file);
+  }
+
+  Future<String?> _groupName(String initial) => showDialog<String>(
+    context: context,
+    builder: (_) => _FilmGroupNameDialog(initial: initial),
+  );
+
+  Future<void> _editFilmGroup(
+    List<_FilmEntry> entries, {
+    LocalFilmGroup? group,
+    Set<String> initial = const {},
+  }) async {
+    final account = owner;
+    final selected = await Navigator.of(context, rootNavigator: true)
+        .push<Set<String>>(
+          MaterialPageRoute(
+            builder: (_) => _FilmSelectionPage(
+              entries: entries,
+              repository: repository,
+              owner: account,
+              group: group,
+              initial: group?.files ?? initial,
+            ),
+          ),
+        );
+    if (!mounted || selected == null || owner != account) return;
+    final name = group?.name ?? await _groupName('');
+    if (!mounted || name == null || owner != account) return;
+    final visible = {for (final entry in entries) ...entry.ids};
+    final latest = repository
+        .groupsFor(account)
+        .where((g) => g.id == group?.id)
+        .firstOrNull;
+    await _run(
+      () => repository.saveFilmGroup(account, latest?.name ?? name, {
+        ...selected,
+        if (latest != null) ...latest.files.difference(visible),
+      }, id: group?.id),
+    );
+  }
+
+  Future<void> _filmGroupMenu(
+    LocalFilmGroup group,
+    List<_FilmEntry> entries,
+  ) async {
+    final account = owner;
+    final action = await chooseAppMenu<String>(
+      context,
+      label: group.name,
+      items: const [
+        AppMenuItem(
+          value: 'members',
+          label: '编辑成员',
+          icon: FLucideIcons.listChecks,
+        ),
+        AppMenuItem(value: 'rename', label: '重命名', icon: FLucideIcons.pencil),
+        AppMenuItem(
+          value: 'dissolve',
+          label: '解散影片组',
+          icon: FLucideIcons.layers,
+          destructive: true,
+        ),
+      ],
+    );
+    if (!mounted || account != owner) return;
+    if (action == 'members') {
+      await _editFilmGroup(entries, group: group);
+      return;
+    }
+    if (action == 'rename') {
+      final name = await _groupName(group.name);
+      if (!mounted || name == null || owner != account) return;
+      final latest = repository
+          .groupsFor(account)
+          .where((g) => g.id == group.id)
+          .firstOrNull;
+      if (latest != null) {
+        await _run(
+          () => repository.saveFilmGroup(
+            account,
+            name,
+            latest.files,
+            id: group.id,
+          ),
+        );
+      }
+    }
+    if (!mounted || owner != account) return;
+    if (action == 'dissolve' &&
+        await confirm(
+          context,
+          '解散「${group.name}」？',
+          '成员回到影片列表，原文件和影片资料保留。',
+          action: '解散',
+        )) {
+      if (!mounted || owner != account) return;
+      await _run(() => repository.dissolveFilmGroup(account, group.id));
+      if (mounted &&
+          widget.groupId != null &&
+          owner == account &&
+          !repository.groupsFor(account).any((g) => g.id == group.id)) {
+        Navigator.pop(context);
+      }
+    }
+  }
+
+  Future<void> _entryMenu(
+    _FilmEntry entry,
+    List<_FilmEntry> entries,
+    LocalFilmGroup? current,
+  ) async {
+    final account = owner;
+    final extra = <AppMenuItem<String>>[
+      if (entry.files.any((v) => !v.available))
+        const AppMenuItem(
+          value: 'removeMissing',
+          label: '移除失效记录',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+        ),
+      if (current == null) ...[
+        const AppMenuItem(
+          value: 'new',
+          label: '新建影片组',
+          icon: FLucideIcons.folderPlus,
+        ),
+        if (repository.groupsFor(account).isNotEmpty)
+          const AppMenuItem(
+            value: 'add',
+            label: '加入影片组',
+            icon: FLucideIcons.layers,
+          ),
+      ] else
+        const AppMenuItem(
+          value: 'remove',
+          label: '移出影片组',
+          icon: FLucideIcons.unlink,
+        ),
+    ];
+    if (entry.files.length == 1) {
+      await _fileMenu(
+        entry.files.single,
+        extra: extra,
+        onExtra: (action) =>
+            _entryAction(action, account, entry, entries, current),
+      );
+      return;
+    }
+    final action = await chooseAppMenu<String>(
+      context,
+      label: entry.content.title,
+      items: [
+        const AppMenuItem(
+          value: 'files',
+          label: '管理本地文件',
+          icon: FLucideIcons.files,
+        ),
+        ...extra,
+      ],
+    );
+    if (!mounted || owner != account || action == null) return;
+    await _entryAction(action, account, entry, entries, current);
+  }
+
+  Future<void> _entryAction(
+    String action,
+    String? account,
+    _FilmEntry entry,
+    List<_FilmEntry> entries,
+    LocalFilmGroup? current,
+  ) async {
+    if (!mounted || owner != account) return;
+    if (action == 'removeMissing') {
+      await _removeMissing(entry.files);
+      return;
+    }
+    if (action == 'files') {
+      await _groupMenu(entry.files);
+      return;
+    }
+    if (action == 'new') {
+      await _editFilmGroup(entries, initial: entry.ids);
+      return;
+    }
+    if (action == 'add') {
+      final target = await chooseAppMenu<String>(
+        context,
+        label: '加入影片组',
+        items: [
+          for (final group in repository.groupsFor(account))
+            AppMenuItem(value: group.id, label: group.name),
+        ],
+      );
+      if (!mounted || owner != account || target == null) return;
+      final group = repository
+          .groupsFor(account)
+          .where((g) => g.id == target)
+          .firstOrNull;
+      if (group != null) {
+        await _run(
+          () => repository.saveFilmGroup(account, group.name, {
+            ...group.files,
+            ...entry.ids,
+          }, id: group.id),
+        );
+      }
+    }
+    if (!mounted || owner != account) return;
+    if (action == 'remove' && current != null) {
+      final latest = repository
+          .groupsFor(account)
+          .where((g) => g.id == current.id)
+          .firstOrNull;
+      if (latest == null) return;
+      final remaining = latest.files.difference(entry.ids);
+      if (remaining.isEmpty) {
+        if (!await confirm(
+          context,
+          '移出最后一个成员？',
+          '这个影片组将解散，原文件和影片资料保留。',
+          action: '移出',
+        )) {
+          return;
+        }
+        if (!mounted || owner != account) return;
+        await _run(() => repository.dissolveFilmGroup(account, latest.id));
+        if (mounted &&
+            owner == account &&
+            !repository.groupsFor(account).any((g) => g.id == latest.id)) {
+          Navigator.pop(context);
+        }
+      } else {
+        await _run(
+          () => repository.saveFilmGroup(
+            account,
+            latest.name,
+            remaining,
+            id: latest.id,
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -540,6 +803,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
               : metadata[file.bindings[account]];
           final id = pending ? file.id : file.bindings[account]!;
           return MovieCardContent(
+            hasAction: true,
             title: item?.displayTitle ?? file.name,
             code: pending ? null : item?.movieCode ?? file.codes.firstOrNull,
             date: item?.releaseDate,
@@ -554,13 +818,72 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
           );
         })(),
     ];
+    Widget poster(List<LocalVideo> files) {
+      final file = files.first;
+      final item = account == null ? null : metadata[file.bindings[account]];
+      return pending
+          ? _LocalVideoPoster(video: file)
+          : item?.coverUrl != null && item?.pageUrl != null
+          ? CatalogImage(
+              url: item!.coverUrl!,
+              referer: item.pageUrl!,
+              aspectRatio: null,
+              fit: BoxFit.cover,
+              borderRadius: BorderRadius.zero,
+              maxDecodeWidth: 960,
+            )
+          : Icon(
+              FLucideIcons.imageOff,
+              color: context.theme.colors.mutedForeground,
+            );
+    }
+
+    final entries = [
+      for (var i = 0; i < groups.length; i++)
+        _FilmEntry(groups[i], contents[i], poster(groups[i])),
+    ];
+    final virtual = repository.groupsFor(account);
+    final current = widget.groupId == null
+        ? null
+        : virtual.where((g) => g.id == widget.groupId).firstOrNull;
+    if (widget.groupId != null &&
+        (current == null || widget.groupOwner != account)) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('影片组')),
+        body: const Center(child: Text('影片组已不存在或账号已切换')),
+      );
+    }
+    final display = <_FilmEntry>[
+      if (current != null)
+        ...entries.where((e) => e.ids.any(current.files.contains))
+      else ...[
+        for (final group in virtual)
+          if (entries.where((e) => e.ids.any(group.files.contains)).toList()
+              case final members when members.isNotEmpty)
+            _FilmEntry(
+              [for (final e in members) ...e.files],
+              MovieCardContent(
+                hasAction: true,
+                title: group.name,
+                history: '影片组 · ${members.length} ${pending ? '个文件' : '部影片'}',
+              ),
+              _FilmGroupCover([for (final e in members) e.poster]),
+              group: group,
+            ),
+        ...entries.where(
+          (e) => !virtual.any((g) => e.ids.any(g.files.contains)),
+        ),
+      ],
+    ];
     MovieGridMetrics? geometry;
     Object? geometryKey;
-    return MovieCardGestures(
+    final body = MovieCardGestures(
       child: RefreshIndicator(
         onRefresh: busy ? () async {} : _scan,
         child: CustomScrollView(
-          key: PageStorageKey('local-films:$account:$pending:${source?.name}'),
+          key: PageStorageKey(
+            'local-films:$account:$pending:${source?.name}:${widget.groupId}',
+          ),
           primary: widget.nested ? true : null,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -570,32 +893,47 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    LocalResumeBanner(
-                      files: repository.videos
-                          .where((file) => _visible(file, account))
-                          .toList(),
-                      metadata: metadata,
-                      owner: account,
-                      onPlay: busy
-                          ? null
-                          : (file) => playLocalVideo(
-                              context,
-                              file,
-                              playlist: _playbackFiles(selected: file),
-                            ),
-                    ),
-                    if (busy) const LinearProgressIndicator(),
-                    Text(
-                      '${pending ? '未匹配' : switch (source) {
-                              MovieSource.regular => '有码',
-                              MovieSource.fc2 => 'FC2',
-                              MovieSource.anime => '已匹配',
-                              null => '已匹配',
-                            }} · ${groups.length} ${pending ? '个文件' : '部影片'}',
-                      style: TextStyle(
-                        color: context.theme.colors.mutedForeground,
-                        fontSize: 13,
+                    if (current == null)
+                      LocalResumeBanner(
+                        files: repository.videos
+                            .where((file) => _visible(file, account))
+                            .toList(),
+                        metadata: metadata,
+                        owner: account,
+                        onPlay: busy
+                            ? null
+                            : (file) => playLocalVideo(
+                                context,
+                                file,
+                                playlist: _playbackFiles(selected: file),
+                              ),
                       ),
+                    if (busy) const LinearProgressIndicator(),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${pending ? '未匹配' : switch (source) {
+                                    MovieSource.regular => '有码',
+                                    MovieSource.fc2 => 'FC2',
+                                    MovieSource.anime => '已匹配',
+                                    null => '已匹配',
+                                  }} · ${current == null ? groups.length : display.length} ${pending ? '个文件' : '部影片'}',
+                            style: TextStyle(
+                              color: context.theme.colors.mutedForeground,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        if (current == null)
+                          TextButton.icon(
+                            onPressed: busy || entries.isEmpty
+                                ? null
+                                : () => _editFilmGroup(entries),
+                            icon: const Icon(FLucideIcons.folderPlus, size: 18),
+                            label: const Text('新建组'),
+                          ),
+                      ],
                     ),
                     if (!pending &&
                         source == MovieSource.regular &&
@@ -619,7 +957,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                   child: Center(child: CircularProgressIndicator()),
                 ),
               )
-            else if (groups.isEmpty)
+            else if (display.isEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -627,7 +965,9 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                     vertical: 32,
                   ),
                   child: StatusView(
-                    message: repository.directories.isEmpty
+                    message: current != null
+                        ? '当前分类下没有成员'
+                        : repository.directories.isEmpty
                         ? '尚未添加影片目录'
                         : pending
                         ? '没有未匹配的影片'
@@ -667,7 +1007,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                       context,
                       constraints.crossAxisExtent,
                       size,
-                      contents: contents,
+                      contents: [for (final entry in display) entry.content],
                     );
                   }
                   return SliverPadding(
@@ -675,41 +1015,43 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                     sliver: SliverGrid(
                       gridDelegate: geometry!.delegate,
                       delegate: SliverChildBuilderDelegate((context, index) {
-                        final files = groups[index];
-                        final file = files.first;
-                        final item = account == null
-                            ? null
-                            : metadata[file.bindings[account]];
+                        final entry = display[index];
                         return MovieCard(
-                          trimPosterBorder: !pending,
-                          key: ValueKey(
-                            pending ? file.id : file.bindings[account],
-                          ),
-                          id: pending ? file.id : file.bindings[account]!,
-                          content: contents[index],
-                          poster: pending
-                              ? _LocalVideoPoster(video: file)
-                              : item?.coverUrl != null && item?.pageUrl != null
-                              ? CatalogImage(
-                                  url: item!.coverUrl!,
-                                  referer: item.pageUrl!,
-                                  aspectRatio: null,
-                                  fit: BoxFit.cover,
-                                  borderRadius: BorderRadius.zero,
-                                  maxDecodeWidth: 960,
-                                )
-                              : Icon(
-                                  FLucideIcons.imageOff,
-                                  color: context.theme.colors.mutedForeground,
-                                ),
-                          onTap: busy ? null : () => _playGroup(files),
-                          trailing: IconButton(
-                            tooltip: '管理本地文件',
-                            onPressed: busy ? null : () => _groupMenu(files),
-                            icon: const Icon(FLucideIcons.ellipsis, size: 20),
+                          trimPosterBorder: entry.group == null && !pending,
+                          key: ValueKey(entry.id),
+                          id: entry.id,
+                          content: entry.content,
+                          poster: entry.poster,
+                          onTap: busy
+                              ? null
+                              : entry.group == null
+                              ? () => _playGroup(entry.files)
+                              : () => Navigator.of(context, rootNavigator: true)
+                                    .push(
+                                      MaterialPageRoute(
+                                        builder: (_) => LocalMediaPage(
+                                          pendingOnly: pending,
+                                          source: source,
+                                          groupId: entry.group!.id,
+                                          groupOwner: account,
+                                        ),
+                                      ),
+                                    ),
+                          onLongPress: busy
+                              ? null
+                              : entry.group != null
+                              ? () => _filmGroupMenu(entry.group!, entries)
+                              : () => _entryMenu(entry, entries, current),
+                          metadataAction: CardActionButton(
+                            label: entry.group == null ? '管理本地文件' : '管理影片组',
+                            onPressed: busy
+                                ? null
+                                : entry.group != null
+                                ? () => _filmGroupMenu(entry.group!, entries)
+                                : () => _entryMenu(entry, entries, current),
                           ),
                         );
-                      }, childCount: groups.length),
+                      }, childCount: display.length),
                     ),
                   );
                 },
@@ -718,6 +1060,23 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
         ),
       ),
     );
+    return current == null
+        ? body
+        : Scaffold(
+            appBar: AppBar(
+              title: Text(current.name),
+              actions: [
+                IconButton(
+                  tooltip: '管理影片组',
+                  onPressed: busy
+                      ? null
+                      : () => _filmGroupMenu(current, entries),
+                  icon: const Icon(FLucideIcons.ellipsis),
+                ),
+              ],
+            ),
+            body: body,
+          );
   }
 }
 

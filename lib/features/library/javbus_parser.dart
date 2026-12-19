@@ -261,7 +261,10 @@ abstract final class JavbusParser {
     if (!JavbusClient.isSiteUri(uri) ||
         uri.pathSegments.length != 2 ||
         uri.pathSegments.first != path ||
-        !RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(uri.pathSegments[1])) {
+        !(kind == 'genre'
+                ? RegExp(r'^[A-Za-z0-9_]{1,64}(?:-[A-Za-z0-9_]{1,64}){0,199}$')
+                : RegExp(r'^[A-Za-z0-9_-]{1,64}$'))
+            .hasMatch(uri.pathSegments[1])) {
       return null;
     }
     return 'javbus:$kind:${uri.pathSegments[1]}';

@@ -8,6 +8,10 @@ import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/content_tag.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/filter_summary.dart';
+import '../../shared/widgets/filter_panel.dart';
+import 'supplement_catalog.dart';
+import 'weekly_recommendations.dart';
+import 'weekly_recommendations_feed.dart';
 import 'discovery_filter.dart';
 import 'javdb_models.dart';
 import 'supplement_state.dart';
@@ -29,12 +33,17 @@ class DiscoveryFilters extends Notifier<DiscoveryFilter> {
 
   Future<void> select(DiscoveryFilter value) async {
     DiscoveryFilter.parse(value.key);
+    final session = ref.read(supplementSessionProvider);
+    final ticket = session?.revision;
+    if (session?.available != true) throw const CatalogAccessFailure('账号状态已变化');
     if (!await ref
         .read(preferencesProvider)
         .setString('discovery.filter', value.key)) {
       throw const CatalogFailure('筛选未保存，请重试');
     }
-    if (ref.mounted) state = value;
+    if (ref.mounted && session!.available && session.revision == ticket) {
+      state = value;
+    }
   }
 }
 
@@ -42,7 +51,15 @@ class DiscoveryFilterButton extends ConsumerWidget {
   const DiscoveryFilterButton({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final count = ref.watch(discoveryFilterProvider).conditions.length;
+    final filter = ref.watch(discoveryFilterProvider);
+    final count = filter.conditions.length;
+    if (filter.kind == DiscoveryKind.recommendations) {
+      return IconButton(
+        tooltip: '筛选发现',
+        onPressed: () => showDiscoveryFilters(context),
+        icon: const Icon(FLucideIcons.slidersHorizontal),
+      );
+    }
     return IconButton(
       tooltip: '筛选发现',
       onPressed: () => showDiscoveryFilters(context),
@@ -72,7 +89,11 @@ class DiscoveryFeed extends ConsumerWidget {
       try {
         await ref
             .read(discoveryFilterProvider.notifier)
-            .select(const DiscoveryFilter());
+            .select(
+              filter.kind == DiscoveryKind.recommendations
+                  ? const DiscoveryFilter.recommendations()
+                  : const DiscoveryFilter(),
+            );
       } catch (_) {
         if (context.mounted) {
           ScaffoldMessenger.of(context)
@@ -81,31 +102,30 @@ class DiscoveryFeed extends ConsumerWidget {
       }
     }
 
+    if (filter.kind == DiscoveryKind.recommendations) {
+      return WeeklyRecommendationsFeed(
+        key: ValueKey((session.owner, session.revision, filter.key)),
+        period: filter.recommendationPeriod,
+        onEdit: () => showDiscoveryFilters(context),
+        onReset: reset,
+      );
+    }
     return ContentFeed(
       key: ValueKey((session.owner, session.revision, filter.key)),
       query: FeedQuery(ContentKind.movie, filter: filter.key),
       fixedMovieRange: MovieRange.all,
       showRank: true,
-      movieControls: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          FilterSummary(
-            conditions: [
-              for (final label in filter.conditions)
-                (label: label, onPressed: () => showDiscoveryFilters(context)),
-            ],
-            onReset: reset,
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Text(
-              filter.kind == DiscoveryKind.top250
-                  ? '${filter.label} · ${filter.zoneLabel}'
-                  : '${filter.label} · ${filter.periodLabel}',
-              style: TextStyle(color: context.theme.colors.mutedForeground),
-            ),
-          ),
+      movieControls: FilterSummary(
+        conditions: [
+          for (final label in [
+            filter.label,
+            if (filter.kind != DiscoveryKind.playback) filter.zoneLabel,
+            if (filter.kind != DiscoveryKind.top250) filter.periodLabel,
+          ])
+            (label: label, onPressed: () => showDiscoveryFilters(context)),
         ],
+        onReset: reset,
+        showReset: filter.conditions.isNotEmpty,
       ),
       emptyMessage: '当前榜单暂无影片',
     );
@@ -142,6 +162,7 @@ class _DiscoverySheetState extends ConsumerState<_DiscoverySheet> {
     final session = ref.read(supplementSessionProvider);
     owner = session?.owner;
     revision = session?.revision ?? -1;
+    if (draft.kind == DiscoveryKind.recommendations) loadPeriods();
   }
 
   bool get valid {
@@ -160,10 +181,14 @@ class _DiscoverySheetState extends ConsumerState<_DiscoverySheet> {
   }) {
     setState(() {
       if (kind != null) {
-        draft = DiscoveryFilter(
-          kind: kind,
-          zone: kind == DiscoveryKind.playback ? null : JavdbZone.censored,
-        );
+        draft = kind == DiscoveryKind.recommendations
+            ? const DiscoveryFilter.recommendations()
+            : DiscoveryFilter(
+                kind: kind,
+                zone: kind == DiscoveryKind.playback
+                    ? null
+                    : JavdbZone.censored,
+              );
       } else {
         draft = DiscoveryFilter(
           kind: draft.kind,
@@ -173,6 +198,9 @@ class _DiscoverySheetState extends ConsumerState<_DiscoverySheet> {
         );
       }
     });
+    if (draft.kind == DiscoveryKind.recommendations && periods.isEmpty) {
+      loadPeriods();
+    }
   }
 
   Widget choices<T>(
@@ -195,169 +223,226 @@ class _DiscoverySheetState extends ConsumerState<_DiscoverySheet> {
             ContentTag(
               label: label,
               selected: key == value,
-              onPressed: saving ? null : () => onChanged(key),
+              onPressed: saving || !valid ? null : () => onChanged(key),
             ),
         ],
       ),
     ],
   );
+  final periods = <RecommendationPeriod>[];
+  int? nextPage = 1;
+  bool loadingPeriods = false;
+  Object? periodsError;
+
+  Future<void> loadPeriods() async {
+    if (loadingPeriods || nextPage == null || !valid) return;
+    final page = nextPage!;
+    setState(() {
+      loadingPeriods = true;
+      periodsError = null;
+    });
+    try {
+      final repository = ref.read(catalogProvider);
+      if (repository is! SupplementCatalog) {
+        throw const CatalogFailure('推荐期次暂不可用');
+      }
+      final result = await repository.fetchRecommendationPeriods(page: page);
+      if (!mounted || !valid) return;
+      final seen = periods.map((p) => p.id).toSet();
+      final added = result.items.where((p) => !seen.contains(p.id)).toList();
+      if (added.isEmpty && result.items.isNotEmpty && result.nextPage != null) {
+        throw const CatalogFailure('推荐期次分页未推进，请重试');
+      }
+      setState(() {
+        periods.addAll(added);
+        nextPage = result.nextPage;
+      });
+    } catch (failure) {
+      if (mounted && valid) setState(() => periodsError = failure);
+    } finally {
+      if (mounted) setState(() => loadingPeriods = false);
+    }
+  }
+
+  Widget periodChoices() {
+    final selected = draft.recommendationPeriod;
+    final repo = ref.read(catalogProvider);
+    final outside = selected != -1 && !periods.any((p) => p.id == selected);
+    Widget option(int id, String title, {bool latest = false}) =>
+        RadioListTile<int>(
+          value: id,
+          title: Text(title),
+          subtitle: null,
+          secondary: latest
+              ? Text(
+                  '最新一期',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.theme.colors.mutedForeground,
+                  ),
+                )
+              : null,
+          contentPadding: EdgeInsets.zero,
+          activeColor: context.theme.colors.primary,
+          enabled: valid && !saving,
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(top: 20, bottom: 8),
+          child: Text('期次', style: TextStyle(fontWeight: FontWeight.w600)),
+        ),
+        RadioGroup<int>(
+          groupValue: periods.isNotEmpty && selected == periods.first.id
+              ? -1
+              : selected,
+          onChanged: saving || !valid
+              ? (_) {}
+              : (id) => setState(() {
+                  draft = DiscoveryFilter.recommendations(period: id!);
+                }),
+          child: Column(
+            children: [
+              option(
+                -1,
+                periods.isEmpty ? '最新一期' : periods.first.label,
+                latest: periods.isNotEmpty,
+              ),
+              if (outside)
+                option(
+                  selected,
+                  repo is SupplementCatalog
+                      ? repo.recommendationPeriod(selected)?.label ??
+                            '第 $selected 期'
+                      : '第 $selected 期',
+                ),
+              for (final period in periods.skip(1))
+                option(period.id, period.label),
+            ],
+          ),
+        ),
+        if (loadingPeriods)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        else if (periodsError != null)
+          TextButton(
+            onPressed: valid && !saving ? loadPeriods : null,
+            child: const Text('期次加载失败，重试'),
+          )
+        else if (nextPage != null)
+          TextButton(
+            onPressed: valid && !saving ? loadPeriods : null,
+            child: const Text('加载更早期次'),
+          ),
+      ],
+    );
+  }
+
+  Future<void> apply() async {
+    if (!valid || saving) return;
+    setState(() => saving = true);
+    try {
+      await ref.read(discoveryFilterProvider.notifier).select(draft);
+      if (mounted && valid) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('筛选未保存，请重试')));
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(supplementStatusProvider);
     final available = valid;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * .85,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '筛选发现',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭筛选',
-                    onPressed: saving ? null : () => Navigator.pop(context),
-                    icon: const Icon(FLucideIcons.x),
-                  ),
-                ],
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      choices(
-                        '榜单类型',
-                        [
-                          (DiscoveryKind.movies, '影片排行'),
-                          (DiscoveryKind.top250, 'Top 250'),
-                          (DiscoveryKind.playback, '播放排行'),
-                        ],
-                        draft.kind,
-                        (v) => update(kind: v),
-                      ),
-                      if (draft.kind != DiscoveryKind.playback) ...[
-                        choices(
-                          '影片范围',
-                          [
-                            (0, '有码'),
-                            (3, 'FC2'),
-                            if (draft.kind == DiscoveryKind.top250) ...[
-                              (-1, '全部影片'),
-                              (-2, '按年份'),
-                            ],
-                          ],
-                          draft.year != null ? -2 : draft.zone?.index ?? -1,
-                          (v) => v == -2
-                              ? update(year: DateTime.now().year)
-                              : v == -1
-                              ? update(all: true)
-                              : update(
-                                  zone: v == 3
-                                      ? JavdbZone.fc2
-                                      : JavdbZone.censored,
-                                ),
-                        ),
-                        if (draft.year != null) ...[
-                          const SizedBox(height: 12),
-                          AppMenuSelect<int>(
-                            label: '榜单年份',
-                            value: draft.year!,
-                            options: [
-                              for (var y = DateTime.now().year; y >= 1970; y--)
-                                (y, '$y 年'),
-                            ],
-                            onChanged: saving ? (_) {} : (v) => update(year: v),
-                          ),
-                          const Text(
-                            '年份榜展示该年度的全站排行。',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ],
-                      ] else
-                        const Padding(
-                          padding: EdgeInsets.only(top: 16),
-                          child: Text(
-                            '按站点返回的全站播放排行展示。',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ),
-                      if (draft.kind != DiscoveryKind.top250)
-                        choices(
-                          '榜单周期',
-                          [
-                            (JavdbPeriod.daily, '日榜'),
-                            (JavdbPeriod.weekly, '周榜'),
-                            (JavdbPeriod.monthly, '月榜'),
-                          ],
-                          draft.period,
-                          (v) => update(period: v),
-                        ),
-                      if (!available)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 16),
-                          child: Text('账号状态已变化，请关闭后重试'),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  FButton(
-                    variant: .outline,
-                    onPress: saving
-                        ? null
-                        : () => setState(() => draft = const DiscoveryFilter()),
-                    child: const Text('重置'),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FButton(
-                      onPress: saving || !available
-                          ? null
-                          : () async {
-                              setState(() => saving = true);
-                              try {
-                                await ref
-                                    .read(discoveryFilterProvider.notifier)
-                                    .select(draft);
-                                if (context.mounted && valid) {
-                                  Navigator.pop(context);
-                                }
-                              } catch (_) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('筛选未保存，请重试')),
-                                  );
-                                }
-                              } finally {
-                                if (mounted) setState(() => saving = false);
-                              }
-                            },
-                      child: Text(saving ? '正在保存…' : '应用筛选'),
-                    ),
-                  ),
-                ],
-              ),
+    return FilterPanel(
+      busy: saving,
+      onReset: !available
+          ? null
+          : () => setState(() {
+              draft = draft.kind == DiscoveryKind.recommendations
+                  ? const DiscoveryFilter.recommendations()
+                  : const DiscoveryFilter();
+            }),
+      onApply: available ? apply : null,
+      body: (_) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          choices(
+            '栏目',
+            [
+              (DiscoveryKind.recommendations, '每周推荐'),
+              (DiscoveryKind.movies, '影片排行'),
+              (DiscoveryKind.top250, 'Top 250'),
+              (DiscoveryKind.playback, '播放排行'),
             ],
+            draft.kind,
+            (v) => update(kind: v),
           ),
-        ),
+          if (draft.kind == DiscoveryKind.recommendations)
+            periodChoices()
+          else ...[
+            if (draft.kind != DiscoveryKind.playback) ...[
+              choices(
+                '影片范围',
+                [
+                  (0, '有码'),
+                  (3, 'FC2'),
+                  if (draft.kind == DiscoveryKind.top250) ...[
+                    (-1, '全部影片'),
+                    (-2, '按年份'),
+                  ],
+                ],
+                draft.year != null ? -2 : draft.zone?.index ?? -1,
+                (v) => v == -2
+                    ? update(year: DateTime.now().year)
+                    : v == -1
+                    ? update(all: true)
+                    : update(zone: v == 3 ? JavdbZone.fc2 : JavdbZone.censored),
+              ),
+              if (draft.year != null) ...[
+                const SizedBox(height: 12),
+                AppMenuSelect<int>(
+                  label: '榜单年份',
+                  value: draft.year!,
+                  options: [
+                    for (var y = DateTime.now().year; y >= 1970; y--)
+                      (y, '$y 年'),
+                  ],
+                  onChanged: saving ? (_) {} : (v) => update(year: v),
+                ),
+              ],
+            ],
+            if (draft.kind != DiscoveryKind.top250)
+              choices(
+                '榜单周期',
+                [
+                  (JavdbPeriod.daily, '日榜'),
+                  (JavdbPeriod.weekly, '周榜'),
+                  (JavdbPeriod.monthly, '月榜'),
+                ],
+                draft.period,
+                (v) => update(period: v),
+              ),
+          ],
+          if (!available)
+            const Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: Text('账号状态已变化，请关闭后重试'),
+            ),
+        ],
       ),
     );
   }

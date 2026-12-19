@@ -113,8 +113,14 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     if (item == null) {
       return Scaffold(
         appBar: AppBar(
-          title: Text(
-            widget.id.startsWith('javbus:actress:') ? '演员资料' : '影片详情',
+          title: Semantics(
+            namesRoute: true,
+            label:
+                widget.id.startsWith('javbus:actress:') ||
+                    widget.id.startsWith('javdb:actress:')
+                ? '演员资料'
+                : '影片详情',
+            child: const SizedBox.shrink(),
           ),
         ),
         body: ReadFailureBoundary(

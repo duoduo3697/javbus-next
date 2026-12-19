@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import 'supplement_session.dart';
+import 'browse_filter.dart';
 
 final supplementSessionProvider = Provider<SupplementSession?>((ref) => null);
 
@@ -64,4 +65,17 @@ final fc2MovieRangeProvider = NotifierProvider<Fc2MovieRange, MovieRange>(
 class Fc2MovieRange extends MovieRangeController {
   @override
   String get preferenceKey => 'library.fc2.movieRange';
+  @override
+  MovieRange get fallback {
+    try {
+      final saved = BrowseFilter.parse(
+        ref.read(preferencesProvider).getString('browse.3') ?? '',
+      );
+      return saved.zone == 3 && saved.flags.contains('m')
+          ? MovieRange.magnet
+          : MovieRange.all;
+    } on Object {
+      return MovieRange.all;
+    }
+  }
 }

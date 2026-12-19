@@ -1,0 +1,174 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:jnext/features/javdb/browse_filter.dart';
+import 'package:jnext/features/javdb/browse_state.dart';
+import 'package:jnext/features/javdb/supplement_state.dart';
+import 'package:jnext/features/javdb/supplement_catalog.dart';
+import 'package:jnext/features/library/bus_genres.dart';
+import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/state/app_state.dart';
+
+import 'browse_test.dart';
+import 'javdb_test.dart' show jsonBody;
+import 'supplement_test.dart';
+import 'support.dart';
+
+class TailSite extends BrowseSite {
+  String mode = 'empty';
+  @override
+  FutureOr<ResponseBody> respond(RequestOptions r) {
+    if (r.uri.path == '/api/v1/movies/tags') {
+      return jsonBody({
+        'current_page': 1,
+        'movies': mode == 'empty'
+            ? []
+            : mode == 'malformed'
+            ? {}
+            : [movie()],
+      });
+    }
+    return super.respond(r);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('canonical magnet range synchronizes both directions and retains tags/date/sort', () async {
+    SharedPreferences.setMockInitialValues({
+      'browse.3': const BrowseFilter(
+        zone: 3,
+        flags: ['m', 'c'],
+        tags: {'42': '分类'},
+        year: 2025,
+        sort: BrowseSort.score,
+      ).key,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final c = ProviderContainer(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(c.dispose);
+    expect(c.read(fc2MovieRangeProvider), MovieRange.magnet);
+    expect(c.read(browseFilterProvider(3)).flags, contains('m'));
+    await c.read(fc2MovieRangeProvider.notifier).select(MovieRange.all);
+    final filter = c.read(browseFilterProvider(3));
+    expect(filter.flags, ['c']);
+    expect(filter.tags, {'42': '分类'});
+    expect(filter.year, 2025);
+    expect(filter.sort, BrowseSort.score);
+    await c
+        .read(browseFilterProvider(3).notifier)
+        .select(filter.copyWith(flags: ['m', 'i']));
+    expect(c.read(fc2MovieRangeProvider), MovieRange.magnet);
+    expect(c.read(movieRangeProvider), MovieRange.all);
+    final fresh = ProviderContainer(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(fresh.dispose);
+    expect(fresh.read(browseFilterProvider(3)).tags, {'42': '分类'});
+    await fresh.read(movieRangeProvider.notifier).select(MovieRange.magnet);
+    expect(fresh.read(browseFilterProvider(0)).flags, ['m']);
+  });
+  test(
+    'explicit canonical preference wins over legacy browse magnet',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'library.fc2.movieRange': 'all',
+        'browse.3': const BrowseFilter(zone: 3, flags: ['m']).key,
+      });
+      final c = ProviderContainer(
+        overrides: [
+          preferencesProvider.overrideWithValue(
+            await SharedPreferences.getInstance(),
+          ),
+        ],
+      );
+      addTearDown(c.dispose);
+      expect(c.read(browseFilterProvider(3)).flags, isEmpty);
+    },
+  );
+  test('Bus taxonomy rollback preserves previous scope when entity selection fails', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final c = ProviderContainer(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(c.dispose);
+    await c.read(busGenresProvider.notifier).select({'3': '分类'});
+    await expectLater(
+      c
+          .read(busGenresProvider.notifier)
+          .select({}, beforePublish: () async => throw StateError('fixture')),
+      throwsStateError,
+    );
+    expect(c.read(busGenresProvider).filter, 'javbus:genre:3');
+    final fresh = ProviderContainer(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(fresh.dispose);
+    expect(fresh.read(busGenresProvider).tags, {'3': '分类'});
+  });
+  test('only confirmed empty tail tolerates reset current_page', () async {
+    final site = TailSite(), f = await supplement(fixture: TailSite());
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    final q = FeedQuery(
+      ContentKind.movie,
+      filter: const BrowseFilter(zone: 3).key,
+    );
+    expect((await repo.fetch(q, 1)).nextPage, isNull);
+    final other = await supplement(fixture: site);
+    final checked = SupplementCatalog(
+      TestCatalogRepository(),
+      other.session,
+      MemoryStore(),
+    );
+    addTearDown(checked.dispose);
+    site.mode = 'nonempty';
+    await expectLater(checked.fetch(q, 1), throwsA(isA<CatalogFailure>()));
+    site.mode = 'malformed';
+    await expectLater(checked.fetch(q, 1), throwsA(anything));
+  });
+  test('entity query preserves tested m/c tags and series score; rejects untested combinations', () async {
+    final f = await supplement(fixture: BrowseSite());
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    final value = BrowseFilter(
+      zone: 0,
+      entity: const BrowseEntity('series', 'sample', '系列'),
+      flags: ['m', 'c'],
+      tags: {'42': '分类'},
+      sort: BrowseSort.score,
+    );
+    await repo.fetch(FeedQuery(ContentKind.movie, filter: value.key), 0);
+    final request = f.site.adapter.calls.last;
+    expect(request.uri.queryParameters['filter_by'], '0:s:sample:c,m::');
+    expect(request.uri.queryParameters['filter_by_tags'], '42');
+    expect(request.uri.queryParameters['sort_by'], 'score');
+    for (final invalid in [
+      value.copyWith(year: 2025),
+      value.copyWith(flags: ['s']),
+      value.copyWith(sort: BrowseSort.hit),
+      BrowseFilter(zone: 3, entity: value.entity),
+      const BrowseFilter(
+        zone: 0,
+        entity: BrowseEntity('maker', 'sample', '制作商'),
+        sort: BrowseSort.score,
+      ),
+    ]) {
+      expect(() => BrowseFilter.parse(invalid.key), throwsFormatException);
+    }
+  });
+}

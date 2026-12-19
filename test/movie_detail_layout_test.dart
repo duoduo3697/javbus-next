@@ -225,7 +225,13 @@ void main() {
           await show(tester, find.text('示例演员1'));
           await tester.tap(find.text('示例演员1'));
           await tester.pumpAndSettle();
-          expect(find.text('演员资料'), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics && widget.properties.label == '演员资料',
+            ),
+            findsOneWidget,
+          );
           await tester.tap(find.byType(BackButton));
           await tester.pumpAndSettle();
           expect(find.text('收起演员'), findsOneWidget);

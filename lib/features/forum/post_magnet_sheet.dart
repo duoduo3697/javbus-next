@@ -158,7 +158,7 @@ class _MagnetSheetState extends ConsumerState<_MagnetSheet> {
                 children: [
                   Expanded(
                     child: Text(
-                      '本页链接 · ${widget.items.length}',
+                      '已加载链接 · ${widget.items.length}',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
@@ -170,23 +170,13 @@ class _MagnetSheetState extends ConsumerState<_MagnetSheet> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '当前已加载内容',
-                  style: TextStyle(fontSize: 12, color: colors.mutedForeground),
-                ),
-              ),
-            ),
             Expanded(
               child: widget.items.isEmpty
                   ? const Center(
                       child: Padding(
                         padding: EdgeInsets.all(24),
                         child: Text(
-                          '当前已加载内容中未发现下载链接或疑似 BT 哈希',
+                          '未发现下载链接或疑似 BT 哈希',
                           textAlign: TextAlign.center,
                         ),
                       ),

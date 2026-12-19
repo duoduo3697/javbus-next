@@ -30,7 +30,15 @@ class CacheSnapshots {
         'vendors': info.vendors.map((key, v) => MapEntry(key, [v.id, v.name])),
       },
     // Works are dynamic and loaded through their own paginated feed.
-    if (value.actressInfo case final info?) 'actress': {'fields': info.fields},
+    if (value.actressInfo case final info?)
+      'actress': {
+        'fields': info.fields,
+        if (info.workOptions case final options?)
+          'workOptions': {
+            'flags': options.flags,
+            'genres': options.genres.map(genre).toList(),
+          },
+      },
   };
 
   static CatalogItem decodeItem(Map<String, dynamic> j) {
@@ -98,6 +106,18 @@ class CacheSnapshots {
           ? null
           : ActressInfo(
               fields: Map<String, String>.from(actress['fields'] as Map),
+              workOptions: actress['workOptions'] is Map
+                  ? ActorWorkOptions(
+                      flags: Map<String, String>.from(
+                        actress['workOptions']['flags'] as Map,
+                      ),
+                      genres: [
+                        for (final g
+                            in actress['workOptions']['genres'] as List)
+                          decodeGenre(Map<String, dynamic>.from(g as Map)),
+                      ],
+                    )
+                  : null,
             ),
     );
   }
@@ -106,11 +126,13 @@ class CacheSnapshots {
     'id': g.id,
     'name': g.name,
     'group': g.group,
+    if (g.count != null) 'count': g.count,
   };
   static CatalogGenre decodeGenre(Map<String, dynamic> j) => CatalogGenre(
     id: j['id'] as String,
     name: j['name'] as String,
     group: j['group'] as String?,
+    count: j['count'] as int?,
   );
   static Map<String, Object?> page(ContentPage p) => {
     'items': p.items.map(item).toList(),

@@ -182,7 +182,13 @@ void main() {
           expect(find.text('厂商后页作品'), findsOneWidget);
           await tester.tap(find.byType(BackButton));
           await tester.pumpAndSettle();
-          expect(find.text('影片详情'), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics && widget.properties.label == '影片详情',
+            ),
+            findsOneWidget,
+          );
         }
         expect(tester.takeException(), isNull);
       },

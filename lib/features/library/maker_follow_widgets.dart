@@ -7,6 +7,7 @@ import '../../shared/widgets/content_widgets.dart';
 import '../auth/auth_repository.dart';
 import '../profile/profile_repository.dart';
 import 'maker_follows.dart';
+import 'bus_genres.dart';
 import 'library_filter_sheet.dart';
 
 void _error(BuildContext context, Object error) {
@@ -111,9 +112,10 @@ class MakerLibraryFeed extends ConsumerWidget {
       }
     }
 
+    final scope = selected ?? ref.watch(busGenresProvider).filter;
     return ContentFeed(
-      key: PageStorageKey(('maker-library', profile?.owner, selected)),
-      query: FeedQuery(ContentKind.movie, filter: selected),
+      key: PageStorageKey(('maker-library', profile?.owner, scope)),
+      query: FeedQuery(ContentKind.movie, filter: scope),
       groupMoviesByDate: true,
       onRefresh: sync,
       onFirstPage: selected == null || !selected.startsWith('javbus:studio:')
@@ -275,9 +277,7 @@ class _MakerPickerState extends ConsumerState<MakerPicker> {
           Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              keyword.isEmpty
-                  ? '还没有收藏的$label\n可在影片详情的$label旁点击爱心'
-                  : '没有匹配的$label',
+              keyword.isEmpty ? '还没有收藏的$label' : '没有匹配的$label',
               textAlign: TextAlign.center,
             ),
           ),
@@ -288,15 +288,7 @@ class _MakerPickerState extends ConsumerState<MakerPicker> {
                   ? entry.displayName
                   : '${entry.displayName} · ${entry.prefixes.join(' / ')}',
             ),
-            subtitle: (widget.series && entry.alias.isEmpty)
-                ? null
-                : Text(
-                    [
-                      if (entry.alias.isNotEmpty) entry.maker.name,
-                      if (!widget.series)
-                        entry.prefixes.isEmpty ? '选择后从近期作品识别番号前缀' : '近期作品前缀',
-                    ].join(' · '),
-                  ),
+            subtitle: entry.alias.isEmpty ? null : Text(entry.maker.name),
             leading: widget.selected == entry.maker.id
                 ? const Icon(Icons.check)
                 : null,

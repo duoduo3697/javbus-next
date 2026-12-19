@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart' show Size, Tab, TabBar, ValueKey;
+import 'package:material_ui/material_ui.dart'
+    show Semantics, Size, Tab, TabBar, ValueKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -101,7 +102,7 @@ void main() {
         store: store,
       );
       await tap(tester, find.text('发现'));
-      expect(find.text('影片排行 · 周榜'), findsOneWidget);
+      expect(find.text('影片排行'), findsOneWidget);
       expect(find.text('重置'), findsNothing);
       expect(find.text('虚构普通影片 normal1'), findsWidgets);
       await tap(tester, find.byTooltip('筛选发现'));
@@ -109,21 +110,30 @@ void main() {
       expect(find.widgetWithText(ContentTag, 'FC2'), findsNothing);
       await tap(tester, find.widgetWithText(ContentTag, '月榜'));
       await tap(tester, find.byTooltip('关闭筛选'));
-      expect(find.text('影片排行 · 周榜'), findsOneWidget);
+      expect(find.text('影片排行'), findsOneWidget);
       await tap(tester, find.byTooltip('筛选发现'));
       await tap(tester, find.widgetWithText(ContentTag, '播放排行'));
       await tap(tester, find.widgetWithText(ContentTag, '月榜'));
-      await tap(tester, find.text('应用筛选'));
-      expect(find.text('播放排行 · 月榜'), findsOneWidget);
+      await tap(tester, find.text('应用'));
+      expect(find.text('播放排行'), findsOneWidget);
       expect(find.text('重置'), findsOneWidget);
       await tap(tester, find.text('虚构普通影片 normal1').first);
-      expect(find.text('影片详情'), findsOneWidget);
-      final context = tester.element(find.text('影片详情'));
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '影片详情',
+        ),
+        findsOneWidget,
+      );
+      final context = tester.element(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '影片详情',
+        ),
+      );
       GoRouter.of(context).pop();
       await settle(tester);
-      expect(find.text('播放排行 · 月榜'), findsOneWidget);
+      expect(find.text('播放排行'), findsOneWidget);
       await tap(tester, find.text('重置'));
-      expect(find.text('影片排行 · 周榜'), findsOneWidget);
+      expect(find.text('影片排行'), findsOneWidget);
       await tester.runAsync(f.session.logout);
       await settle(tester);
       expect(find.text('发现'), findsNothing);
@@ -167,11 +177,11 @@ void main() {
       );
       await tap(tester, find.text('发现'));
       await tap(tester, find.byTooltip('筛选发现'));
-      final left = tester.getTopLeft(find.text('筛选发现')).dx;
-      for (final label in ['榜单类型', '影片范围', '榜单周期']) {
+      final left = tester.getTopLeft(find.text('筛选')).dx;
+      for (final label in ['栏目', '影片范围', '榜单周期']) {
         expect(tester.getTopLeft(find.text(label)).dx, closeTo(left, 1));
       }
-      for (final label in ['影片排行', '有码', '日榜']) {
+      for (final label in ['每周推荐', '有码', '日榜']) {
         expect(
           tester.getTopLeft(find.widgetWithText(ContentTag, label)).dx,
           closeTo(left, 1),
@@ -180,7 +190,7 @@ void main() {
       await tap(tester, find.widgetWithText(ContentTag, 'Top 250'));
       expect(find.widgetWithText(ContentTag, '日榜'), findsNothing);
       await tap(tester, find.widgetWithText(ContentTag, '按年份'));
-      await tap(tester, find.text('应用筛选'));
+      await tap(tester, find.text('应用'));
       final container = ProviderScope.containerOf(
         tester.element(find.byType(DiscoveryFeed)),
       );

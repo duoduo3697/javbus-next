@@ -254,6 +254,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byTooltip('管理本地文件').first);
         await tester.tap(find.byTooltip('管理本地文件').first);
         await tester.pumpAndSettle();
         await tester.tap(find.text('移除失效记录'));
@@ -390,6 +391,8 @@ void main() {
           }
           expect(find.textContaining('OTHER-456'), findsNothing);
           await tester.ensureVisible(find.text(video.name));
+          await tester.ensureVisible(find.byTooltip('管理本地文件').first);
+          await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('管理本地文件').first);
           await tester.pumpAndSettle();
           expect(find.text('本地播放'), findsOneWidget);
@@ -459,6 +462,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('管理本地文件').first);
       await tester.tap(find.byTooltip('管理本地文件').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('手动匹配'));
@@ -506,6 +510,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('管理本地文件').first);
       await tester.tap(find.byTooltip('管理本地文件').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('手动匹配'));

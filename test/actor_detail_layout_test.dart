@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jnext/features/library/actress_detail.dart';
+import 'package:jnext/features/library/movie_date_groups.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jnext/shared/widgets/catalog_image.dart';
@@ -27,7 +28,20 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byType(ItemCard).first);
           await tester.pumpAndSettle();
-          expect(find.text('演员资料'), findsOneWidget);
+          expect(find.byType(MovieDateGroups), findsNothing);
+          expect(
+            tester
+                .widget<ContentFeed>(find.byType(ContentFeed))
+                .groupMoviesByDate,
+            isFalse,
+          );
+          expect(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics && widget.properties.label == '演员资料',
+            ),
+            findsOneWidget,
+          );
           expect(
             tester.getSize(find.byKey(const ValueKey('actor-portrait'))),
             const Size(80, 80),
@@ -68,15 +82,25 @@ void main() {
           final heading = tester.getRect(
             find.byKey(const ValueKey('actor-works-heading')),
           );
-          final range = tester.getRect(find.byType(MovieRangeSelect));
-          expect(heading.center.dy, closeTo(range.center.dy, 1));
-          expect(heading.right, lessThanOrEqualTo(range.left));
-          await tester.ensureVisible(find.byType(MovieRangeSelect));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('影片资源范围'));
+          expect(find.byType(MovieRangeSelect), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byType(FavoriteButton),
+            ),
+            findsNothing,
+          );
+          final favorite = find.descendant(
+            of: find.byKey(const ValueKey('actor-name-actions')),
+            matching: find.byType(FavoriteButton),
+          );
+          expect(favorite, findsOneWidget);
+          expect(tester.widget<FavoriteButton>(favorite).iconSize, 20);
+          expect(tester.getSize(favorite), const Size(48, 48));
+          await tester.tap(find.byTooltip('筛选影片'));
           await tester.pumpAndSettle();
           expect(find.text('已有磁力'), findsOneWidget);
-          await tester.tap(find.text('全部影片').last);
+          await tester.tap(find.byTooltip('关闭筛选'));
           await tester.pumpAndSettle();
           final wide = size.width >= 840 * scale;
           if (wide) {

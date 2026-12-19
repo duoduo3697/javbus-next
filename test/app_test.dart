@@ -82,13 +82,13 @@ void main() {
           )
           .position
           .pixels;
-      for (final tab in ['类型', '演员', '有码', '演员', '类型', '有码']) {
+      for (final tab in ['演员', '有码', '演员', '有码']) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
       }
       expect(repo.requests[ContentKind.movie], 1);
       expect(repo.requests[ContentKind.actress], 1);
-      expect(repo.genres, 1);
+      expect(repo.genres, 0);
       expect(
         tester
             .state<ScrollableState>(
@@ -164,21 +164,15 @@ void main() {
     'phone: detail, favorite, branch restoration, search stack and persisted appearance',
     (tester) async {
       await launch(tester);
-      await tester.tap(find.text('类型'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('日常'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('片源库'),
-        findsNothing,
-      ); // Secondary route hides the bottom bar.
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('有码'));
-      await tester.pumpAndSettle();
+      expect(find.widgetWithText(Tab, '类型'), findsNothing);
       await tester.tap(find.byType(ItemCard).first);
       await tester.pumpAndSettle();
-      expect(find.text('影片详情'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '影片详情',
+        ),
+        findsOneWidget,
+      );
       await tester.tap(
         find.descendant(
           of: find.byType(AppBar),

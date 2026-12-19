@@ -263,7 +263,7 @@ void main() {
       await tester.pumpAndSettle();
       repo.queries['old']!.complete(ContentPage([movie(99)], null));
       await tester.pumpAndSettle();
-      expect(find.text('这里还没有内容\n试试其他关键词吧'), findsOneWidget);
+      expect(find.text('没有找到相关影片'), findsOneWidget);
       expect(find.text('虚构真实协议影片 99'), findsNothing);
       expect(
         tester.widget<EditableText>(find.byType(EditableText)).controller.text,

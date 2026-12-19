@@ -29,9 +29,12 @@ final movieRangeProvider = NotifierProvider<MovieRangeController, MovieRange>(
 
 class MovieRangeController extends Notifier<MovieRange> {
   String get preferenceKey => 'library.movieRange';
+  MovieRange get fallback => MovieRange.all;
   @override
   MovieRange build() =>
-      ref.read(preferencesProvider).getString(preferenceKey) == 'magnet'
+      ref.read(preferencesProvider).getString(preferenceKey) == null
+      ? fallback
+      : ref.read(preferencesProvider).getString(preferenceKey) == 'magnet'
       ? MovieRange.magnet
       : MovieRange.all;
 
