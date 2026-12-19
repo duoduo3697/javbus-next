@@ -10,6 +10,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 final diskCacheProvider = Provider<DiskCache?>((ref) => null);
 const cacheGigabyte = 1024 * 1024 * 1024;
 
+/// In-flight reads hold the version at which they started. Links point only
+/// forward, so invalidations are collectible once those reads finish.
+/// A full clear starts a disconnected chain.
+final class CacheGeneration {
+  CacheGeneration._();
+  ({String key, bool prefix, CacheGeneration next})? _change;
+
+  bool _allows(String key, CacheGeneration current) {
+    var version = this;
+    while (version != current) {
+      final change = version._change;
+      if (change == null ||
+          (change.prefix ? key.startsWith(change.key) : key == change.key)) {
+        return false;
+      }
+      version = change.next;
+    }
+    return true;
+  }
+}
+
 class DiskCache {
   DiskCache(this.directory, {this.maxBytes = cacheGigabyte});
   final Future<Directory> Function() directory;
@@ -23,8 +44,8 @@ class DiskCache {
   final _reload = <String>{};
   Future<void> _pending = Future.value();
   Directory? _root;
-  int _generation = 0;
-  int get generation => _generation;
+  var _generation = CacheGeneration._();
+  CacheGeneration get generation => _generation;
   Future<void> reloadImage(String key) async {
     await remove(key);
     _reload.add(key);
@@ -136,9 +157,9 @@ class DiskCache {
   Future<void> write(
     String key,
     List<int> bytes, {
-    int? generation,
+    CacheGeneration? generation,
   }) => _serial(() async {
-    if (generation != null && generation != _generation) return;
+    if (generation != null && !generation._allows(key, _generation)) return;
     if (bytes.isEmpty || bytes.length > maxBytes) return;
     try {
       final root = await _open();
@@ -212,41 +233,49 @@ class DiskCache {
   Future<void> writeJson(
     String key,
     Map<String, Object?> value, {
-    int? generation,
+    CacheGeneration? generation,
   }) => write(key, utf8.encode(jsonEncode(value)), generation: generation);
 
-  Future<void> remove(String key) {
-    _generation++;
-    _requests.remove(key);
+  Future<void> remove(String key) => _invalidate(key, prefix: false);
+  Future<void> removePrefix(String prefix) => _invalidate(prefix, prefix: true);
+
+  Future<void> _invalidate(String target, {required bool prefix}) {
+    final next = CacheGeneration._();
+    _generation._change = (key: target, prefix: prefix, next: next);
+    _generation = next;
+    // Detach before awaiting disk I/O so new reads never join a stale load.
+    if (prefix) {
+      _requests.removeWhere((key, _) => key.startsWith(target));
+    } else {
+      _requests.remove(target);
+    }
     return _serial(() async {
       try {
         final root = await _open();
-        final name = _entries.remove(key);
-        _sizes.remove(key);
-        _used.remove(key);
+        final keys = prefix
+            ? _entries.keys.where((key) => key.startsWith(target)).toList()
+            : [target];
+        final removed = <String>[];
+        for (final key in keys) {
+          final name = _entries.remove(key);
+          if (name == null) continue;
+          removed.add(name);
+          _sizes.remove(key);
+          _used.remove(key);
+        }
+        if (removed.isEmpty) return;
         await _index(root);
-        if (name != null) {
-          final file = File('${root.path}/$name');
-          if (await file.exists()) await file.delete();
+        for (final name in removed) {
+          try {
+            await File('${root.path}/$name').delete();
+          } on FileSystemException {
+            // Missing files are fine. Unindexed files are swept on next open.
+          }
         }
       } on Object {
-        /* Missing cache files are already invalidated. */
+        // Cache I/O must not prevent rebuilding data from the network.
       }
     });
-  }
-
-  Future<void> removePrefix(String prefix) async {
-    final keys = await _serial(() async {
-      try {
-        await _open();
-        return _entries.keys.where((key) => key.startsWith(prefix)).toList();
-      } on Object {
-        return <String>[];
-      }
-    });
-    for (final key in keys) {
-      await remove(key);
-    }
   }
 
   Future<int> size() => _serial(() async {
@@ -285,7 +314,7 @@ class DiskCache {
   }
 
   Future<void> clear() {
-    _generation++;
+    _generation = CacheGeneration._();
     _requests.clear();
     _reload.clear();
     return _serial(() async {

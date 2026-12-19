@@ -141,9 +141,11 @@ class MovieSearchController extends ChangeNotifier {
     for (final entry in incoming.entries) {
       final previous = _matches[entry.key]?.display;
       _matches[entry.key] = MovieSearchMatch(
-        previous != null && entry.value.any((i) => i.id == previous.id)
-            ? previous
-            : entry.value.first,
+        // Keep the first source and row position, but use its latest snapshot.
+        entry.value.firstWhere(
+          (item) => item.id == previous?.id,
+          orElse: () => entry.value.first,
+        ),
         entry.value,
       );
     }

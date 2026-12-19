@@ -16,6 +16,8 @@ import 'package:jnext/shared/data/disk_cache.dart';
 import 'package:jnext/shared/data/forum_models.dart';
 import 'package:jnext/shared/state/feed_controller.dart';
 
+import 'package:jnext/features/search/movie_search_controller.dart';
+
 import 'support.dart';
 import 'javbus_test.dart' show client, fixture, body, FixtureAdapter;
 import 'forum_live_test.dart' show ForumFixtureSite;
@@ -102,6 +104,30 @@ class PagedSnapshots extends SnapshotForum {
       ], uri: pageUrl!);
 }
 
+class _SearchFeed extends SnapshotFeed {
+  ContentPage page(String title) => ContentPage([
+    CatalogItem(
+      id: 'javbus:movie:DEMO-123',
+      kind: ContentKind.movie,
+      movieCode: 'DEMO-123',
+      title: title,
+      subtitle: '',
+      body: '',
+    ),
+  ], null);
+
+  @override
+  Future<ContentPage?> cachedFeed(
+    FeedQuery query,
+    int index, {
+    Uri? pageUrl,
+  }) async => query.filter == null ? page('旧标题') : null;
+
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int index, {Uri? pageUrl}) async =>
+      query.filter == null ? await pending.future : const ContentPage([], null);
+}
+
 void main() {
   late Directory root;
   late DiskCache cache;
@@ -113,6 +139,29 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test(
+    'same source and ID refresh the preview without switching sources',
+    () async {
+      final repo = _SearchFeed();
+      final search = MovieSearchController(
+        repo,
+        'DEMO-123',
+        MovieSearchType.all,
+        MovieRange.all,
+      );
+      addTearDown(search.dispose);
+      final loaded = search.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(search.matches.single.display.title, '旧标题');
+      repo.pending.complete(repo.page('新标题'));
+      await loaded;
+      await Future<void>.delayed(Duration.zero);
+      final match = search.matches.single;
+      expect(match.records.single.title, '新标题');
+      expect(match.display.id, match.records.single.id);
+      expect(match.display.title, '新标题');
+    },
+  );
   test(
     'first actress detail also persists its works page with account and range',
     () async {
