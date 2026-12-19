@@ -126,6 +126,19 @@ void expectOneEditor() {
   );
 }
 
+void expectVisibleSearch(WidgetTester tester) {
+  final field = find.byType(TextField);
+  expect(field.hitTestable(), findsOneWidget);
+  final viewport = find.descendant(
+    of: find.byType(FilterPanel),
+    matching: find.byType(SingleChildScrollView),
+  );
+  final bounds = tester.getRect(viewport.first);
+  final search = tester.getRect(field);
+  expect(search.top, greaterThanOrEqualTo(bounds.top - 0.5));
+  expect(search.bottom, lessThanOrEqualTo(bounds.bottom + 0.5));
+}
+
 void main() {
   testWidgets(
     'Bus actor production page has one right filter and one draft range summary',
@@ -331,6 +344,7 @@ void main() {
           expectOneEditor();
           expect(find.text('应用').hitTestable(), findsOneWidget);
           expect(find.text('重置').hitTestable(), findsOneWidget);
+          expectVisibleSearch(tester);
           tester.view.resetViewInsets();
           await tester.pumpAndSettle();
           await tap(tester, find.byTooltip('关闭筛选'));
@@ -452,7 +466,7 @@ void main() {
             expectOneEditor();
             expect(find.text('应用').hitTestable(), findsOneWidget);
             expect(find.text('重置').hitTestable(), findsOneWidget);
-            expect(find.byType(TextField).hitTestable(), findsOneWidget);
+            expectVisibleSearch(tester);
             tester.view.resetViewInsets();
             await tester.pumpAndSettle();
             await tap(tester, find.byTooltip('关闭筛选'));

@@ -27,12 +27,41 @@ Future<T?> showFilterPanel<T>(
     useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
+    showDragHandle: false,
     constraints: const BoxConstraints(maxWidth: 560),
     backgroundColor: context.theme.colors.background,
     builder: (context) => Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: builder(context),
+      child: LayoutBuilder(
+        builder: (context, bounds) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // The built-in handle always reserves 48 dp, even when the
+            // landscape keyboard leaves room only for the field and actions.
+            if (bounds.maxHeight >= 3 * kMinInteractiveDimension + 16)
+              Semantics(
+                button: true,
+                label: MaterialLocalizations.of(context)
+                    .modalBarrierDismissLabel,
+                onTap: () => Navigator.maybePop(context),
+                child: SizedBox.square(
+                  dimension: kMinInteractiveDimension,
+                  child: Center(
+                    child: Container(
+                      width: 32,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Flexible(child: builder(context)),
+          ],
+        ),
+      ),
     ),
   );
 }
