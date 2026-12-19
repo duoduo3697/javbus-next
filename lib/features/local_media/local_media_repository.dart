@@ -802,8 +802,6 @@ class LocalMediaRepository extends ChangeNotifier {
     releaseDate: item.releaseDate,
     resourceTags: item.resourceTags,
   );
-  List<LocalVideo> forMovie(String owner, String movie) =>
-      videos.where((v) => v.bindings[owner] == movie).toList();
   Future<Duration> position(LocalVideo video) async {
     final value = await store.readRecord('local-media/progress/${video.id}');
     return Duration(milliseconds: int.tryParse(value ?? '') ?? 0);

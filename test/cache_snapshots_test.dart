@@ -71,8 +71,6 @@ class SnapshotFeed extends TestCatalogRepository implements CatalogSnapshots {
       pending.future;
   @override
   Future<CatalogItem?> refreshDetail(String id) => load(id);
-  @override
-  Future<List<CatalogGenre>> refreshGenres() => fetchGenres();
 }
 
 class PagedSnapshots extends SnapshotForum {

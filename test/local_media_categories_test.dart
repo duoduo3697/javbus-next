@@ -7,7 +7,7 @@ import 'package:jnext/features/local_media/local_media_repository.dart';
 import 'package:jnext/shared/data/catalog.dart';
 
 import 'local_media_test.dart'
-    show MediaPlatformFixture, root, video, other, movie;
+    show TestMediaBindings, MediaPlatformFixture, root, video, other, movie;
 import 'support.dart';
 import 'unified_search_test.dart' show film, SearchLanes;
 

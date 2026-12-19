@@ -38,10 +38,9 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
             CacheSnapshots.decodeGenre(g as Map<String, dynamic>),
         ],
       ) ??
-      await refreshGenres();
+      await _refreshGenres();
 
-  @override
-  Future<List<CatalogGenre>> refreshGenres() async {
+  Future<List<CatalogGenre>> _refreshGenres() async {
     final generation = cache?.generation;
     final result = JavbusParser.genres(
       await client.get(Uri.parse('$javbusOrigin/genre')),

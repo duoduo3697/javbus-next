@@ -18,7 +18,14 @@ import 'package:jnext/features/local_media/local_player_page.dart';
 import 'package:jnext/shared/state/app_state.dart';
 
 import 'local_media_test.dart'
-    show MediaPlatformFixture, MatchingCatalog, root, video, other, movie;
+    show
+        TestMediaBindings,
+        MediaPlatformFixture,
+        MatchingCatalog,
+        root,
+        video,
+        other,
+        movie;
 
 import 'package:jnext/shared/data/catalog.dart';
 

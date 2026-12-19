@@ -851,10 +851,6 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
 
   @override
   Future<List<CatalogGenre>> fetchGenres() => base.fetchGenres();
-  @override
-  Future<List<CatalogGenre>> refreshGenres() => base is CatalogSnapshots
-      ? (base as CatalogSnapshots).refreshGenres()
-      : base.fetchGenres();
 
   static String? _text(Object? value) =>
       value is String && value.trim().isNotEmpty ? value.trim() : null;
