@@ -378,8 +378,9 @@ class _FilterPreviewHostState extends State<FilterPreviewHost> {
   @override
   void initState() {
     super.initState();
-    if (!widget.scene.inline)
+    if (!widget.scene.inline) {
       WidgetsBinding.instance.addPostFrameCallback((_) => open());
+    }
   }
 
   Future<void> open() async {
@@ -522,7 +523,7 @@ Future<Map<String, Set<String>>?> showFilterCPreview(
       ),
     );
   }
-  if (tablet)
+  if (tablet) {
     return showDialog<Map<String, Set<String>>>(
       context: context,
       builder: (context) => Dialog(
@@ -538,6 +539,7 @@ Future<Map<String, Set<String>>?> showFilterCPreview(
         ),
       ),
     );
+  }
   return showModalBottomSheet<Map<String, Set<String>>>(
     context: context,
     isScrollControlled: true,
@@ -584,8 +586,9 @@ class _FilterCEditorState extends State<FilterCEditor> {
       yearly = true;
       values['范围'] = {'按年份'};
     }
-    if (kind != null)
+    if (kind != null) {
       values.putIfAbsent('栏目', () => {DiscoveryFilter(kind: kind!).label});
+    }
   }
 
   @override
@@ -863,8 +866,9 @@ class _FilterCEditorState extends State<FilterCEditor> {
     final media = MediaQuery.of(context);
     final tablet = media.size.shortestSide >= 600;
     final groups = sections;
-    if (!groups.any((section) => section.label == active))
+    if (!groups.any((section) => section.label == active)) {
       active = groups.first.label;
+    }
     final section = groups.firstWhere((section) => section.label == active);
     final simple =
         groups.length == 1 && !section.search && section.options.length <= 4;
@@ -1010,8 +1014,9 @@ class _FilterCEditorState extends State<FilterCEditor> {
                         keyword = '';
                         search.clear();
                         if (kind != null &&
-                            kind != DiscoveryKind.recommendations)
+                            kind != DiscoveryKind.recommendations) {
                           kind = DiscoveryKind.movies;
+                        }
                         yearly = false;
                       }),
                       child: const Text('重置'),

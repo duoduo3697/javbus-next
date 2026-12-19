@@ -138,12 +138,14 @@ class _FilterABHostState extends State<FilterABHost> {
   @override
   void initState() {
     super.initState();
-    if (widget.sample)
+    if (widget.sample) {
       applied = {
         '分类': {'剧情', '新人', '单体作品', '其他'},
       };
-    if (!widget.scene.inline)
+    }
+    if (!widget.scene.inline) {
       WidgetsBinding.instance.addPostFrameCallback((_) => open());
+    }
   }
 
   Future<void> open() async {
@@ -286,18 +288,21 @@ class _FilterABEditorState extends State<FilterABEditor> {
       yearly = true;
       values['范围'] = {'按年份'};
     }
-    if (kind != null)
+    if (kind != null) {
       values.putIfAbsent('栏目', () => {DiscoveryFilter(kind: kind!).label});
-    if (widget.layout == FilterLayout.a && widget.initialSection != null)
+    }
+    if (widget.layout == FilterLayout.a && widget.initialSection != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final target = keys[widget.initialSection]?.currentContext;
-        if (target != null)
+        if (target != null) {
           Scrollable.ensureVisible(
             target,
             alignment: 0,
             duration: Duration.zero,
           );
+        }
       });
+    }
   }
 
   @override
@@ -387,7 +392,7 @@ class _FilterABEditorState extends State<FilterABEditor> {
   );
   Widget options(PreviewSection s) {
     if (s.label == '年月') return dateOptions();
-    if (s.toggle)
+    if (s.toggle) {
       return Row(
         children: [
           Expanded(
@@ -399,6 +404,7 @@ class _FilterABEditorState extends State<FilterABEditor> {
           ),
         ],
       );
+    }
     final keyword = keywords[s.label] ?? '';
     final visible = s.options
         .where(
@@ -521,7 +527,7 @@ class _FilterABEditorState extends State<FilterABEditor> {
   }
 
   String valueLabel(PreviewSection s) {
-    if (s.label == '年月')
+    if (s.label == '年月') {
       return [
             values['年份']?.firstOrNull,
             values['月份']?.firstOrNull,
@@ -531,6 +537,7 @@ class _FilterABEditorState extends State<FilterABEditor> {
               values['年份']?.firstOrNull,
               values['月份']?.firstOrNull,
             ].whereType<String>().join(' · ');
+    }
     final current = selected(s).toList();
     if (s.multiple) return current.isEmpty ? '不限' : current.join('、');
     return current.firstOrNull ?? '不限';
@@ -597,7 +604,7 @@ class _FilterABEditorState extends State<FilterABEditor> {
 
   Widget body(double width) {
     final groups = sections;
-    if (widget.layout == FilterLayout.b)
+    if (widget.layout == FilterLayout.b) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -608,9 +615,10 @@ class _FilterABEditorState extends State<FilterABEditor> {
           ],
         ],
       );
+    }
     final wide =
         width >= 640 && MediaQuery.textScalerOf(context).scale(14) <= 19;
-    if (!wide)
+    if (!wide) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -621,6 +629,7 @@ class _FilterABEditorState extends State<FilterABEditor> {
           ],
         ],
       );
+    }
     final short = groups
         .where((s) => !s.search && s.label != '年月' && s.options.length <= 6)
         .toList();
