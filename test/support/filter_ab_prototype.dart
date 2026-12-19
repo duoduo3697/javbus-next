@@ -672,6 +672,7 @@ class _FilterABEditorState extends State<FilterABEditor> {
             (tablet ? 48 : 56),
       ),
     );
+    final compact = maxHeight < 180;
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -680,39 +681,45 @@ class _FilterABEditorState extends State<FilterABEditor> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 20, right: 8),
-              child: SizedBox(
-                height: 56,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        widget.scene.sections.length == 1
-                            ? widget.scene.sections.first.label
-                            : '筛选',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
+            if (!compact)
+              Padding(
+                padding: const EdgeInsets.only(left: 20, right: 8),
+                child: SizedBox(
+                  height: 56,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.scene.sections.length == 1
+                              ? widget.scene.sections.first.label
+                              : '筛选',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: '关闭筛选',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(FLucideIcons.x, size: 20),
-                    ),
-                  ],
+                      IconButton(
+                        tooltip: '关闭筛选',
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(FLucideIcons.x, size: 20),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             Flexible(
               fit: FlexFit.loose,
               child: SingleChildScrollView(
                 key: const ValueKey('ab-body'),
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  compact ? 0 : 4,
+                  20,
+                  compact ? 0 : 16,
+                ),
                 child: LayoutBuilder(
                   builder: (context, bounds) => body(bounds.maxWidth),
                 ),
@@ -725,7 +732,12 @@ class _FilterABEditorState extends State<FilterABEditor> {
                     top: BorderSide(color: context.theme.colors.border),
                   ),
                 ),
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  compact ? 4 : 12,
+                  20,
+                  compact ? 4 : 16,
+                ),
                 child: Row(
                   children: [
                     TextButton(

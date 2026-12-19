@@ -70,6 +70,7 @@ class GenreFilterChoices extends ConsumerWidget {
       label: name,
       count: all.where((g) => id(g) == key).firstOrNull?.count,
       selected: tags.containsKey(key),
+      trailingIcon: tags.containsKey(key) ? FLucideIcons.check : null,
       onPressed: !enabled
           ? null
           : () {
@@ -89,7 +90,7 @@ class GenreFilterChoices extends ConsumerWidget {
     );
     Widget choices(Iterable<MapEntry<String, String>> entries) => Wrap(
       spacing: 8,
-      runSpacing: 4,
+
       children: [for (final e in entries) choice(e.key, e.value)],
     );
     Widget heading(String name) => Padding(
@@ -129,12 +130,14 @@ class GenreFilterChoices extends ConsumerWidget {
 class BusGenreFilterSheet extends StatefulWidget {
   const BusGenreFilterSheet({
     super.key,
+    this.initialGroup,
     required this.tags,
     required this.range,
     required this.valid,
     required this.onApply,
   });
   final Map<String, String> tags;
+  final String? initialGroup;
   final MovieRange range;
   final bool Function() valid;
   final Future<void> Function(Map<String, String>, MovieRange) onApply;
@@ -146,7 +149,7 @@ class _BusGenreFilterSheetState extends State<BusGenreFilterSheet> {
   late Map<String, String> tags = {...widget.tags};
   late MovieRange range = widget.range;
   final search = TextEditingController();
-  final searchKey = GlobalKey();
+
   String keyword = '';
   bool saving = false;
   @override
@@ -155,19 +158,10 @@ class _BusGenreFilterSheetState extends State<BusGenreFilterSheet> {
     super.dispose();
   }
 
-  Widget searchField() => TextField(
-    key: searchKey,
-    controller: search,
-    decoration: const InputDecoration(
-      hintText: '搜索分类',
-      prefixIcon: Icon(FLucideIcons.search),
-    ),
-    onChanged: (v) => setState(() => keyword = v),
-  );
   @override
   Widget build(BuildContext context) => FilterPanel(
     busy: saving,
-    search: searchField(),
+    initialGroup: widget.initialGroup,
     onReset: () => setState(() {
       tags = {};
       range = MovieRange.all;
@@ -192,29 +186,38 @@ class _BusGenreFilterSheetState extends State<BusGenreFilterSheet> {
               if (mounted) setState(() => saving = false);
             }
           },
-    body: (compact) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 8,
+    groups: [
+      FilterGroup(
+        title: '资源',
+        child: FilterChoices<MovieRange>(
+          value: range,
+          options: const [
+            (MovieRange.all, '全部影片'),
+            (MovieRange.magnet, '已有磁力'),
+          ],
+          onChanged: saving ? null : (value) => setState(() => range = value),
+        ),
+      ),
+      FilterGroup(
+        title: '分类',
+        fullWidth: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final value in MovieRange.values)
-              ContentTag(
-                label: value == MovieRange.all ? '全部影片' : '已有磁力',
-                selected: range == value,
-                onPressed: saving ? null : () => setState(() => range = value),
-              ),
+            FilterSearch(
+              controller: search,
+              onChanged: (v) => setState(() => keyword = v),
+            ),
+            GenreFilterChoices(
+              scope: 'bus',
+              tags: tags,
+              keyword: keyword,
+              enabled: !saving,
+              onChanged: (v) => setState(() => tags = v),
+            ),
           ],
         ),
-        if (!compact) ...[const SizedBox(height: 12), searchField()],
-        GenreFilterChoices(
-          scope: 'bus',
-          tags: tags,
-          keyword: keyword,
-          enabled: !saving,
-          onChanged: (v) => setState(() => tags = v),
-        ),
-      ],
-    ),
+      ),
+    ],
   );
 }

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'filter_panel.dart';
+
 class AppMenuItem<T> {
   const AppMenuItem({
     required this.value,
@@ -417,8 +419,10 @@ class AppMenuSelect<T> extends StatelessWidget {
     required this.options,
     required this.onChanged,
     this.outlined = true,
+    this.filterTitle,
   });
 
+  final String? filterTitle;
   final String label;
   final T value;
   final List<(T, String)> options;
@@ -431,20 +435,27 @@ class AppMenuSelect<T> extends StatelessWidget {
       final text =
           options.where((item) => item.$1 == value).firstOrNull?.$2 ?? '$value';
       Future<void> select() async {
-        final chosen = await chooseAppMenu<T>(
-          context,
-          label: label,
-          anchor: anchor,
-          matchAnchorWidth: true,
-          items: [
-            for (final (option, title) in options)
-              AppMenuItem(
-                value: option,
-                label: title,
-                selected: option == value,
-              ),
-          ],
-        );
+        final chosen = filterTitle != null
+            ? await chooseFilterOption<T>(
+                context,
+                title: filterTitle!,
+                value: value,
+                options: options,
+              )
+            : await chooseAppMenu<T>(
+                context,
+                label: label,
+                anchor: anchor,
+                matchAnchorWidth: true,
+                items: [
+                  for (final (option, title) in options)
+                    AppMenuItem(
+                      value: option,
+                      label: title,
+                      selected: option == value,
+                    ),
+                ],
+              );
         if (context.mounted && chosen != null && chosen != value) {
           onChanged?.call(chosen);
         }

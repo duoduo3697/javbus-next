@@ -238,6 +238,7 @@ class MovieRangeSelect extends ConsumerWidget {
   Widget select(BuildContext context, WidgetRef ref) =>
       AppMenuSelect<MovieRange>(
         label: '影片资源范围',
+        filterTitle: '资源',
         value:
             value ??
             ref.watch<MovieRange>(

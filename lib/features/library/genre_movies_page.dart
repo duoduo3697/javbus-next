@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import 'genre_picker.dart';
+import '../../shared/widgets/filter_panel.dart';
 export 'genre_picker.dart' show genreDirectoryProvider;
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/filter_summary.dart';
@@ -81,7 +82,7 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
     return (auth?.user?.owner, auth?.revision, auth?.verified);
   }
 
-  Future<void> edit() async {
+  Future<void> edit([String? group]) async {
     final current = selection!;
     if (current.isDb) {
       final range = ref.read(
@@ -96,6 +97,7 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
       final result = await editBrowseFilters(
         context,
         initial,
+        initialGroup: group,
         onApply: (value) async {
           if (!mounted || ticket != sessionTicket()) {
             throw const CatalogFailure('账号状态已变化，请重新进入');
@@ -119,15 +121,10 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
       }
       return;
     }
-    final result = await showModalBottomSheet<Map<String, String>>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: context.theme.colors.background,
-      constraints: const BoxConstraints(maxWidth: 560),
+    final result = await showFilterPanel<Map<String, String>>(
+      context,
       builder: (_) => BusGenreFilterSheet(
+        initialGroup: group,
         tags: current.tags,
         range: ref.read(movieRangeProvider),
         valid: () => mounted && ticket == sessionTicket(),
@@ -150,18 +147,13 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
     final range = ref.watch(
       s?.scope == 'db:3' ? fc2MovieRangeProvider : movieRangeProvider,
     );
-    final filter = s == null
-        ? null
-        : s.isDb
-        ? dbFilter!
-              .copyWith(
-                flags: [
-                  ...dbFilter!.flags.where((f) => f != 'm'),
-                  if (range == MovieRange.magnet) 'm',
-                ],
-              )
-              .key
-        : s.filter;
+    final active = dbFilter?.copyWith(
+      flags: [
+        ...dbFilter!.flags.where((f) => f != 'm'),
+        if (range == MovieRange.magnet) 'm',
+      ],
+    );
+    final filter = active?.key ?? s?.filter;
     final session = s?.isDb == true
         ? ref.watch(supplementSessionProvider)
         : ref.watch(authRepositoryProvider);
@@ -213,17 +205,17 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
                   query: FeedQuery(ContentKind.movie, filter: filter),
                   fixedMovieRange: range,
                   movieControls: FilterSummary(
-                    onEdit: edit,
-                    conditions: [
-                      for (final label in {
-                        if (range == MovieRange.magnet) '已有磁力',
-                        if (s.isDb)
-                          ...dbFilter!.conditions.where((v) => v != '已有磁力')
-                        else
-                          ...s.tags.values,
-                      })
-                        (label: label, onPressed: edit),
-                    ],
+                    conditions: active != null
+                        ? browseSummary(active, edit)
+                        : [
+                            if (range == MovieRange.magnet)
+                              (label: '已有磁力', onPressed: () => edit('资源')),
+                            if (s.tags.isNotEmpty)
+                              (
+                                label: s.tags.values.join('、'),
+                                onPressed: () => edit('分类'),
+                              ),
+                          ],
                     onReset: () async {
                       try {
                         await ref

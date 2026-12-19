@@ -4,8 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
-import '../../shared/widgets/app_menu.dart';
-import '../../shared/widgets/content_tag.dart';
+
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/filter_summary.dart';
 import '../../shared/widgets/filter_panel.dart';
@@ -106,7 +105,7 @@ class DiscoveryFeed extends ConsumerWidget {
       return WeeklyRecommendationsFeed(
         key: ValueKey((session.owner, session.revision, filter.key)),
         period: filter.recommendationPeriod,
-        onEdit: () => showDiscoveryFilters(context),
+        onEdit: () => showDiscoveryFilters(context, '期次'),
         onReset: reset,
       );
     }
@@ -117,12 +116,23 @@ class DiscoveryFeed extends ConsumerWidget {
       showRank: true,
       movieControls: FilterSummary(
         conditions: [
-          for (final label in [
-            filter.label,
-            if (filter.kind != DiscoveryKind.playback) filter.zoneLabel,
-            if (filter.kind != DiscoveryKind.top250) filter.periodLabel,
-          ])
-            (label: label, onPressed: () => showDiscoveryFilters(context)),
+          (
+            label: filter.label,
+            onPressed: () => showDiscoveryFilters(context, '栏目'),
+          ),
+          if (filter.kind != DiscoveryKind.playback)
+            (
+              label: filter.zoneLabel,
+              onPressed: () => showDiscoveryFilters(
+                context,
+                filter.year != null ? '年份' : '范围',
+              ),
+            ),
+          if (filter.kind != DiscoveryKind.top250)
+            (
+              label: filter.periodLabel,
+              onPressed: () => showDiscoveryFilters(context, '周期'),
+            ),
         ],
         onReset: reset,
         showReset: filter.conditions.isNotEmpty,
@@ -132,20 +142,12 @@ class DiscoveryFeed extends ConsumerWidget {
   }
 }
 
-Future<void> showDiscoveryFilters(BuildContext context) =>
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: context.theme.colors.background,
-      constraints: const BoxConstraints(maxWidth: 560),
-      builder: (_) => const _DiscoverySheet(),
-    );
+Future<void> showDiscoveryFilters(BuildContext context, [String? group]) =>
+    showFilterPanel<void>(context, builder: (_) => _DiscoverySheet(group));
 
 class _DiscoverySheet extends ConsumerStatefulWidget {
-  const _DiscoverySheet();
+  const _DiscoverySheet(this.initialGroup);
+  final String? initialGroup;
   @override
   ConsumerState<_DiscoverySheet> createState() => _DiscoverySheetState();
 }
@@ -203,31 +205,19 @@ class _DiscoverySheetState extends ConsumerState<_DiscoverySheet> {
     }
   }
 
-  Widget choices<T>(
+  FilterGroup choices<T>(
     String title,
     List<(T, String)> options,
     T value,
     ValueChanged<T> onChanged,
-  ) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: const EdgeInsets.only(top: 20, bottom: 8),
-        child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-      ),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final (key, label) in options)
-            ContentTag(
-              label: label,
-              selected: key == value,
-              onPressed: saving || !valid ? null : () => onChanged(key),
-            ),
-        ],
-      ),
-    ],
+  ) => FilterGroup(
+    title: title,
+    fullWidth: options.length > 6,
+    child: FilterChoices(
+      options: options,
+      value: value,
+      onChanged: saving || !valid ? null : onChanged,
+    ),
   );
   final periods = <RecommendationPeriod>[];
   int? nextPage = 1;
@@ -268,59 +258,31 @@ class _DiscoverySheetState extends ConsumerState<_DiscoverySheet> {
     final selected = draft.recommendationPeriod;
     final repo = ref.read(catalogProvider);
     final outside = selected != -1 && !periods.any((p) => p.id == selected);
-    Widget option(int id, String title, {bool latest = false}) =>
-        RadioListTile<int>(
-          value: id,
-          title: Text(title),
-          subtitle: null,
-          secondary: latest
-              ? Text(
-                  '最新一期',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.theme.colors.mutedForeground,
-                  ),
-                )
-              : null,
-          contentPadding: EdgeInsets.zero,
-          activeColor: context.theme.colors.primary,
-          enabled: valid && !saving,
-        );
+    final current = periods.isNotEmpty && selected == periods.first.id
+        ? -1
+        : selected;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 20, bottom: 8),
-          child: Text('期次', style: TextStyle(fontWeight: FontWeight.w600)),
-        ),
-        RadioGroup<int>(
-          groupValue: periods.isNotEmpty && selected == periods.first.id
-              ? -1
-              : selected,
-          onChanged: saving || !valid
-              ? (_) {}
-              : (id) => setState(() {
-                  draft = DiscoveryFilter.recommendations(period: id!);
-                }),
-          child: Column(
-            children: [
-              option(
-                -1,
-                periods.isEmpty ? '最新一期' : periods.first.label,
-                latest: periods.isNotEmpty,
+        FilterChoices<int>(
+          options: [
+            (-1, periods.isEmpty ? '最新一期' : '最新一期 · ${periods.first.label}'),
+            if (outside)
+              (
+                selected,
+                repo is SupplementCatalog
+                    ? repo.recommendationPeriod(selected)?.label ??
+                          '第 $selected 期'
+                    : '第 $selected 期',
               ),
-              if (outside)
-                option(
-                  selected,
-                  repo is SupplementCatalog
-                      ? repo.recommendationPeriod(selected)?.label ??
-                            '第 $selected 期'
-                      : '第 $selected 期',
+            for (final period in periods.skip(1)) (period.id, period.label),
+          ],
+          value: current,
+          onChanged: saving || !valid
+              ? null
+              : (id) => setState(
+                  () => draft = DiscoveryFilter.recommendations(period: id),
                 ),
-              for (final period in periods.skip(1))
-                option(period.id, period.label),
-            ],
-          ),
         ),
         if (loadingPeriods)
           const Padding(
@@ -377,73 +339,66 @@ class _DiscoverySheetState extends ConsumerState<_DiscoverySheet> {
                   : const DiscoveryFilter();
             }),
       onApply: available ? apply : null,
-      body: (_) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          choices(
-            '栏目',
-            [
-              (DiscoveryKind.recommendations, '每周推荐'),
-              (DiscoveryKind.movies, '影片排行'),
-              (DiscoveryKind.top250, 'Top 250'),
-              (DiscoveryKind.playback, '播放排行'),
-            ],
-            draft.kind,
-            (v) => update(kind: v),
-          ),
-          if (draft.kind == DiscoveryKind.recommendations)
-            periodChoices()
-          else ...[
-            if (draft.kind != DiscoveryKind.playback) ...[
-              choices(
-                '影片范围',
-                [
-                  (0, '有码'),
-                  (3, 'FC2'),
-                  if (draft.kind == DiscoveryKind.top250) ...[
-                    (-1, '全部影片'),
-                    (-2, '按年份'),
-                  ],
+      initialGroup: widget.initialGroup,
+      groups: [
+        choices(
+          '栏目',
+          [
+            (DiscoveryKind.recommendations, '每周推荐'),
+            (DiscoveryKind.movies, '影片排行'),
+            (DiscoveryKind.top250, 'Top 250'),
+            (DiscoveryKind.playback, '播放排行'),
+          ],
+          draft.kind,
+          (v) => update(kind: v),
+        ),
+        if (draft.kind == DiscoveryKind.recommendations)
+          FilterGroup(title: '期次', fullWidth: true, child: periodChoices())
+        else ...[
+          if (draft.kind != DiscoveryKind.playback) ...[
+            choices(
+              '范围',
+              [
+                (0, '有码'),
+                (3, 'FC2'),
+                if (draft.kind == DiscoveryKind.top250) ...[
+                  (-1, '全部影片'),
+                  (-2, '按年份'),
                 ],
-                draft.year != null ? -2 : draft.zone?.index ?? -1,
-                (v) => v == -2
-                    ? update(year: DateTime.now().year)
-                    : v == -1
-                    ? update(all: true)
-                    : update(zone: v == 3 ? JavdbZone.fc2 : JavdbZone.censored),
-              ),
-              if (draft.year != null) ...[
-                const SizedBox(height: 12),
-                AppMenuSelect<int>(
-                  label: '榜单年份',
-                  value: draft.year!,
-                  options: [
-                    for (var y = DateTime.now().year; y >= 1970; y--)
-                      (y, '$y 年'),
-                  ],
-                  onChanged: saving ? (_) {} : (v) => update(year: v),
-                ),
               ],
-            ],
-            if (draft.kind != DiscoveryKind.top250)
+              draft.year != null ? -2 : draft.zone?.index ?? -1,
+              (v) => v == -2
+                  ? update(year: DateTime.now().year)
+                  : v == -1
+                  ? update(all: true)
+                  : update(zone: v == 3 ? JavdbZone.fc2 : JavdbZone.censored),
+            ),
+            if (draft.year != null)
               choices(
-                '榜单周期',
+                '年份',
                 [
-                  (JavdbPeriod.daily, '日榜'),
-                  (JavdbPeriod.weekly, '周榜'),
-                  (JavdbPeriod.monthly, '月榜'),
+                  for (var y = DateTime.now().year; y >= 1970; y--) (y, '$y 年'),
+                  if (draft.year! < 1970) (draft.year!, '${draft.year} 年'),
                 ],
-                draft.period,
-                (v) => update(period: v),
+                draft.year!,
+                (v) => update(year: v),
               ),
           ],
-          if (!available)
-            const Padding(
-              padding: EdgeInsets.only(top: 16),
-              child: Text('账号状态已变化，请关闭后重试'),
+          if (draft.kind != DiscoveryKind.top250)
+            choices(
+              '周期',
+              [
+                (JavdbPeriod.daily, '日榜'),
+                (JavdbPeriod.weekly, '周榜'),
+                (JavdbPeriod.monthly, '月榜'),
+              ],
+              draft.period,
+              (v) => update(period: v),
             ),
         ],
-      ),
+        if (!available)
+          const FilterGroup(fullWidth: true, child: Text('账号状态已变化，请关闭后重试')),
+      ],
     );
   }
 }

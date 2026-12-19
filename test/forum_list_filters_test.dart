@@ -239,7 +239,7 @@ void main() {
         Future<void> open() async {
           await tester.tap(find.byTooltip('筛选帖子'));
           await tester.pumpAndSettle();
-          final sheet = tester.element(find.text('筛选帖子'));
+          final sheet = tester.element(find.text('筛选'));
           expect(
             Navigator.of(sheet),
             same(Navigator.of(sheet, rootNavigator: true)),
@@ -250,7 +250,7 @@ void main() {
         await tester.tap(find.text('重置').last);
         await tester.pumpAndSettle();
         expect(find.text('全部分类'), findsOneWidget);
-        await tester.tap(find.byTooltip('关闭筛选面板'));
+        await tester.tap(find.byTooltip('关闭筛选'));
         await tester.pumpAndSettle();
         expect(reads(), initialReads);
         await open();
@@ -259,7 +259,7 @@ void main() {
         await tester.tap(find.text('近一周'));
         await tester.pumpAndSettle();
         expect(reads(), initialReads);
-        await tester.tap(find.byTooltip('关闭筛选面板'));
+        await tester.tap(find.byTooltip('关闭筛选'));
         await tester.pumpAndSettle();
         expect(reads(), initialReads);
         await open();
@@ -272,7 +272,7 @@ void main() {
         await tester.ensureVisible(find.text('投票'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('投票'));
-        await tester.tap(find.text('应用筛选'));
+        await tester.tap(find.text('应用'));
         await tester.pumpAndSettle();
         expect(reads(), initialReads + 1);
         expect(pins(), initialPins);
@@ -296,12 +296,12 @@ void main() {
         await tester.ensureVisible(find.text('近一天'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('近一天'));
-        await tester.tap(find.text('应用筛选'));
+        await tester.tap(find.text('应用'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('近一天').first);
         await tester.pumpAndSettle();
         await tester.tap(find.text('全部时间'));
-        await tester.tap(find.text('应用筛选'));
+        await tester.tap(find.text('应用'));
         await tester.pumpAndSettle();
         expect(repo.calls.last.activity, ForumActivity.all);
         expect(pins(), initialPins);
@@ -313,14 +313,14 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('回复最多'));
         final beforeApply = reads();
-        await tester.tap(find.text('应用筛选'));
+        await tester.tap(find.text('应用'));
         await tester.pumpAndSettle();
         expect(reads(), beforeApply + 1);
         expect(repo.calls.last.filter, '日本');
         expect(repo.calls.last.order, ForumOrder.replies);
         await open();
         await tester.tap(find.text('重置').last);
-        await tester.tap(find.text('应用筛选'));
+        await tester.tap(find.text('应用'));
         await tester.pumpAndSettle();
         expect(repo.calls.last.filter, isNull);
         expect(repo.calls.last.order, ForumOrder.published);
@@ -330,7 +330,7 @@ void main() {
         await open();
         expect(find.byTooltip('选择分类'), findsNothing);
         expect(find.text('排序'), findsOneWidget);
-        await tester.tap(find.byTooltip('关闭筛选面板'));
+        await tester.tap(find.byTooltip('关闭筛选'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },

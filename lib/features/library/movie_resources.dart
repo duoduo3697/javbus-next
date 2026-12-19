@@ -135,14 +135,6 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                         Wrap(
                           spacing: 8,
                           children: [
-                            ContentTag(
-                              label: '全部',
-                              selected: !hd && !subtitles,
-                              onPressed: () => setState(() {
-                                hd = false;
-                                subtitles = false;
-                              }),
-                            ),
                             ContentTag.resource(
                               label: '高清',
                               selected: hd,
@@ -154,6 +146,14 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                               onPressed: () =>
                                   setState(() => subtitles = !subtitles),
                             ),
+                            if (hd || subtitles)
+                              TextButton(
+                                onPressed: () => setState(() {
+                                  hd = false;
+                                  subtitles = false;
+                                }),
+                                child: const Text('重置'),
+                              ),
                           ],
                         ),
                       Divider(height: 1, color: context.theme.colors.border),

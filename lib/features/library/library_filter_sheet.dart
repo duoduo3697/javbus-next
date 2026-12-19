@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
-import '../../shared/widgets/content_tag.dart';
 import '../../shared/widgets/app_feedback.dart';
 import '../../shared/widgets/filter_summary.dart';
 import '../profile/profile_repository.dart';
@@ -61,21 +60,16 @@ class LibraryFilterButton extends ConsumerWidget {
   }
 }
 
-enum LibraryFilterSection { range, maker, series }
+enum LibraryFilterSection { source, range, genres, maker, series }
 
 Future<void> showLibraryFilters(
   BuildContext context, {
   LibraryFilterSection? section,
   bool onlyFc2 = false,
   bool onlyRegular = false,
-}) => showModalBottomSheet<void>(
-  context: context,
-  useRootNavigator: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: context.theme.colors.background,
-  constraints: const BoxConstraints(maxWidth: 560),
+}) => showFilterPanel<void>(
+  context,
+  simple: onlyFc2,
   builder: (_) => _LibraryFilters(
     section: section,
     onlyFc2: onlyFc2,
@@ -106,50 +100,32 @@ class LibraryFilterSummary extends ConsumerWidget {
         ? ref.watch(fc2MovieRangeProvider)
         : ref.watch(movieRangeProvider);
     final series = selected?.startsWith('javbus:series:') == true;
+    final tags = source == MovieSource.regular && selected == null
+        ? ref.watch(busGenresProvider).tags.values
+        : const <String>[];
+    void open(LibraryFilterSection section) => showLibraryFilters(
+      context,
+      section: section,
+      onlyRegular: onlyRegular,
+      onlyFc2: onlyFc2,
+    );
     return FilterSummary(
-      onEdit: () => showLibraryFilters(
-        context,
-        onlyRegular: onlyRegular,
-        onlyFc2: onlyFc2,
-      ),
       conditions: [
-        if (source == MovieSource.regular && selected == null)
-          for (final label in ref.watch(busGenresProvider).tags.values)
-            (
-              label: label,
-              onPressed: () =>
-                  showLibraryFilters(context, onlyRegular: onlyRegular),
-            ),
-        if (source == MovieSource.fc2)
-          (
-            label: 'FC2',
-            onPressed: () => showLibraryFilters(
-              context,
-              onlyFc2: onlyFc2,
-              onlyRegular: onlyRegular,
-            ),
-          ),
+        if (source == MovieSource.fc2 && !onlyFc2)
+          (label: 'FC2', onPressed: () => open(LibraryFilterSection.source)),
         if (range == MovieRange.magnet)
+          (label: '已有磁力', onPressed: () => open(LibraryFilterSection.range)),
+        if (tags.isNotEmpty)
           (
-            label: '已有磁力',
-            onPressed: () => showLibraryFilters(
-              context,
-              section: LibraryFilterSection.range,
-              onlyFc2: onlyFc2,
-              onlyRegular: onlyRegular,
-            ),
+            label: tags.join('、'),
+            onPressed: () => open(LibraryFilterSection.genres),
           ),
         if (selected != null)
           (
             label:
                 '${series ? '系列' : '制作商'}：${state?.entries[selected]?.displayName ?? '收藏已变化'}',
-            onPressed: () => showLibraryFilters(
-              context,
-              onlyFc2: onlyFc2,
-              onlyRegular: onlyRegular,
-              section: series
-                  ? LibraryFilterSection.series
-                  : LibraryFilterSection.maker,
+            onPressed: () => open(
+              series ? LibraryFilterSection.series : LibraryFilterSection.maker,
             ),
           ),
       ],
@@ -210,27 +186,15 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
   late final String? owner;
   bool applying = false;
   String genreKeyword = '';
-  bool genreExpanded = false;
+  int resetRevision = 0;
   final genreSearch = TextEditingController();
-  final genreSearchKey = GlobalKey();
+
   @override
   void dispose() {
     genreSearch.dispose();
     super.dispose();
   }
 
-  Widget genreSearchField() => TextField(
-    key: genreSearchKey,
-    controller: genreSearch,
-    decoration: const InputDecoration(
-      hintText: '搜索分类',
-      prefixIcon: Icon(FLucideIcons.search),
-    ),
-    onChanged: (v) => setState(() => genreKeyword = v),
-  );
-  final sections = {
-    for (final s in LibraryFilterSection.values) s: GlobalKey(),
-  };
   @override
   void initState() {
     super.initState();
@@ -245,7 +209,6 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
     };
     range = ranges[source]!;
     genres = {...ref.read(busGenresProvider).tags};
-    genreExpanded = genres.isNotEmpty;
 
     supplementRevision = ref.read(supplementSessionProvider)?.revision;
     final profile = ref.read(profileProvider).asData?.value;
@@ -253,12 +216,6 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
     selected = profile?.sessionValid == true
         ? ref.read(makerFollowsProvider).asData?.value.selected
         : null;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = sections[widget.section]?.currentContext;
-      if (mounted && target != null) {
-        Scrollable.ensureVisible(target, alignment: .05);
-      }
-    });
   }
 
   Future<void> apply() async {
@@ -319,39 +276,35 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
   Widget build(BuildContext context) {
     final profile = ref.watch(profileProvider).asData?.value;
     final available = profile?.sessionValid == true && profile?.owner == owner;
-    Widget picker(bool series) => KeyedSubtree(
-      key:
-          sections[series
-              ? LibraryFilterSection.series
-              : LibraryFilterSection.maker],
-      child: available
-          ? MakerPicker(
-              series: series,
-              selected: selected,
-              embedded: true,
-              enabled: !applying,
-              onSelected: (id) => setState(() {
-                if (id != null ||
-                    selected?.startsWith(
-                          series ? 'javbus:series:' : 'javbus:studio:',
-                        ) ==
-                        true) {
-                  selected = id;
-                  if (id != null) genres = {};
-                }
-              }),
-            )
-          : ListTile(
-              title: Text('收藏的${series ? '系列' : '制作商'}'),
-              subtitle: const Text('登录后可选择'),
-            ),
+    FilterGroup picker(bool series) => FilterGroup(
+      id: series ? LibraryFilterSection.series : LibraryFilterSection.maker,
+      title: series ? '收藏的系列' : '收藏的制作商',
+      fullWidth: true,
+      child: MakerPicker(
+        key: ValueKey((series, resetRevision)),
+        series: series,
+        selected: selected,
+        enabled: !applying,
+        onSelected: (id) => setState(() {
+          if (id != null ||
+              selected?.startsWith(
+                    series ? 'javbus:series:' : 'javbus:studio:',
+                  ) ==
+                  true) {
+            selected = id;
+            if (id != null) genres = {};
+          }
+        }),
+      ),
     );
-
+    final canSwitch =
+        ref.watch(supplementAvailableProvider) &&
+        !widget.onlyFc2 &&
+        !widget.onlyRegular;
     return FilterPanel(
+      title: widget.onlyFc2 ? '资源' : '筛选',
+      initialGroup: widget.section,
       busy: applying,
-      search: source == MovieSource.regular && genreExpanded
-          ? genreSearchField()
-          : null,
       onRefresh: () async {
         if (!available || applying || source != MovieSource.regular) {
           return;
@@ -372,69 +325,61 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
       },
       onReset: () => setState(() {
         range = MovieRange.all;
+        genreKeyword = '';
+        genreSearch.clear();
+        resetRevision++;
         if (source == MovieSource.regular) {
           selected = null;
           genres = {};
         }
       }),
       onApply: apply,
-      body: (compact) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 16),
-          if (ref.watch(supplementAvailableProvider) &&
-              !widget.onlyFc2 &&
-              !widget.onlyRegular) ...[
-            const Text(
-              '影片范围',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final value in const [
-                  MovieSource.regular,
-                  MovieSource.fc2,
-                ])
-                  ContentTag(
-                    label: value == MovieSource.fc2 ? 'FC2' : '普通影片',
-                    selected: source == value,
-                    onPressed: applying
-                        ? null
-                        : () => setState(() {
-                            ranges[source] = range;
-                            source = value;
-                            range = ranges[value]!;
-                          }),
-                  ),
+      groups: [
+        if (canSwitch)
+          FilterGroup(
+            id: LibraryFilterSection.source,
+            title: '影片类型',
+            child: FilterChoices<MovieSource>(
+              value: source,
+              options: const [
+                (MovieSource.regular, '普通影片'),
+                (MovieSource.fc2, 'FC2'),
               ],
+              onChanged: applying
+                  ? null
+                  : (value) => setState(() {
+                      ranges[source] = range;
+                      source = value;
+                      range = ranges[value]!;
+                    }),
             ),
-            const SizedBox(height: 20),
-          ],
-          Wrap(
-            key: sections[LibraryFilterSection.range],
-            spacing: 8,
-            children: [
-              for (final value in MovieRange.values)
-                ContentTag(
-                  label: value == MovieRange.all ? '全部影片' : '已有磁力',
-                  selected: range == value,
-                  onPressed: applying
-                      ? null
-                      : () => setState(() => range = value),
-                ),
-            ],
           ),
-          if (source == MovieSource.regular) ...[
-            const SizedBox(height: 20),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('分类'),
-              initiallyExpanded: genreExpanded,
-              onExpansionChanged: (v) => setState(() => genreExpanded = v),
+        FilterGroup(
+          id: LibraryFilterSection.range,
+          title: widget.onlyFc2 ? null : '资源',
+          child: FilterChoices<MovieRange>(
+            value: range,
+            options: const [
+              (MovieRange.all, '全部影片'),
+              (MovieRange.magnet, '已有磁力'),
+            ],
+            onChanged: applying
+                ? null
+                : (value) => setState(() => range = value),
+          ),
+        ),
+        if (source == MovieSource.regular) ...[
+          FilterGroup(
+            id: LibraryFilterSection.genres,
+            title: '分类',
+            fullWidth: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!compact) genreSearchField(),
+                FilterSearch(
+                  controller: genreSearch,
+                  onChanged: (v) => setState(() => genreKeyword = v),
+                ),
                 GenreFilterChoices(
                   scope: 'bus',
                   tags: genres,
@@ -447,12 +392,10 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
                 ),
               ],
             ),
-            picker(false),
-            Divider(color: context.theme.colors.border, height: 1),
-            picker(true),
-          ],
+          ),
+          if (available) ...[picker(false), picker(true)],
         ],
-      ),
+      ],
     );
   }
 }

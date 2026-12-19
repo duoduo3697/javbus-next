@@ -87,7 +87,8 @@ void expectResultContract(WidgetTester tester, {required bool active}) {
         of: summary,
         matching: find.byIcon(FLucideIcons.chevronDown),
       ),
-      findsOneWidget,
+      findsNWidgets(tester.widget<FilterSummary>(summary).conditions.length),
+      reason: '每个已应用分组都是独立的快捷入口',
     );
     expect(
       find.descendant(of: summary, matching: find.text('重置')),
@@ -111,7 +112,12 @@ void expectResultContract(WidgetTester tester, {required bool active}) {
 }
 
 void expectOneEditor() {
-  expect(find.byType(BottomSheet), findsOneWidget, reason: '分类与资源条件属于同一筛选任务');
+  final tablet =
+      MediaQuery.sizeOf(find.byType(FilterPanel).evaluate().single)
+          .shortestSide >=
+      600;
+  expect(find.byType(BottomSheet), tablet ? findsNothing : findsOneWidget);
+  expect(find.byType(Dialog), tablet ? findsOneWidget : findsNothing);
   expect(find.byType(FilterPanel), findsOneWidget);
   expect(find.text('应用'), findsOneWidget, reason: '禁止两套应用操作');
   expect(
@@ -194,7 +200,8 @@ void main() {
       await tap(tester, find.widgetWithText(ContentTag, '剧情与旅行'));
       await tap(tester, find.text('应用'));
       expectResultContract(tester, active: true);
-      expect(find.text('已有磁力 · 日常 · 剧情与旅行'), findsOneWidget);
+      expect(find.text('已有磁力'), findsOneWidget);
+      expect(find.text('日常、剧情与旅行'), findsOneWidget);
       await tap(tester, find.text('重置').last);
       expectResultContract(tester, active: false);
       expect(
@@ -268,7 +275,8 @@ void main() {
       expect(c.read(browseFilterProvider(3)).conditions, isEmpty);
       await tap(tester, find.text('应用'));
       expectResultContract(tester, active: true);
-      expect(find.text('已有磁力 · 虚构标签'), findsOneWidget);
+      expect(find.text('已有磁力'), findsOneWidget);
+      expect(find.text('虚构标签'), findsOneWidget);
       await tap(tester, find.text('重置'));
       expectResultContract(tester, active: false);
       expect(tester.takeException(), isNull);

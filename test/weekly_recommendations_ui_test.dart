@@ -1,6 +1,6 @@
+import 'package:forui/forui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:jnext/features/javdb/discovery_filter.dart';
@@ -85,13 +85,19 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.widgetWithText(ContentTag, '日榜'), findsNothing);
       expect(find.widgetWithText(ContentTag, '已有磁力'), findsNothing);
-      await tap(tester, find.widgetWithText(RadioListTile<int>, '12月15日'));
-      await tap(tester, find.widgetWithText(FButton, '重置'));
+      await tap(tester, find.widgetWithText(ContentTag, '12月15日'));
+      await tap(
+        tester,
+        find.descendant(
+          of: find.byType(FilterPanel),
+          matching: find.text('重置'),
+        ),
+      );
       await tap(tester, find.byTooltip('关闭筛选'));
       expect(container.read(discoveryFilterProvider).recommendationPeriod, 50);
       expect(reads(), before);
       await tap(tester, find.byTooltip('筛选发现'));
-      await tap(tester, find.widgetWithText(RadioListTile<int>, '12月15日'));
+      await tap(tester, find.widgetWithText(ContentTag, '12月15日'));
       await tap(tester, find.text('应用'));
       expect(container.read(discoveryFilterProvider).recommendationPeriod, 49);
       expectWeeklyContract(tester, past: true);
@@ -122,9 +128,21 @@ void main() {
       expect(find.text('期次加载失败，重试'), findsOneWidget);
       site.failPeriods = false;
       await tap(tester, find.text('期次加载失败，重试'));
-      expect(find.byType(RadioListTile<int>), findsNWidgets(3));
+      expect(
+        find.descendant(
+          of: find.byType(FilterChoices<int>),
+          matching: find.byType(ContentTag),
+        ),
+        findsNWidgets(3),
+      );
       await tap(tester, find.text('加载更早期次'));
-      expect(find.byType(RadioListTile<int>), findsNWidgets(5));
+      expect(
+        find.descendant(
+          of: find.byType(FilterChoices<int>),
+          matching: find.byType(ContentTag),
+        ),
+        findsNWidgets(5),
+      );
       expect(find.text('加载更早期次'), findsNothing);
       expect(find.byType(FilterPanel), findsOneWidget);
       expect(find.text('应用'), findsOneWidget);
@@ -152,7 +170,10 @@ void main() {
           expectWeeklyContract(tester, past: false);
           await tap(tester, find.byTooltip('筛选发现'));
           expect(find.byType(FilterPanel), findsOneWidget);
-          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(
+            find.byType(size.shortestSide >= 600 ? Dialog : BottomSheet),
+            findsOneWidget,
+          );
           expect(find.text('期次'), findsOneWidget);
           expect(find.text('影片范围'), findsNothing);
           expect(find.text('榜单周期'), findsNothing);

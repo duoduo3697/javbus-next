@@ -178,13 +178,20 @@ void main() {
       await tap(tester, find.text('发现'));
       await tap(tester, find.byTooltip('筛选发现'));
       final left = tester.getTopLeft(find.text('筛选')).dx;
-      for (final label in ['栏目', '影片范围', '榜单周期']) {
-        expect(tester.getTopLeft(find.text(label)).dx, closeTo(left, 1));
-      }
-      for (final label in ['每周推荐', '有码', '日榜']) {
+      final wide = size.shortestSide >= 600;
+      for (final (title, label) in [
+        ('栏目', '每周推荐'),
+        ('范围', '有码'),
+        ('周期', '日榜'),
+      ]) {
+        final x = tester.getTopLeft(find.text(title)).dx;
+        expect(
+          x,
+          wide && title == '范围' ? greaterThan(left + 200) : closeTo(left, 1),
+        );
         expect(
           tester.getTopLeft(find.widgetWithText(ContentTag, label)).dx,
-          closeTo(left, 1),
+          closeTo(x, 1),
         );
       }
       await tap(tester, find.widgetWithText(ContentTag, 'Top 250'));
