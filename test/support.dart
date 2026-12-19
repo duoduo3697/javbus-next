@@ -55,6 +55,12 @@ class MemoryStore implements LocalStore {
   @override
   Future<Map<String, DateTime>> historyTimes(String kind) async => {};
   @override
+  Future<String?> readRecord(String key) async => values[key];
+  @override
+  Future<Map<String, String>> readRecords(Iterable<String> keys) async => {
+    for (final key in keys) key: ?values[key],
+  };
+  @override
   Future<Map<String, String>> records(String prefix) async =>
       Map.fromEntries(values.entries.where((e) => e.key.startsWith(prefix)));
   @override

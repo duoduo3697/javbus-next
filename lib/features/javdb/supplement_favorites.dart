@@ -59,9 +59,7 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
       final order =
           (await ref
                   .read(localStoreProvider)
-                  .records(
-                    'favorite-order/$owner/actress',
-                  ))['favorite-order/$owner/actress']
+                  .readRecord('favorite-order/$owner/actress'))
               ?.split('\n') ??
           [];
       final positions = {for (final (i, id) in order.indexed) id: i};
@@ -97,7 +95,7 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
         final id = javdbActorCollectionId(item.id);
         final store = ref.read(localStoreProvider);
         final key = 'favorite-order/$owner/actress';
-        final order = (await store.records(key))[key]?.split('\n') ?? [];
+        final order = (await store.readRecord(key))?.split('\n') ?? [];
         await store.writeRecord(
           key,
           [if (selected) id, ...order.where((value) => value != id)].join('\n'),

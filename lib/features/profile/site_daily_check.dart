@@ -180,9 +180,9 @@ class SiteDailyCheck extends Notifier<String?> with WidgetsBindingObserver {
         if (day != null && SiteDailyParser.earned(rewards, day)) {
           final key = 'daily-login/$owner/$day';
           final store = ref.read(localStoreProvider);
-          final saved = await store.records(key);
+          final saved = await store.readRecord(key);
           if (!_valid(repo, ticket, generation)) return;
-          if (!saved.containsKey(key)) {
+          if (saved == null) {
             await store.writeRecord(
               key,
               jsonEncode({'date': day, 'confirmed': true}),

@@ -299,7 +299,7 @@ class SiteMessagesRepository {
   final LocalStore? store;
   String get pendingKey => 'pm-pending/${auth.user!.owner}';
   Future<Map<String, dynamic>?> pending() async {
-    final raw = (await store?.records(pendingKey))?[pendingKey];
+    final raw = await store?.readRecord(pendingKey);
     return raw == null
         ? null
         : Map<String, dynamic>.from(jsonDecode(raw) as Map);

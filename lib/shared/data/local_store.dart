@@ -17,6 +17,8 @@ abstract interface class LocalStore {
     List<CatalogItem> items, {
     required String owner,
   });
+  Future<String?> readRecord(String key);
+  Future<Map<String, String>> readRecords(Iterable<String> keys);
   Future<Map<String, String>> records(String prefix);
   Future<void> writeRecord(String key, String? data);
   Future<Map<String, String>> listDrafts(String prefix);
@@ -60,14 +62,63 @@ class SqliteLocalStore implements LocalStore {
   }
 
   @override
-  Future<Map<String, String>> records(String prefix) async => {
-    for (final row in await (await _db).query(
+  Future<String?> readRecord(String key) async {
+    final rows = await (await _db).query(
       'feature_data',
-      where: 'substr(key, 1, ?) = ?',
-      whereArgs: [prefix.length, prefix],
-    ))
-      row['key']! as String: row['data']! as String,
-  };
+      columns: ['data'],
+      where: 'key = ?',
+      whereArgs: [key],
+    );
+    return rows.firstOrNull?['data'] as String?;
+  }
+
+  @override
+  Future<Map<String, String>> readRecords(Iterable<String> keys) async {
+    final unique = keys.toSet().toList();
+    final result = <String, String>{};
+    // Keep every query below the 999-variable limit on older SQLite builds.
+    const batchSize = 900;
+    for (var start = 0; start < unique.length; start += batchSize) {
+      final end = (start + batchSize).clamp(0, unique.length);
+      final batch = unique.sublist(start, end);
+      final rows = await (await _db).query(
+        'feature_data',
+        where: 'key IN (${List.filled(batch.length, '?').join(',')})',
+        whereArgs: batch,
+      );
+      for (final row in rows) {
+        result[row['key']! as String] = row['data']! as String;
+      }
+    }
+    return result;
+  }
+
+  // With BINARY collation the next ASCII delimiter bounds the whole namespace.
+  // Keep other prefixes literal, including any SQL wildcard characters.
+  Future<Map<String, String>> _prefixed(String table, String prefix) async {
+    final end = switch (prefix) {
+      _ when prefix.endsWith('/') =>
+        '${prefix.substring(0, prefix.length - 1)}0',
+      _ when prefix.endsWith(':') =>
+        '${prefix.substring(0, prefix.length - 1)};',
+      _ => null,
+    };
+    final rows = await (await _db).query(
+      table,
+      where: end == null
+          ? 'substr(key, 1, length(?)) = ?'
+          : 'key >= ? AND key < ?',
+      whereArgs: [prefix, end ?? prefix],
+    );
+    return {
+      for (final row in rows) row['key']! as String: row['data']! as String,
+    };
+  }
+
+  @override
+  Future<Map<String, String>> records(String prefix) =>
+      _prefixed('feature_data', prefix);
+
   @override
   Future<void> writeRecord(String key, String? data) async {
     final db = await _db;
@@ -82,14 +133,9 @@ class SqliteLocalStore implements LocalStore {
   }
 
   @override
-  Future<Map<String, String>> listDrafts(String prefix) async => {
-    for (final row in await (await _db).query(
-      'drafts',
-      where: 'substr(key, 1, ?) = ?',
-      whereArgs: [prefix.length, prefix],
-    ))
-      row['key']! as String: row['data']! as String,
-  };
+  Future<Map<String, String>> listDrafts(String prefix) =>
+      _prefixed('drafts', prefix);
+
   @override
   Future<List<String>> history(String kind) async => (await (await _db).query(
     'history',

@@ -298,7 +298,7 @@ class JavbusForumWriteRepository implements ForumWriteRepository {
   @override
   Future<ForumPendingSubmission?> pending(String draftKey) async {
     _checkDraftKey(draftKey, _owner);
-    final value = (await store.records(_key(draftKey)))[_key(draftKey)];
+    final value = await store.readRecord(_key(draftKey));
     if (value == null) return null;
     final submission = ForumPendingSubmission.fromJson(
       jsonDecode(value) as Map<String, dynamic>,

@@ -440,7 +440,7 @@ class LocalMediaRepository extends ChangeNotifier {
     throw e;
   });
   Future<void> _load() async {
-    final data = (await store.records(_key))[_key];
+    final data = await store.readRecord(_key);
     if (data != null) {
       final map = jsonDecode(data) as Map<String, dynamic>;
       directories = (map['directories'] as List)
@@ -507,9 +507,7 @@ class LocalMediaRepository extends ChangeNotifier {
       }
       filmGroups = _normalizeGroups(groups, videos);
     }
-    recent.value = LocalResume.decode(
-      (await store.records(_recentKey))[_recentKey],
-    );
+    recent.value = LocalResume.decode(await store.readRecord(_recentKey));
     loaded = true;
     _changed();
   }
@@ -775,9 +773,7 @@ class LocalMediaRepository extends ChangeNotifier {
   List<LocalVideo> forMovie(String owner, String movie) =>
       videos.where((v) => v.bindings[owner] == movie).toList();
   Future<Duration> position(LocalVideo video) async {
-    final value = (await store.records(
-      'local-media/progress/',
-    ))['local-media/progress/${video.id}'];
+    final value = await store.readRecord('local-media/progress/${video.id}');
     return Duration(milliseconds: int.tryParse(value ?? '') ?? 0);
   }
 

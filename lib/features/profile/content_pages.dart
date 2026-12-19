@@ -178,8 +178,9 @@ class DraftList extends ConsumerWidget {
           final pendingKey = 'forum-pending/${entry.key}';
           bool pending;
           try {
-            pending = (await ref.read(localStoreProvider).records(pendingKey))
-                .containsKey(pendingKey);
+            pending =
+                await ref.read(localStoreProvider).readRecord(pendingKey) !=
+                null;
           } catch (_) {
             if (context.mounted) inform(context, '草稿状态暂不可用，请重试');
             return;

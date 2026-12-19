@@ -293,13 +293,18 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
     final selected = ids.toList();
     if (selected.isEmpty) return [];
-    // One local read for a large collection, with no network or per-row SQLite calls.
-    final saved = selected.any(isRemoteContentId)
-        ? await store.records('catalog-summary/')
-        : <String, String>{};
+    final recentItems = {for (final id in selected) id: ?find(id)};
+    final missing = [
+      for (final id in selected)
+        if (isRemoteContentId(id) && !recentItems.containsKey(id))
+          'catalog-summary/$id',
+    ];
+    final saved = missing.isEmpty
+        ? const <String, String>{}
+        : await store.readRecords(missing);
     final result = <CatalogItem>[];
     for (final id in selected) {
-      final recent = find(id);
+      final recent = recentItems[id];
       if (recent != null) {
         result.add(recent);
         continue;

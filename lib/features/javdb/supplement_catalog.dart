@@ -782,7 +782,8 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     final extra = all.where(isSupplementCatalogId).toList();
     final result = {for (final item in normal) item.id: item};
     if (extra.isNotEmpty && session.available) {
-      final records = await store.records('catalog-summary/');
+      final revision = session.revision;
+      final missing = <String>{};
       for (final id in extra) {
         if (_recent[id] case final recent?) {
           result[id] = recent;
@@ -792,6 +793,13 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
             continue;
           }
         }
+        missing.add(id);
+      }
+      final records = missing.isEmpty
+          ? const <String, String>{}
+          : await store.readRecords(missing.map((id) => 'catalog-summary/$id'));
+      if (!session.available || revision != session.revision) return normal;
+      for (final id in missing) {
         try {
           final raw = records['catalog-summary/$id'];
           if (raw == null) continue;

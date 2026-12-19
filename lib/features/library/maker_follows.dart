@@ -93,7 +93,7 @@ class MakerFollowsController extends AsyncNotifier<MakerFollows> {
       return const MakerFollows();
     }
     final key = 'maker-follows/$owner';
-    final raw = (await ref.read(localStoreProvider).records(key))[key];
+    final raw = await ref.read(localStoreProvider).readRecord(key);
     if (raw == null) return const MakerFollows();
     final data = jsonDecode(raw) as Map<String, dynamic>;
     final entries = <String, MakerEntry>{};

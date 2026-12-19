@@ -548,7 +548,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   Future<void> _start() async {
     Map<String, dynamic>? saved;
     try {
-      final raw = (await store.records(positionKey))[positionKey];
+      final raw = await store.readRecord(positionKey);
       if (raw != null) saved = jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {
       /* Fall back to the first page. */
