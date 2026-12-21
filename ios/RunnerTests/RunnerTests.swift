@@ -1,10 +1,17 @@
 import Flutter
+import CoreText
 import Testing
 import UIKit
 
 @testable import Runner
 
 struct RunnerTests {
+  @Test func monochromeAndMissingFontsCannotEnableSystemColorEmoji() {
+    let text = CTFontCreateWithName("PingFangSC-Regular" as CFString, 17, nil)
+    let missing = CTFontCreateWithName("JNext-Does-Not-Exist" as CFString, 17, nil)
+    #expect(!PlatformActions.containsColorGlyphs(text))
+    #expect(!PlatformActions.containsColorGlyphs(missing))
+  }
   @Test func zipExportPreservesExistingFilesAndRejectsEscapes() throws {
     let files = FileManager.default
     let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)

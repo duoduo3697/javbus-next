@@ -105,11 +105,9 @@ class PostTile extends ConsumerWidget {
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w600,
-                          // iOS simulators may lack the system emoji font.
-                          fontFamilyFallback: const [
-                            'PingFang SC',
-                            'JNextEmoji',
-                          ],
+                          fontFamilyFallback:
+                              ref.watch(postTitleFontsProvider).asData?.value ??
+                              pendingPostTitleFonts(),
                           height: 1.45,
                           color: read
                               ? colors.mutedForeground

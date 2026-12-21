@@ -1,4 +1,5 @@
 import Flutter
+import CoreText
 import ImageIO
 import PhotosUI
 import UIKit
@@ -12,6 +13,8 @@ final class PlatformActions: NSObject, PHPickerViewControllerDelegate {
 
   func handle(_ call: FlutterMethodCall, presenter: UIViewController?, result: @escaping FlutterResult) {
     switch call.method {
+    case "hasColorEmojiFont":
+      result(Self.hasColorEmojiFont())
     case "pickZip", "pickZipFolder", "zipDirectory", "exportZip":
       zip.handle(call, presenter: presenter, result: result)
     case "systemInfo":
@@ -75,6 +78,22 @@ final class PlatformActions: NSObject, PHPickerViewControllerDelegate {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  static func hasColorEmojiFont() -> Bool {
+    let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 17, nil)
+    return containsColorGlyphs(font)
+  }
+
+  static func containsColorGlyphs(_ font: CTFont) -> Bool {
+    // A missing simulator font can silently resolve to LastResort.
+    guard CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) else { return false }
+    guard let tables = CTFontCopyAvailableTables(font, []) else { return false }
+    for index in 0..<CFArrayGetCount(tables) {
+      let tag = UInt(bitPattern: CFArrayGetValueAtIndex(tables, index))
+      if [0x73626978, 0x434F4C52, 0x53564720].contains(tag) { return true }
+    }
+    return false
   }
 
   private func open(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
