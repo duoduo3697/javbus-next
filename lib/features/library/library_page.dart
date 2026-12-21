@@ -79,11 +79,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
               const ActorBrowseFilterButton(),
             _ => null,
           },
-          onSearch: () => context.push(switch (selected) {
-            _LibraryTab.actors => '/search?kind=actress',
-            _LibraryTab.fc2 => '/search?source=fc2',
-            _ => '/search?source=regular',
-          }),
+          onSearch: () => context.push(
+            selected == _LibraryTab.fc2 ? '/search?source=fc2' : '/search',
+          ),
         ),
         Expanded(
           child: TabBarView(

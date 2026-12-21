@@ -7,6 +7,14 @@ final forumReadRepositoryProvider = Provider<ForumReadRepository?>(
   (ref) => null,
 );
 
+/// The deadline only enables a manual retry. No request is scheduled.
+class ForumSearchLimit extends CatalogFailure {
+  ForumSearchLimit(this.retryAt)
+    : super('网站限制搜索频率，请稍后再试', kind: CatalogFailureKind.rateLimited);
+  final DateTime retryAt;
+  static const interval = Duration(seconds: 60);
+}
+
 class ForumThreadPage {
   const ForumThreadPage(
     this.item,

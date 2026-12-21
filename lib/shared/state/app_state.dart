@@ -363,40 +363,56 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
   }
 }
 
-enum SearchScope { library, forum }
+final historyProvider = NotifierProvider<HistoryController, List<String>>(
+  HistoryController.new,
+);
 
-final historyProvider =
-    NotifierProvider<HistoryController, Map<SearchScope, List<String>>>(
-      HistoryController.new,
-    );
+// The guest FC2-only route must never expose site forum history.
+final fc2HistoryProvider = NotifierProvider<HistoryController, List<String>>(
+  () => HistoryController(fc2Only: true),
+);
 
-class HistoryController extends Notifier<Map<SearchScope, List<String>>> {
+class HistoryController extends Notifier<List<String>> {
+  HistoryController({this.fc2Only = false});
+  final bool fc2Only;
+  String get _key => fc2Only ? 'history.fc2' : 'history.search';
+
   @override
-  Map<SearchScope, List<String>> build() => {
-    for (final scope in SearchScope.values)
-      scope:
-          ref
-              .read(preferencesProvider)
-              .getStringList('history.${scope.name}') ??
-          [],
-  };
+  List<String> build() {
+    final prefs = ref.read(preferencesProvider);
+    final saved = prefs.getStringList(_key);
+    if (saved != null) return saved;
+    if (fc2Only) return [];
+    // Legacy records have per-list order but no shared timestamp.
+    final films = prefs.getStringList('history.library') ?? [];
+    final posts = prefs.getStringList('history.forum') ?? [];
+    final merged = <String>{};
+    for (var i = 0; i < films.length || i < posts.length; i++) {
+      if (i < films.length) merged.add(films[i].trim());
+      if (i < posts.length) merged.add(posts[i].trim());
+    }
+    return merged.where((s) => s.isNotEmpty).take(40).toList();
+  }
+
   Future<void> _pending = Future.value();
-  Future<void> remember(SearchScope scope, String term) =>
-      _write(scope, term.trim());
-  Future<void> clear(SearchScope scope) => _write(scope, null);
-  Future<void> _write(SearchScope scope, String? term) {
+  Future<void> remember(String term) => _write(term.trim());
+  Future<void> clear() => _write(null);
+  Future<void> _write(String? term) {
     final operation = _pending.then((_) async {
-      if (term != null && term.isEmpty) return;
+      if (!ref.mounted || term == '') return;
+      final prefs = ref.read(preferencesProvider);
       final list = term == null
           ? <String>[]
-          : [
-              term,
-              ...state[scope]!.where((entry) => entry != term),
-            ].take(20).toList();
-      await ref
-          .read(preferencesProvider)
-          .setStringList('history.${scope.name}', list);
-      state = {...state, scope: list};
+          : [term, ...state.where((entry) => entry != term)].take(40).toList();
+      if (!await prefs.setStringList(_key, list)) throw StateError('搜索历史未保存');
+      if (ref.mounted) state = list;
+      if (!fc2Only && term == null) {
+        for (final key in ['history.library', 'history.forum']) {
+          if (prefs.containsKey(key) && !await prefs.remove(key)) {
+            throw StateError('历史清空失败');
+          }
+        }
+      }
     });
     _pending = operation.catchError((Object _) {});
     return operation;

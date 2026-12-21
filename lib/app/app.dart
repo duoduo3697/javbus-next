@@ -225,9 +225,6 @@ class _JNextAppState extends ConsumerState<JNextApp> {
             _ => null,
           },
           initialQuery: state.uri.queryParameters['q'],
-          initialKind: state.uri.queryParameters['kind'] == 'actress'
-              ? ContentKind.actress
-              : ContentKind.movie,
         ),
       ),
     ],

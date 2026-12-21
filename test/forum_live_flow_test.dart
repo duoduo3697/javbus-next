@@ -310,10 +310,6 @@ void main() {
       await tester.tap(find.byTooltip('搜索'));
       await tester.pumpAndSettle();
       expect(find.byType(SearchPage), findsOneWidget);
-      await tester.tap(find.byTooltip('选择搜索范围'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('论坛').last);
-      await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), '网站');
       await tester.tap(find.byTooltip('提交搜索'));
       await tester.pumpAndSettle();
@@ -322,18 +318,34 @@ void main() {
         find.descendant(of: find.byType(PostTile), matching: find.text('网站建议')),
         findsWidgets,
       );
-      site.limitSearch = true;
+      for (final label in ['帖子', '影片', '综合', '帖子']) {
+        await tester.tap(find.widgetWithText(Tab, label));
+        await tester.pumpAndSettle();
+      }
+      final searches = site.adapter.calls
+          .where((r) => r.uri.path == '/forum/search.php')
+          .length;
       await tester.enterText(find.byType(EditableText), '另一个关键词');
       await tester.tap(find.byTooltip('提交搜索'));
       await tester.pumpAndSettle();
-      expect(find.text('虚构搜索结果'), findsWidgets);
-      await tester.drag(
-        find.byType(CustomScrollView).last,
-        const Offset(0, -600),
-      );
+      expect(find.textContaining('论坛搜索受限'), findsOneWidget);
+      expect(find.text('虚构搜索结果'), findsNothing);
+      await tester.tap(find.widgetWithText(Tab, '帖子'));
       await tester.pumpAndSettle();
-      expect(find.text('部分来源暂不可用'), findsOneWidget);
-      expect(site.adapter.calls.where((r) => r.method == 'POST'), hasLength(2));
+      expect(find.text('上次搜索「网站」'), findsOneWidget);
+      expect(find.text('虚构搜索结果'), findsOneWidget);
+      expect(
+        site.adapter.calls.where((r) => r.uri.path == '/forum/search.php'),
+        hasLength(searches),
+      );
+      expect(site.adapter.calls.where((r) => r.method == 'POST'), hasLength(1));
+      await tester.pump(const Duration(seconds: 61));
+      expect(find.text('论坛搜索已可重试'), findsOneWidget);
+      for (final label in ['综合', '影片', '演员', '帖子']) {
+        await tester.tap(find.widgetWithText(Tab, label));
+        await tester.pumpAndSettle();
+      }
+      expect(site.adapter.calls.where((r) => r.method == 'POST'), hasLength(1));
       expect(tester.takeException(), isNull);
     },
   );
