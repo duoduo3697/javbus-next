@@ -1,54 +1,18 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../shared/data/catalog.dart';
 import '../../shared/data/movie_sources.dart';
-import '../../shared/state/app_state.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/app_feedback.dart';
 import 'movie_search_controller.dart';
 
-class MovieSearchResults extends ConsumerStatefulWidget {
-  const MovieSearchResults({
-    super.key,
-    required this.keyword,
-    required this.type,
-    required this.range,
-  });
-  final String keyword;
-  final MovieSearchType type;
-  final MovieRange range;
-  @override
-  ConsumerState<MovieSearchResults> createState() => _MovieSearchResultsState();
-}
-
-class _MovieSearchResultsState extends ConsumerState<MovieSearchResults>
-    with AutomaticKeepAliveClientMixin {
-  late final MovieSearchController search;
-  @override
-  void initState() {
-    super.initState();
-    search = MovieSearchController(
-      ref.read(catalogProvider),
-      widget.keyword,
-      widget.type,
-      widget.range,
-    )..start();
-  }
-
-  @override
-  bool get wantKeepAlive => true;
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
+class MovieSearchResults extends StatelessWidget {
+  const MovieSearchResults({super.key, required this.search});
+  final MovieSearchController search;
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
     return ScrollToTop(
       child: ListenableBuilder(
         listenable: search,
@@ -72,6 +36,8 @@ class _MovieSearchResultsState extends ConsumerState<MovieSearchResults>
                   onNotification: (n) {
                     if (TickerMode.valuesOf(context).enabled &&
                         n.depth == 0 &&
+                        (n is ScrollUpdateNotification ||
+                            n is OverscrollNotification) &&
                         n.metrics.extentAfter < 240 &&
                         !search.loading &&
                         search.hasMore) {
@@ -80,7 +46,7 @@ class _MovieSearchResultsState extends ConsumerState<MovieSearchResults>
                     return false;
                   },
                   child: CustomScrollView(
-                    key: PageStorageKey(widget.key),
+                    key: PageStorageKey(key),
                     physics: const AlwaysScrollableScrollPhysics(),
                     slivers: [
                       if (items.isNotEmpty)

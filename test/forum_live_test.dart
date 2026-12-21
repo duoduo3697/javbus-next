@@ -431,6 +431,51 @@ void main() {
       16,
     );
   });
+  test('a concurrent forum submission shares a POST and a new word needs an explicit retry after cooldown', () async {
+    final site = ForumFixtureSite();
+    addTearDown(site.transport.close);
+    var now = DateTime(2026, 1, 1);
+    final repo = JavbusForumRepository(site.transport, now: () => now);
+    const a = FeedQuery(ContentKind.post, keyword: '网站');
+    const b = FeedQuery(ContentKind.post, keyword: '其他');
+    int posts() => site.adapter.calls.where((r) => r.method == 'POST').length;
+    final first = repo.fetch(a, 0);
+    final second = repo.fetch(a, 0);
+    final until = now.add(const Duration(minutes: 1));
+    final conflict = expectLater(
+      repo.fetch(b, 0),
+      throwsA(
+        isA<ForumSearchLimit>().having((e) => e.retryAt, 'deadline', until),
+      ),
+    );
+    expect(await second, same(await first));
+    await conflict;
+    expect(posts(), 1);
+    final count = site.adapter.calls.length;
+    now = until.subtract(const Duration(milliseconds: 1));
+    await expectLater(repo.fetch(b, 0), throwsA(isA<ForumSearchLimit>()));
+    expect(site.adapter.calls, hasLength(count));
+    now = until;
+    expect(posts(), 1);
+    await repo.fetch(b, 0);
+    expect(posts(), 2);
+  });
+  test(
+    'HTTP throttling also blocks attempts before the search form loads',
+    () async {
+      final adapter = FixtureAdapter((_) => body('limited', status: 429));
+      final transport = client(adapter);
+      addTearDown(transport.close);
+      final repo = JavbusForumRepository(transport);
+      for (final term in ['甲', '乙']) {
+        await expectLater(
+          repo.fetch(FeedQuery(ContentKind.post, keyword: term), 0),
+          throwsA(isA<ForumSearchLimit>()),
+        );
+      }
+      expect(adapter.calls, hasLength(1));
+    },
+  );
   test('search posts server form once, uses actual searchid, covers boards and surfaces throttling', () async {
     final site = ForumFixtureSite();
     addTearDown(site.transport.close);
@@ -440,9 +485,17 @@ void main() {
     expect(result.items.single.board, ForumBoard.suggestions);
     expect(result.nextUrl!.queryParameters['searchid'], '4242');
     expect((await repo.fetch(q, 1, pageUrl: result.nextUrl)).nextUrl, isNull);
-    site.limitSearch = true;
+    final calls = site.adapter.calls.length;
+    expect(await repo.fetch(q, 0), same(result));
     await expectLater(
-      repo.fetch(q, 0),
+      repo.fetch(const FeedQuery(ContentKind.post, keyword: '另一个词'), 0),
+      throwsA(isA<ForumSearchLimit>()),
+    );
+    expect(site.adapter.calls, hasLength(calls));
+    site.limitSearch = true;
+    final limited = JavbusForumRepository(site.transport);
+    await expectLater(
+      limited.fetch(q, 0),
       throwsA(
         isA<CatalogFailure>().having(
           (e) => e.message,

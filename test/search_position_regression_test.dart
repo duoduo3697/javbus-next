@@ -120,6 +120,13 @@ void main() {
             film('javbus:movie:$page-$i', 'DEMO-$page-$i'),
         ], page == 0 ? 1 : null);
       });
+      final search = MovieSearchController(
+        repo,
+        'fixture',
+        MovieSearchType.censored,
+        MovieRange.all,
+      )..start();
+      addTearDown(search.dispose);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -127,13 +134,7 @@ void main() {
             preferencesProvider.overrideWithValue(prefs),
             localStoreProvider.overrideWithValue(MemoryStore()),
           ],
-          child: themed(
-            const MovieSearchResults(
-              keyword: 'fixture',
-              type: MovieSearchType.censored,
-              range: MovieRange.all,
-            ),
-          ),
+          child: themed(MovieSearchResults(search: search)),
         ),
       );
       await tester.pumpAndSettle();

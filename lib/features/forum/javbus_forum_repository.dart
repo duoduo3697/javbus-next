@@ -8,7 +8,13 @@ import 'forum_read_repository.dart';
 import 'javbus_forum_parser.dart';
 
 class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
-  JavbusForumRepository(this.client, {this.auth, this.cache});
+  JavbusForumRepository(
+    this.client, {
+    this.auth,
+    this.cache,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+  final DateTime Function() _now;
   final DiskCache? cache;
   final AuthRepository? auth;
   Future<void> _ready() async {
@@ -42,12 +48,75 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
   final _pending = <Uri, Future<JavbusPage>>{};
   String? _owner;
   Duration? _timeOffset;
+  DateTime? _nextSearch;
+  String? _lastKeyword;
+  Future<ContentPage>? _searching;
+  ContentPage? _lastSearch;
+
+  // A new form POST consumes a search slot. Following a searchid does not.
+  Future<ContentPage> _firstSearch(String keyword) async {
+    await _ready();
+    _scope();
+    final owner = client.accountOwner;
+    final pending = _searching;
+    if (pending != null) {
+      if (keyword == _lastKeyword) return pending;
+      // The form may still be loading. Never queue a second POST. Wait for
+      // the actual deadline instead of guessing when the first POST starts.
+      if (_nextSearch == null) {
+        try {
+          await pending;
+        } on CatalogFailure {
+          // The previous request owns its result and any server deadline.
+        }
+      }
+      if (client.accountOwner != owner) {
+        throw const CatalogAccessFailure('账号状态已变化');
+      }
+      throw ForumSearchLimit(_nextSearch ?? _now());
+    }
+    final until = _nextSearch;
+    if (until != null && _now().isBefore(until)) {
+      if (keyword == _lastKeyword && _lastSearch != null) return _lastSearch!;
+      throw ForumSearchLimit(until);
+    }
+    _nextSearch = null;
+    _lastSearch = null;
+    _lastKeyword = keyword;
+    late final Future<ContentPage> request;
+    Future<ContentPage> run() async {
+      try {
+        final result = await _search(keyword, 0, null);
+        if (owner != client.accountOwner || !identical(_searching, request)) {
+          throw const CatalogAccessFailure('账号状态已变化');
+        }
+        return _lastSearch = result;
+      } on CatalogFailure catch (error) {
+        if (error.kind != CatalogFailureKind.rateLimited) rethrow;
+        final limit = error is ForumSearchLimit
+            ? error
+            : ForumSearchLimit(_now().add(ForumSearchLimit.interval));
+        if (identical(_searching, request)) _nextSearch = limit.retryAt;
+        throw limit;
+      } finally {
+        if (identical(_searching, request)) _searching = null;
+      }
+    }
+
+    request = run();
+    return _searching = request;
+  }
+
   void _scope() {
     if (_owner != client.accountOwner) {
       _owner = client.accountOwner;
       _recent.clear();
       _pending.clear();
       _timeOffset = null;
+      _lastSearch = null;
+      _searching = null;
+      _nextSearch = null;
+      _lastKeyword = null;
     }
   }
 
@@ -81,7 +150,10 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
   @override
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async {
     if (query.kind != ContentKind.post) throw const CatalogFailure('论坛列表类型无效');
-    if (query.keyword.trim().isNotEmpty) return _search(query, page, pageUrl);
+    final term = query.keyword.trim();
+    if (term.isNotEmpty) {
+      return page == 0 ? _firstSearch(term) : _search(term, page, pageUrl);
+    }
     final board = query.board;
     if (board == null) {
       throw const CatalogFailure('该论坛列表尚未接入');
@@ -126,7 +198,14 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
     return result;
   }
 
-  Future<ContentPage> _search(FeedQuery query, int page, Uri? pageUrl) async {
+  Future<ContentPage> _search(String term, int page, Uri? pageUrl) async {
+    final owner = client.accountOwner;
+    void requireOwner() {
+      if (owner != client.accountOwner) {
+        throw const CatalogAccessFailure('账号状态已变化');
+      }
+    }
+
     JavbusPage response;
     if (page == 0) {
       final start = await client.get(
@@ -146,7 +225,7 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
           target.queryParameters['mod'] != 'forum') {
         throw const CatalogFailure('论坛搜索地址异常');
       }
-      final fields = <String, String>{'srchtxt': query.keyword.trim()};
+      final fields = <String, String>{'srchtxt': term};
       for (final input in form.querySelectorAll('input[type="hidden"][name]')) {
         final name = input.attributes['name']!;
         if (['formhash'].contains(name)) {
@@ -160,7 +239,11 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
           .querySelector('[name="searchsubmit"]')
           ?.attributes['value'];
       fields['searchsubmit'] = flag?.isNotEmpty == true ? flag! : 'yes';
+      requireOwner();
+      // Also protect against a timeout after the server accepted the POST.
+      _nextSearch = _now().add(ForumSearchLimit.interval);
       response = await client.post(target, fields, referer: start.uri);
+      requireOwner();
       if (!JavbusForumParser.matchesSearch(response.uri)) {
         JavbusForumParser.check(response);
         final raw = RegExp(
@@ -179,6 +262,7 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
       }
       response = await client.get(pageUrl);
     }
+    requireOwner();
     final result = JavbusForumParser.search(
       response,
       page,

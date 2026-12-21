@@ -61,7 +61,7 @@ class SearchBase extends OrdinaryCatalog {
 }
 
 Future<void> category(WidgetTester tester, String text) async {
-  await tap(tester, find.byTooltip('影片范围'));
+  await tap(tester, find.byTooltip('筛选影片'));
   await tap(
     tester,
     find.descendant(
@@ -69,6 +69,7 @@ Future<void> category(WidgetTester tester, String text) async {
       matching: find.text(text),
     ),
   );
+  await tap(tester, find.text('应用'));
 }
 
 void main() {
@@ -222,7 +223,7 @@ void main() {
           MovieSource.fc2,
         );
         final container = ProviderScope.containerOf(
-          tester.element(find.byType(MovieRangeSelect)),
+          tester.element(find.byTooltip('筛选影片')),
         );
         expect(container.read(movieRangeProvider), MovieRange.all);
         await tester.tap(find.byType(EditableText).first);
