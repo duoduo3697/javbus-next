@@ -127,6 +127,17 @@ class DelayedForum implements ForumReadRepository {
 }
 
 void main() {
+  test('search preserves emoji and Chinese title text without replacement', () {
+    const title = '⛩️虚构中文标题——影片 Example（2026）';
+    final result = JavbusForumParser.search(
+      page(
+        searchFixture(next: false).replaceFirst('虚构搜索结果', title),
+        path: '/forum/search.php?mod=forum&searchid=4242',
+      ),
+      0,
+    );
+    expect(result.items.single.title, title);
+  });
   test('malformed media links do not prevent reading the rest of a thread', () {
     final markup = threadFixture(next: false).replaceFirst(
       '<p>图片之前</p>',
