@@ -82,7 +82,8 @@ void main() {
           (code.recognizer! as TapGestureRecognizer).onTap!();
           await tester.pumpAndSettle();
           expect(find.byType(SearchPage), findsOneWidget);
-          expect(find.text('片源库'), findsOneWidget);
+          expect(find.text('片源库'), findsNothing);
+          expect(find.byTooltip('筛选影片'), findsOneWidget);
           expect(find.text('已有磁力'), findsOneWidget);
           expect(catalog.queries, hasLength(1));
           expect(catalog.queries.single.keyword, 'ABP-123');

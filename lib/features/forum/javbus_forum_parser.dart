@@ -86,8 +86,18 @@ abstract final class JavbusForumParser {
             : null);
     if (alert != null) {
       final s = alert.text;
-      if (RegExp(r'秒.{0,16}(?:搜索|搜尋)|搜索.{0,16}频繁|搜尋.{0,16}頻繁').hasMatch(s)) {
-        throw const CatalogFailure('网站限制搜索频率，请稍后再试');
+      if (RegExp(r'秒.{0,24}(?:搜索|搜尋)|(?:搜索|搜尋).{0,24}(?:[频頻]繁|秒)')
+          .hasMatch(s)) {
+        final seconds = int.tryParse(
+          RegExp(r'(\d+)\s*秒').firstMatch(s)?.group(1) ?? '',
+        );
+        throw ForumSearchLimit(
+          DateTime.now().add(
+            seconds != null && seconds > 0 && seconds < 86400
+                ? Duration(seconds: seconds)
+                : ForumSearchLimit.interval,
+          ),
+        );
       }
       if (RegExp(r'登录|登錄|登錄後|登陸').hasMatch(s)) {
         throw const CatalogAccessFailure('网站要求登录后浏览论坛');

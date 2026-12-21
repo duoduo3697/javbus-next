@@ -158,30 +158,26 @@ void main() {
     await controller.toggle('javbus:movie:a');
     expect(store.saved, {'javbus:actress:a'});
   });
-  test(
-    'device histories keep separate scopes and survive provider recreation',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      ProviderContainer create() => ProviderContainer(
-        overrides: [preferencesProvider.overrideWithValue(prefs)],
-      );
-      final container = create();
-      final history = container.read(historyProvider.notifier);
-      await Future.wait([
-        history.remember(SearchScope.library, ' 日落 '),
-        history.remember(SearchScope.forum, '封面'),
-        history.remember(SearchScope.library, '日落'),
-      ]);
-      expect(container.read(historyProvider)[SearchScope.library], ['日落']);
-      await history.clear(SearchScope.library);
-      container.dispose();
-      final reopened = create();
-      addTearDown(reopened.dispose);
-      expect(reopened.read(historyProvider)[SearchScope.library], isEmpty);
-      expect(reopened.read(historyProvider)[SearchScope.forum], ['封面']);
-    },
-  );
+  test('merged device history serializes concurrent writes and clearing survives recreation', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    ProviderContainer create() => ProviderContainer(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    final container = create();
+    final history = container.read(historyProvider.notifier);
+    await Future.wait([
+      history.remember(' 日落 '),
+      history.remember('封面'),
+      history.remember('日落'),
+    ]);
+    expect(container.read(historyProvider), ['日落', '封面']);
+    await history.clear();
+    container.dispose();
+    final reopened = create();
+    addTearDown(reopened.dispose);
+    expect(reopened.read(historyProvider), isEmpty);
+  });
 }
 
 class FavoriteTestCatalog extends TestCatalogRepository {

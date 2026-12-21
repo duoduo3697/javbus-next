@@ -1,8 +1,34 @@
-# 影片统一搜索
+# 统一搜索
+
+## 片源库和论坛共用搜索页（2026-12-20）
+
+从任一在线入口提交关键词，搜索页建立一次查询，分别加载影片、演员、帖子。综合页及三个分类共用各自的结果和游标。切换、点击更多和打开详情返回均复用当前查询。加载中忽略同词重复提交。加载结束后允许手动重搜，论坛仍受冷却期约束。帖子中的番号链接初始仅查影片，访客 FC2 搜索始终只访问补充站点 FC2。
+
+帖子搜索沿用快速搜索表单。仓库按当前账号合并并发请求，提交前记下 60 秒冷却期，即使提交后超时也不会自动重发。期间相同词可复用最近一次成功首屏，不同词不会再获取表单。服务器返回搜索频率提示时按提示处理，HTTP 429 同样暂停。冷却结束仅恢复手动重试。已有 `searchid` 的后续页继续按站点链接读取，不另发首屏表单。这个保护只在当前仓库实例内有效，重启后仍以服务器结果为准。
+
+综合页只显示当前关键词的结果。帖子页在新词失败时至多保留五条明确标出旧词的上次结果，权限失效时隐藏。影片条件一次应用，单站沿用设备资源偏好，补充身份有效时用本页草稿。详情与各来源的收藏身份保持独立。
+
+## 搜索页回归记录
+
+下表引用[界面去重与筛选契约](ui-guidelines.md#界面去重与筛选契约)及[搜索](ui-guidelines.md#搜索)。实现文件均位于 `lib/features/search/`，测试文件均位于 `test/`。截图标识对应仓库外的 Android 核对记录，使用正式页面和离线夹具。
+
+| 规范原文及位置 | 实现位置 | 自动化证据 | 截图或设备证据 |
+| --- | --- | --- | --- |
+| 去重契约「通用操作不加常驻教学」 | `search_page.dart` 的输入框、最近搜索和结果 Tab | `search_scope_test.dart` 检查输入不查询、旧历史合并和清空 | `phone/history`、`phone/combined` |
+| 搜索「单类命中时直接展开完整列表」「宽屏平板将影片及演员放在左侧，帖子放在右侧，分别滚动」 | `search_overview.dart` 的 `SearchOverview`、`SearchFeed` | `search_scope_test.dart` 检查分组顺序、分栏坐标和单类翻页 | `phone/only`、`tablet/combined`、`tablet/code` |
+| 去重契约「默认没有摘要、占位高度和“全部影片”横栏」「非默认条件合并为一行可横滑的摘要」 | `search_filters.dart` 的 `SearchFilterSummary` | `filter_presentation_contract_test.dart`、`search_scope_test.dart` | `phone/movies`、`tablet/summary` |
+| 去重契约「只保留一个滚动内容区和一组重置／应用」「面板关闭、系统返回或点遮罩放弃草稿」 | `editSearchFilter`、`SearchPage` 的 `edit` 和 `apply` | `search_scope_test.dart`、`unified_search_ui_test.dart` 检查取消、应用和范围 | `phone/filter`、`tablet/filter` |
+| 搜索「切换 Tab、点击更多、详情返回及横竖屏切换不重复请求」 | `search_session.dart`、`movie_search_results.dart` 和共用 `ContentFeed` | `library_search_options_test.dart`、`unified_search_ui_test.dart` 记录各类型调用次数，`forum_live_flow_test.dart` 核对表单提交次数 | `tablet/back`，调用次数以测试记录为准 |
+| 搜索「论坛限流只影响帖子，显示可重试时间，到期由用户重试」 | `search_overview.dart` 的 `_WaitToRetry`，`../forum/javbus_forum_repository.dart` 的 `_firstSearch` | `forum_live_test.dart` 和 `forum_live_flow_test.dart` 检查并发、分页、冷却、HTTP 429 及到期不重发 | `tablet/limit`、`phone/previous` |
+| 搜索「横屏键盘挤占结果区时暂时收起选项卡及摘要」 | `search_page.dart` 的键盘可用高度判断 | `unified_search_ui_test.dart` 的横竖屏、放大字号和键盘回归 | `phone-landscape/keyboard`、`tablet/keyboard` |
+
+Android 17 API 37 模拟器覆盖手机 412×892、844×390 和平板 800×1280、1280×800，包含浅深主题和 1.3 倍字号。设备上的普通应用会话未能验证。真实账号请求、实体设备、Android API 24 和 iOS 本次未验收。
+
+## 影片合并与滚动
 
 2026-12-14 滚动稳定性：保留精确番号前置。在非顶部浏览时，网格根据旧可见行的稳定条目 ID、实际列数和行高，于布局阶段修正插入后的滚动偏移，不先绘制跳动帧；顶部不修正，目标已移除时沿用默认滚动行为。搜索、条件或账号变化仍销毁原控制器。某一路失败不阻断正常来源接近底部时自动分页；重试只请求失败来源，正常来源仅在需要翻页时继续下一页，不重复成功的第一页。
 
-2026-12-12，维护者确认影片搜索默认合并两站结果，一次提交展示一份列表；影片／演员和片源库／论坛切换保留，演员及论坛沿用原流程。有效补充身份才展示全部／有码／FC2类型选择，未登录或明确失效时恢复原站搜索，不显示其它资源点或绑定提示。从 FC2 页进入时保留对应类型提示，普通入口默认全部。统一搜索的资源条件是本页草稿，不修改片源库列表偏好；补充身份不可用的单站模式沿用原有资源范围偏好。
+2026-12-12，维护者确认影片搜索默认合并两站结果，一次提交展示一份列表；搜索入口及结果导航以上述新规则为准。有效补充身份才展示全部／有码／FC2类型选择，未登录或明确失效时恢复原站搜索，不显示其它资源点或绑定提示。从 FC2 页进入时保留对应类型提示，普通入口默认全部。统一搜索的资源条件是本页草稿，不修改片源库列表偏好；补充身份不可用的单站模式沿用原有资源范围偏好。
 
 ## 请求与分类
 

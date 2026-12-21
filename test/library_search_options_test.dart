@@ -10,7 +10,7 @@ import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/features/library/javbus_parser.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/state/app_state.dart';
-import 'package:jnext/shared/widgets/content_widgets.dart';
+import 'package:jnext/features/search/movie_search_results.dart';
 
 import 'javbus_test.dart' show fixture, page, body, client, FixtureAdapter;
 import 'support.dart';
@@ -188,7 +188,7 @@ void main() {
   });
 
   testWidgets(
-    'search tabs request lazily, retain scroll, invalidate old queries and drop late replies',
+    'one request per kind, even across tabs, rotation, pending and late replies',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(412, 892);
@@ -214,13 +214,34 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      Future<void> select(String tab, {bool pending = false}) async {
+        await tester.tap(find.widgetWithText(Tab, tab));
+        if (pending) {
+          await tester.pump(const Duration(milliseconds: 350));
+        } else {
+          await tester.pumpAndSettle();
+        }
+      }
+
+      void once(String term) {
+        expect(
+          repo.calls.where((c) => c.$1.keyword == term).map((c) => c.$1.kind),
+          unorderedEquals([
+            ContentKind.movie,
+            ContentKind.actress,
+            ContentKind.post,
+          ]),
+        );
+      }
+
       await submit('旧词');
-      expect(repo.calls.map((c) => c.$1.kind), [ContentKind.movie]);
+      once('旧词');
+      await select('影片');
       final movieScroll = tester
           .state<ScrollableState>(
             find
                 .descendant(
-                  of: find.byType(ContentFeed),
+                  of: find.byType(MovieSearchResults),
                   matching: find.byType(Scrollable),
                 )
                 .first,
@@ -228,28 +249,29 @@ void main() {
           .position;
       movieScroll.jumpTo(600);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('演员'));
-      await tester.pumpAndSettle();
-      expect(repo.calls.map((c) => c.$1.kind), [
-        ContentKind.movie,
-        ContentKind.actress,
-      ]);
-      await tester.tap(find.text('影片'));
-      await tester.pumpAndSettle();
-      expect(repo.calls, hasLength(2));
+      for (final tab in ['演员', '帖子', '综合', '影片']) {
+        await select(tab);
+      }
       expect(movieScroll.pixels, 600);
-      await submit('新词');
-      expect(repo.calls, hasLength(3));
-      expect(find.text('旧词movie0'), findsNothing);
-      await tester.tap(find.text('演员'));
+      tester.view.physicalSize = const Size(1280, 800);
       await tester.pumpAndSettle();
-      expect(repo.calls.last.$1.keyword, '新词');
-      expect(repo.calls, hasLength(4));
+      once('旧词');
+      await submit('新词');
+      once('新词');
+      expect(find.text('旧词movie0'), findsNothing);
+      await select('演员');
+      expect(find.text('新词actress0'), findsOneWidget);
       repo.pending = Completer();
       await tester.enterText(find.byType(EditableText), '迟到');
       await tester.tap(find.byTooltip('提交搜索'));
       await tester.pump();
+      for (final tab in ['帖子', '综合', '演员', '影片', '帖子']) {
+        await select(tab, pending: true);
+      }
+      once('迟到');
       await submit('最终');
+      await select('演员');
+      once('最终');
       repo.pending!.complete(const ContentPage([], null));
       await tester.pumpAndSettle();
       expect(find.text('最终actress0'), findsOneWidget);
@@ -276,12 +298,14 @@ void main() {
       await tester.enterText(find.byType(EditableText), '范围');
       await tester.tap(find.byTooltip('提交搜索'));
       await tester.pumpAndSettle();
-      expect(repo.calls.single.$1.movieRange, MovieRange.all);
+      expect(repo.calls.first.$1.movieRange, MovieRange.all);
+      await tester.tap(find.widgetWithText(Tab, '影片'));
+      await tester.pumpAndSettle();
       ScrollPosition position() => tester
           .state<ScrollableState>(
             find
                 .descendant(
-                  of: find.byType(ContentFeed),
+                  of: find.byType(MovieSearchResults),
                   matching: find.byType(Scrollable),
                 )
                 .first,
@@ -290,7 +314,7 @@ void main() {
       position().jumpTo(600);
       await tester.pumpAndSettle();
       final container = ProviderScope.containerOf(
-        tester.element(find.byType(ContentFeed)),
+        tester.element(find.byType(TabBar)),
       );
       await container
           .read(movieRangeProvider.notifier)
@@ -305,13 +329,13 @@ void main() {
       );
       expect(saved.read(movieRangeProvider), MovieRange.magnet);
       saved.dispose();
-      await tester.tap(find.text('演员'));
+      await tester.tap(find.widgetWithText(Tab, '演员'));
       await tester.pumpAndSettle();
       final count = repo.calls.length;
       await container.read(movieRangeProvider.notifier).select(MovieRange.all);
       await tester.pumpAndSettle();
       expect(repo.calls, hasLength(count));
-      await tester.tap(find.text('影片'));
+      await tester.tap(find.widgetWithText(Tab, '影片'));
       await tester.pumpAndSettle();
       expect(repo.calls, hasLength(count + 1));
       expect(repo.calls.last.$1.movieRange, MovieRange.all);

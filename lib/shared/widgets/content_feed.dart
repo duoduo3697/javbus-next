@@ -4,6 +4,8 @@ class ContentFeed extends ConsumerStatefulWidget {
   const ContentFeed({
     super.key,
     required this.query,
+    this.controller,
+    this.errorView,
     this.onPost,
     this.selectedId,
     this.headerSlivers = const [],
@@ -13,13 +15,16 @@ class ContentFeed extends ConsumerStatefulWidget {
     this.initialPage,
     this.initialError,
     this.emptyMessage = '暂无内容',
-    this.submission = 0,
     this.groupMoviesByDate = false,
     this.initialMovieRange = MovieRange.all,
     this.fixedMovieRange,
     this.showRank = false,
   });
   final FeedQuery query;
+
+  /// A search may share a non-movie feed with its overview. The caller owns it.
+  final FeedController? controller;
+  final Widget Function(Object error)? errorView;
   final bool groupMoviesByDate;
   final MovieRange initialMovieRange;
   final MovieRange? fixedMovieRange;
@@ -33,7 +38,6 @@ class ContentFeed extends ConsumerStatefulWidget {
   final ContentPage? initialPage;
   final Object? initialError;
   final String emptyMessage;
-  final int submission;
   @override
   ConsumerState<ContentFeed> createState() => _ContentFeedState();
 }
@@ -59,25 +63,29 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   @override
   void didUpdateWidget(ContentFeed oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.query.kind == ContentKind.post &&
-        (oldWidget.query.keyword != widget.query.keyword ||
-            oldWidget.submission != widget.submission)) {
-      final previous = ContentPage(List.of(feed.items), null);
-      feed.dispose();
-      feed = FeedController(
-        ref.read(catalogProvider),
-        widget.query,
-        initialPage: previous,
-      )..restore();
-    }
+    if (widget.controller == oldWidget.controller) return;
+    if (oldWidget.controller == null) feed.dispose();
+    _initializeFeed();
   }
 
   @override
   void initState() {
     super.initState();
+    _initializeFeed();
+  }
+
+  void _initializeFeed() {
     movieRange = widget.query.kind == ContentKind.movie
         ? widget.fixedMovieRange ?? ref.read(movieRangeProvider)
         : MovieRange.all;
+    if (widget.controller != null) {
+      assert(
+        identical(widget.query, widget.controller!.query) &&
+            widget.query.kind != ContentKind.movie,
+      );
+      feed = widget.controller!;
+      return;
+    }
     final useInitial =
         widget.query.kind != ContentKind.movie ||
         movieRange == widget.initialMovieRange;
@@ -98,7 +106,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
   bool get wantKeepAlive => true;
   @override
   void dispose() {
-    feed.dispose();
+    if (widget.controller == null) feed.dispose();
     super.dispose();
   }
 
@@ -125,7 +133,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
       child: ListenableBuilder(
         listenable: feed,
         builder: (context, _) => ReadFailureBoundary(
-          error: feed.loading ? null : feed.error,
+          error: feed.loading || widget.errorView != null ? null : feed.error,
           revision: feed.failureRevision,
           message: readFailureMessage(
             feed.error,
@@ -154,6 +162,9 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
                   if (TickerMode.valuesOf(context).enabled &&
                       notification.depth == 0 &&
                       notification.metrics.extentAfter < 240 &&
+                      (widget.controller == null ||
+                          notification is ScrollUpdateNotification ||
+                          notification is OverscrollNotification) &&
                       feed.error == null) {
                     feed.loadMore();
                   }
@@ -167,6 +178,8 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     ...widget.headerSlivers,
+                    if (widget.errorView != null && feed.error != null)
+                      SliverToBoxAdapter(child: widget.errorView!(feed.error!)),
                     if (widget.query.kind == ContentKind.movie)
                       SliverToBoxAdapter(
                         child: widget.movieControls ?? const MovieRangeSelect(),

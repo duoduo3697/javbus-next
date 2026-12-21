@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:jnext/app/app.dart';
 import 'package:jnext/features/javdb/supplement_catalog.dart';
 import 'package:jnext/features/search/movie_search_controller.dart';
+import 'package:jnext/features/search/search_page.dart';
 import 'package:jnext/features/javdb/supplement_page.dart';
 import 'package:jnext/features/javdb/supplement_state.dart';
 import 'package:jnext/features/javdb/supplement_session.dart';
@@ -153,6 +154,51 @@ void main() {
   );
 
   testWidgets(
+    'guest FC2 search never loads site results or shares site history',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'history.search': ['站内历史'],
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final f = (await tester.runAsync(() => supplement()))!;
+      final store = MemoryStore(), base = OrdinaryCatalog();
+      final repo = SupplementCatalog(base, f.session, store);
+      addTearDown(repo.dispose);
+      await mount(
+        tester,
+        session: f.session,
+        catalog: repo,
+        prefs: prefs,
+        store: store,
+        location: '/search',
+      );
+      Navigator.of(tester.element(find.byType(SearchPage))).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const SearchPage(
+            initialMovieSource: MovieSource.fc2,
+            fc2Only: true,
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(find.text('站内历史'), findsNothing);
+      await tester.enterText(find.byType(EditableText), 'FC2-PPV-1234567');
+      await tester.tap(find.byTooltip('提交搜索'));
+      await settle(tester);
+      expect(find.byType(TabBar), findsNothing);
+      expect(base.queries, isEmpty);
+      expect(
+        f.site.adapter.calls
+            .where((r) => r.uri.path == '/api/v2/search')
+            .map((r) => r.uri.queryParameters['movie_type']),
+        ['3'],
+      );
+      expect(prefs.getStringList('history.fc2'), ['FC2-PPV-1234567']);
+      expect(prefs.getStringList('history.search'), ['站内历史']);
+    },
+  );
+
+  testWidgets(
     'FC2 search preserves its query and opens the shared detail without changing library source',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
@@ -174,7 +220,7 @@ void main() {
         store: store,
         location: '/search?source=fc2',
       );
-      expect(find.byType(AppMenuSelect<MovieSearchType>), findsOneWidget);
+      expect(find.text('搜索影片、演员、帖子'), findsOneWidget);
       await tester.enterText(
         find.byType(EditableText).first,
         'FC2-PPV-1234567',
