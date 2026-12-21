@@ -32,14 +32,19 @@ class LocalPlayerPage extends ConsumerStatefulWidget {
 
 class _LocalPlayerPageState extends ConsumerState<LocalPlayerPage> {
   late final session = ref.read(localPlaybackProvider);
+  late final StreamSubscription<void> _audioWarnings;
   @override
   void initState() {
     super.initState();
+    _audioWarnings = session.audioWarnings.listen((_) {
+      if (mounted) inform(context, '音频输出不可用，当前为静音播放');
+    });
     unawaited(session.start(widget.video, widget.playlist));
   }
 
   @override
   void dispose() {
+    unawaited(_audioWarnings.cancel());
     if (!session.background) unawaited(session.stop());
     unawaited(session.platform.resetBrightness().catchError((Object _) {}));
     super.dispose();
