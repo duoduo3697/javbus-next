@@ -105,8 +105,11 @@ class PostTile extends ConsumerWidget {
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w600,
-                          // Keep CJK glyphs available after an emoji on iOS.
-                          fontFamilyFallback: const ['PingFang SC'],
+                          // iOS simulators may lack the system emoji font.
+                          fontFamilyFallback: const [
+                            'PingFang SC',
+                            'JNextEmoji',
+                          ],
                           height: 1.45,
                           color: read
                               ? colors.mutedForeground
