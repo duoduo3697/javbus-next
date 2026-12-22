@@ -41,6 +41,11 @@ class ForumCommentPage {
   final int? total;
 }
 
+/// Current calibrated clock from this live session, never from disk snapshots.
+abstract interface class ForumClock {
+  DateTime? get siteNow;
+}
+
 abstract interface class ForumReadRepository {
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl});
   Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid});

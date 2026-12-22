@@ -18,6 +18,7 @@ import '../../shared/widgets/image_retention.dart';
 import '../../shared/widgets/movie_cards.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../profile/profile_widgets.dart';
+import '../profile/settings_components.dart';
 import 'local_media_repository.dart';
 import 'local_media_matcher.dart';
 import 'shizuku_directory_page.dart';
@@ -458,53 +459,49 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       listenable: repository,
       builder: (context, _) {
         if (widget.management) {
-          return Scaffold(
-            appBar: AppBar(
-              title: const Text('目录管理'),
-              actions: [
-                IconButton(
-                  tooltip: '添加目录',
-                  onPressed: busy ? null : _add,
-                  icon: const Icon(FLucideIcons.folderPlus),
-                ),
-              ],
-            ),
-            body: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
-                child: RefreshIndicator(
-                  onRefresh: busy ? () async {} : _scan,
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(16),
+          return PageFrame(
+            title: '目录管理',
+            maxWidth: SettingsMetrics.detailWidth,
+            actions: [
+              IconButton(
+                tooltip: '添加目录',
+                onPressed: busy ? null : _add,
+                icon: const Icon(FLucideIcons.folderPlus),
+              ),
+            ],
+            child: RefreshIndicator(
+              onRefresh: busy ? () async {} : _scan,
+              child: SettingsBody(
+                children: [
+                  if (busy) const LinearProgressIndicator(),
+                  _feedback(),
+                  SettingsGroup(
+                    title: '影片目录',
                     children: [
-                      if (busy) const LinearProgressIndicator(),
-                      _feedback(),
-                      const Text('添加存放影片的目录，手动扫描目录及子目录。仅访问你选择的目录，不移动或修改原文件。'),
                       if (repository.loaded && repository.directories.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text('尚未添加目录'),
-                        ),
+                        const SettingsRow(title: '尚未添加目录'),
                       for (final directory in repository.directories)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(FLucideIcons.folder),
-                          title: Text(directory.name),
-                          subtitle: Text(
-                            '${directory.usesShizuku ? 'Shizuku · ' : ''}${repository.videos.where((v) => v.directory == directory.token).length} 个视频文件',
-                          ),
-                          trailing: IconButton(
-                            tooltip: '管理目录',
-                            onPressed: busy
-                                ? null
-                                : () => _directoryMenu(directory),
-                            icon: const Icon(FLucideIcons.ellipsis),
-                          ),
+                        SettingsRow(
+                          title: directory.name,
+                          icon: FLucideIcons.folder,
+                          subtitle:
+                              '${directory.usesShizuku ? 'Shizuku · ' : ''}${repository.videos.where((v) => v.directory == directory.token).length} 个视频文件',
+                          onTap: busy ? null : () => _directoryMenu(directory),
                         ),
                     ],
                   ),
-                ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Text(
+                      '仅访问你选择的目录，不移动或修改原文件。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.6,
+                        color: context.theme.colors.mutedForeground,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           );

@@ -17,12 +17,12 @@ import org.json.JSONObject
 import rikka.shizuku.Shizuku
 
 /** Owns client permission, selected roots and the lifetime of a non-daemon UserService. */
-class ShizukuMediaClient(private val context: Context, private val interrupted: () -> Unit) {
+class ShizukuMediaClient(private val context: Context, private val serviceTag: String = "local-media", private val interrupted: () -> Unit) {
     companion object { const val PREFIX = "shizuku:" }
     private val main = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences("local-media-shizuku", 0)
     private val args = Shizuku.UserServiceArgs(ComponentName(context, ShizukuMediaService::class.java))
-        .daemon(false).processNameSuffix("local_media").tag("local-media").version(2)
+        .daemon(false).processNameSuffix(if (serviceTag == "local-media") "local_media" else "backup_media").tag(serviceTag).version(2)
     @Volatile private var remote: IShizukuMediaService? = null
     @Volatile private var initializedBinder: IBinder? = null
     @Volatile private var ready: CountDownLatch? = null

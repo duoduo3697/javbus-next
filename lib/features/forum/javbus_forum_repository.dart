@@ -7,7 +7,8 @@ import '../auth/auth_repository.dart';
 import 'forum_read_repository.dart';
 import 'javbus_forum_parser.dart';
 
-class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
+class JavbusForumRepository
+    implements ForumReadRepository, ForumSnapshots, ForumClock {
   JavbusForumRepository(
     this.client, {
     this.auth,
@@ -48,6 +49,26 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
   final _pending = <Uri, Future<JavbusPage>>{};
   String? _owner;
   Duration? _timeOffset;
+  int? _sessionRevision;
+  DateTime? _siteTime;
+  final _clock = Stopwatch();
+  @override
+  DateTime? get siteNow {
+    _scope();
+    if (auth != null && !auth!.verified) return null;
+    return _siteTime?.add(_clock.elapsed);
+  }
+
+  void _readClock(ForumThreadPage page) {
+    final server = page.serverTime, offset = page.timeOffset;
+    _siteTime = server == null || offset == null
+        ? null
+        : server.toUtc().add(offset);
+    _clock
+      ..reset()
+      ..start();
+  }
+
   DateTime? _nextSearch;
   String? _lastKeyword;
   Future<ContentPage>? _searching;
@@ -108,8 +129,14 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
   }
 
   void _scope() {
-    if (_owner != client.accountOwner) {
+    if (_owner != client.accountOwner ||
+        _sessionRevision != client.sessionRevision) {
       _owner = client.accountOwner;
+      _sessionRevision = client.sessionRevision;
+      _siteTime = null;
+      _clock
+        ..stop()
+        ..reset();
       _recent.clear();
       _pending.clear();
       _timeOffset = null;
@@ -278,7 +305,7 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
   Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) async {
     final generation = cache?.generation;
     await _ready();
-    final owner = client.accountOwner;
+    final owner = client.accountOwner, revision = client.sessionRevision;
     if (pid != null && !RegExp(r'^[1-9]\d*$').hasMatch(pid)) {
       throw const CatalogFailure('目标楼层标识无效');
     }
@@ -311,7 +338,11 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
         result.uri.queryParameters['authorid']) {
       throw const CatalogFailure('网站未确认楼主筛选，已有内容已保留');
     }
+    if (owner != client.accountOwner || revision != client.sessionRevision) {
+      throw const CatalogAccessFailure('账号状态已变化');
+    }
     _timeOffset = result.timeOffset;
+    _readClock(result);
     _keep(result.item);
     if (owner == client.accountOwner && (auth == null || auth!.verified)) {
       await cache?.writeJson(
@@ -319,6 +350,9 @@ class JavbusForumRepository implements ForumReadRepository, ForumSnapshots {
         CacheSnapshots.thread(result),
         generation: generation,
       );
+    }
+    if (owner != client.accountOwner || revision != client.sessionRevision) {
+      throw const CatalogAccessFailure('账号状态已变化');
     }
     return ForumThreadPage(
       result.item,

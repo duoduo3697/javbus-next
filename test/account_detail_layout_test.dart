@@ -9,7 +9,7 @@ import 'package:jnext/features/auth/auth_repository.dart';
 import 'package:jnext/features/forum/forum_images.dart';
 import 'package:jnext/features/profile/account_avatar_preview.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
-import 'package:jnext/features/profile/profile_widgets.dart';
+import 'package:jnext/features/profile/settings_components.dart';
 import 'package:jnext/features/profile/site_account.dart';
 import 'package:jnext/features/profile/site_account_overview.dart';
 import 'package:jnext/features/profile/site_profile_provider.dart';
@@ -110,15 +110,14 @@ void main() {
       tester,
     ) async {
       await mountAccount(tester, size: size, scale: scale);
-      for (final entry in accountFields.entries.where((e) => e.key != 'UID')) {
+      for (final entry in accountFields.entries.where(
+        (e) => e.key != 'UID' && e.key != '用户组',
+      )) {
         expect(find.text(entry.key), findsOneWidget);
         expect(find.text(entry.value), findsWidgets);
       }
       expect(find.text('UID 123'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('account-columns')),
-        size.width >= 840 * scale ? findsOneWidget : findsNothing,
-      );
+      expect(find.byKey(const ValueKey('account-columns')), findsNothing);
       await tester.ensureVisible(find.text('查看完整权限'));
       expect(tester.takeException(), isNull);
       tester.view.physicalSize = Size(size.height, size.width);
@@ -138,7 +137,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('账号与设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('账号详情'));
+    await tester.tap(find.text('个人信息'));
     await tester.pumpAndSettle();
     expect(find.byType(SiteAccountOverview), findsOneWidget);
     expect(find.text('UID 123'), findsOneWidget);
@@ -164,7 +163,9 @@ void main() {
       expect(find.text('个人资料'), findsOneWidget);
       expect(find.text('UID 789'), findsOneWidget);
       expect(find.text('私信'), findsOneWidget);
-      for (final entry in accountFields.entries.where((e) => e.key != 'UID')) {
+      for (final entry in accountFields.entries.where(
+        (e) => e.key != 'UID' && e.key != '用户组',
+      )) {
         expect(find.text(entry.key), findsWidgets);
         expect(find.text(entry.value), findsWidgets);
       }
@@ -178,10 +179,7 @@ void main() {
       ]) {
         expect(find.text(label), findsNothing);
       }
-      expect(
-        find.byKey(const ValueKey('account-columns')),
-        size.width >= 840 * scale ? findsOneWidget : findsNothing,
-      );
+      expect(find.byKey(const ValueKey('account-columns')), findsNothing);
       expect(tester.takeException(), isNull);
       tester.view.physicalSize = Size(size.height, size.width);
       await tester.pumpAndSettle();
@@ -192,7 +190,7 @@ void main() {
   testWidgets('own space details retain own account actions', (tester) async {
     await mountAccount(tester, initial: '/space/javbus:user:123/details');
     expect(find.byType(SiteAccountOverview), findsOneWidget);
-    expect(find.text('账号详情'), findsOneWidget);
+    expect(find.text('个人信息'), findsOneWidget);
     expect(find.text('编辑资料'), findsOneWidget);
     expect(find.text('登录奖励'), findsOneWidget);
     expect(find.text('私信'), findsNothing);
@@ -279,11 +277,11 @@ void main() {
       final semantics = tester.ensureSemantics();
       await mountAccount(tester, avatar: false);
       expect(find.bySemanticsLabel('预览头像'), findsNothing);
-      final box = tester.widget<Container>(
+      final box = tester.widget<DecoratedBox>(
         find
             .descendant(
-              of: find.byType(PersonAvatar).first,
-              matching: find.byType(Container),
+              of: find.byType(SettingsAvatar).first,
+              matching: find.byType(DecoratedBox),
             )
             .first,
       );

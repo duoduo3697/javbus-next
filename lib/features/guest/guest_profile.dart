@@ -218,22 +218,7 @@ class _GuestMeState extends ConsumerState<_GuestMe>
       builder: (anchor) => IconButton(
         tooltip: '账号与设置',
         icon: const Icon(FLucideIcons.menu),
-        onPressed: () async {
-          final value = await chooseAppMenu<String>(
-            context,
-            anchor: anchor,
-            label: '账号与设置',
-            items: const [
-              AppMenuItem(
-                value: '/me/supplement',
-                label: '补充资源',
-                icon: FLucideIcons.layers,
-                trailing: FLucideIcons.chevronRight,
-              ),
-            ],
-          );
-          if (context.mounted && value != null) context.push(value);
-        },
+        onPressed: () => context.push('/me/settings'),
       ),
     ),
     bottom: TabBar(
@@ -396,7 +381,15 @@ class _GuestMeState extends ConsumerState<_GuestMe>
                   }
                   try {
                     final warning = await auth!.logout();
-                    if (context.mounted) inform(context, warning ?? '已退出账号');
+                    if (context.mounted) {
+                      inform(
+                        context,
+                        warning ?? '已退出账号',
+                        kind: warning == null
+                            ? AppFeedbackKind.success
+                            : AppFeedbackKind.error,
+                      );
+                    }
                   } catch (_) {
                     if (context.mounted) inform(context, '退出未完成，请重试');
                   }
@@ -463,7 +456,9 @@ class _GuestData extends StatelessWidget {
                   return;
                 }
                 await library.clearEntries(section.$2);
-                if (context.mounted) inform(context, '已完成清理');
+                if (context.mounted) {
+                  inform(context, '已完成清理', kind: AppFeedbackKind.success);
+                }
               },
             ),
           ),
@@ -473,7 +468,9 @@ class _GuestData extends StatelessWidget {
           action: () async {
             if (!await confirm(context, '清空影视浏览历史？', '收藏、评分和笔记保留。')) return;
             await library.removeHistory();
-            if (context.mounted) inform(context, '影视历史已清空');
+            if (context.mounted) {
+              inform(context, '影视历史已清空', kind: AppFeedbackKind.success);
+            }
           },
         ),
       ],

@@ -7,6 +7,7 @@ import AVFoundation
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let localMedia = LocalMediaDocuments()
   private let actions = PlatformActions()
+  private let backupDocuments = BackupDocuments()
 
   private var presenter: UIViewController? {
     let active = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -16,9 +17,22 @@ import AVFoundation
     return host
   }
 
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    BackupScheduler.shared.register()
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "JNextActions") else { return }
+    FlutterMethodChannel(name: "io.github.jnext/backup", binaryMessenger: registrar.messenger())
+      .setMethodCallHandler { [weak self] call, result in
+        guard let self else { result(FlutterMethodNotImplemented); return }
+        self.backupDocuments.handle(call, result: result, presenter: self.presenter)
+      }
     let mediaChannel = FlutterMethodChannel(name: "io.github.jnext/local-media", binaryMessenger: registrar.messenger())
     localMedia.channel = mediaChannel
     mediaChannel.setMethodCallHandler { [weak self] call, result in

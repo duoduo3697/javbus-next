@@ -64,11 +64,15 @@ private fun validDownloadLink(link: String, magnetOnly: Boolean): Boolean {
 class MainActivity : AudioServiceActivity() {
     companion object {
         private var sharedLocalMedia: LocalMediaDocuments? = null
+        private var sharedBackupDocuments: BackupDocuments? = null
         private var mediaEngine: FlutterEngine? = null
         private var launchReadyEngine: FlutterEngine? = null
     }
     private val writer by lazy { Executors.newSingleThreadExecutor() }
     private val zipDocuments by lazy { ZipDocuments(this, writer) }
+    private val backupDocuments by lazy {
+        (sharedBackupDocuments ?: BackupDocuments(applicationContext, Executors.newSingleThreadExecutor(), this).also { sharedBackupDocuments = it }).also { it.attach(this) }
+    }
     private val localMedia by lazy {
         (sharedLocalMedia ?: LocalMediaDocuments(this, writer).also { sharedLocalMedia = it }).also { it.attach(this) }
     }
@@ -149,6 +153,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onDestroy() {
         localMedia.detach(this)
+        backupDocuments.detach(this)
         actionsChannel?.setMethodCallHandler(null)
         finishLaunchTransition()
         super.onDestroy()
@@ -213,12 +218,16 @@ class MainActivity : AudioServiceActivity() {
                 override fun onEngineWillDestroy() {
                     sharedLocalMedia?.dispose()
                     sharedLocalMedia = null
+                    sharedBackupDocuments?.dispose()
+                    sharedBackupDocuments = null
                     mediaEngine = null
                     launchReadyEngine = null
                 }
             })
         }
         val mediaChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.jnext/local-media")
+        MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.jnext/backup")
+            .setMethodCallHandler { call, result -> backupDocuments.handle(call, result) }
         val documents = localMedia
         documents.attach(mediaChannel)
         mediaChannel.setMethodCallHandler { call, result -> documents.handle(call, result) }
@@ -429,6 +438,7 @@ class MainActivity : AudioServiceActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (localMedia.onResult(requestCode, resultCode, data)) return
         if (zipDocuments.onResult(requestCode, resultCode, data)) return
+        if (backupDocuments.onResult(requestCode, resultCode, data)) return
         if (requestCode != 8002) return
         val result = pendingPicker ?: return
         pendingPicker = null

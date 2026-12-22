@@ -13,6 +13,7 @@ import 'site_account.dart';
 import 'site_profile_provider.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
+import 'settings_components.dart';
 
 export 'site_profile_provider.dart' show siteProfileProvider;
 export 'site_account_overview.dart' show SiteAccountOverview;
@@ -87,7 +88,7 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage> {
         for (final e in inputs.entries) e.key: e.value.text,
       }, captcha: code.text);
       if (!mounted) return;
-      inform(context, '已保存到网站');
+      inform(context, '已保存到网站', kind: AppFeedbackKind.success);
       if (widget.kind == 'security') {
         for (final c in inputs.values) {
           c.clear();
@@ -141,8 +142,7 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage> {
                 onAction: load,
               ),
             )
-          : ListView(
-              padding: const EdgeInsets.all(24),
+          : SettingsBody(
               children: [
                 if (widget.kind == 'profile')
                   Padding(
@@ -387,17 +387,15 @@ class _SiteRecordsPageState extends ConsumerState<SiteRecordsPage> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: () => load(),
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(24),
+              child: SettingsBody(
                 children: [
                   if (data != null)
                     for (final row in data!.rows)
-                      SectionCard(
+                      SettingsGroup(
                         title: row.isEmpty ? '记录' : row.first,
                         children: [
                           for (var i = 1; i < row.length; i++)
-                            InfoRow(
+                            SettingsField(
                               i < data!.headers.length
                                   ? data!.headers[i]
                                   : '详情',

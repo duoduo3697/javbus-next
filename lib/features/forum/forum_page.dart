@@ -127,8 +127,7 @@ class _ForumFilterButton extends ConsumerWidget {
           if (scroll.hasClients) scroll.jumpTo(0);
         } catch (_) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('筛选偏好未保存，请重试')));
+            showAppFeedback(context, '筛选偏好未保存，请重试');
           }
         }
       },
@@ -229,8 +228,7 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
       if (widget.scroll.hasClients) widget.scroll.jumpTo(0);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('筛选偏好未保存，请重试')));
+        showAppFeedback(context, '筛选偏好未保存，请重试');
       }
     }
   }

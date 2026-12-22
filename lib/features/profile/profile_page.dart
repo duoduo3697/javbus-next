@@ -6,16 +6,14 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../shared/widgets/app_menu.dart';
 import '../local_media/local_media_page.dart';
 import '../local_media/local_media_tab.dart';
-import 'appearance_menu.dart';
 import 'profile_repository.dart';
+import 'profile_widgets.dart';
 import 'site_messages.dart';
 import 'site_daily_check.dart';
-import 'site_account_pages.dart';
+import 'site_profile_provider.dart';
 import '../forum/forum_images.dart';
-import 'profile_widgets.dart';
 import 'content_pages.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
@@ -51,38 +49,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
   }
 
   Future<void> _menu(BuildContext anchor) async {
-    final person = ref.read(profileProvider).asData?.value;
-    final action = await showAppMenu<String>(
-      context,
-      anchor: anchor,
-      label: '账号与设置',
-      builder: (_) => _ProfileMenu(signedIn: person?.signedIn ?? false),
-    );
-    if (!mounted ||
-        action == null ||
-        ref.read(profileProvider).asData?.value.owner != person?.owner) {
-      return;
-    }
-    if (action != 'logout') {
-      context.push(action);
-      return;
-    }
-    if (!await confirm(
-          context,
-          '退出当前账号？',
-          '保留账号缓存与草稿，返回访客资料库。',
-          action: '退出登录',
-        ) ||
-        !mounted ||
-        ref.read(profileProvider).asData?.value.owner != person?.owner) {
-      return;
-    }
-    try {
-      final warning = await ref.read(profileProvider.notifier).logout();
-      if (mounted && warning != null) inform(context, warning);
-    } catch (_) {
-      if (mounted) inform(context, '退出未完成，请重试');
-    }
+    await context.push('/me/settings');
   }
 
   @override
@@ -303,107 +270,4 @@ class _ProfileCategories extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(_ProfileCategories oldDelegate) =>
       height != oldDelegate.height || child != oldDelegate.child;
-}
-
-class _ProfileMenu extends StatefulWidget {
-  const _ProfileMenu({required this.signedIn});
-  final bool signedIn;
-  @override
-  State<_ProfileMenu> createState() => _ProfileMenuState();
-}
-
-class _ProfileMenuState extends State<_ProfileMenu> {
-  bool appearance = false;
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !appearance,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop && appearance) setState(() => appearance = false);
-    },
-    child: appearance
-        ? AppearanceMenu(onBack: () => setState(() => appearance = false))
-        : AppMenuList<String>(
-            onSelected: (value) {
-              if (value == 'appearance') {
-                setState(() => appearance = true);
-              } else {
-                Navigator.pop(context, value);
-              }
-            },
-            items: [
-              AppMenuItem(
-                value: widget.signedIn ? '/me/account' : '/me/login',
-                label: widget.signedIn ? '账号详情' : '登录',
-                icon: FLucideIcons.userRound,
-                trailing: FLucideIcons.chevronRight,
-              ),
-              const AppMenuItem(
-                value: '/me/local-media',
-                label: '目录管理',
-                icon: FLucideIcons.folderOpen,
-                trailing: FLucideIcons.chevronRight,
-              ),
-              const AppMenuItem(
-                value: '/me/history',
-                label: '浏览历史',
-                icon: FLucideIcons.history,
-                trailing: FLucideIcons.chevronRight,
-              ),
-              if (widget.signedIn) ...[
-                const AppMenuItem(
-                  value: '/me/security',
-                  label: '账号安全',
-                  icon: FLucideIcons.shield,
-                  trailing: FLucideIcons.chevronRight,
-                  dividerBefore: true,
-                ),
-                const AppMenuItem(
-                  value: '/me/privacy',
-                  label: '隐私设置',
-                  icon: FLucideIcons.lock,
-                  trailing: FLucideIcons.chevronRight,
-                ),
-              ],
-              const AppMenuItem(
-                value: 'appearance',
-                label: '外观设置',
-                icon: FLucideIcons.sunMoon,
-                trailing: FLucideIcons.chevronRight,
-                dividerBefore: true,
-              ),
-              const AppMenuItem(
-                value: '/me/supplement',
-                label: '补充资源',
-                icon: FLucideIcons.layers,
-                trailing: FLucideIcons.chevronRight,
-              ),
-              const AppMenuItem(
-                value: '/me/cache',
-                label: '缓存管理',
-                icon: FLucideIcons.hardDrive,
-                trailing: FLucideIcons.chevronRight,
-              ),
-              const AppMenuItem(
-                value: '/me/about',
-                label: '关于 JNext',
-                icon: FLucideIcons.info,
-                trailing: FLucideIcons.chevronRight,
-              ),
-              const AppMenuItem(
-                value: '/me/links',
-                label: '站内链接',
-                icon: FLucideIcons.link,
-                trailing: FLucideIcons.chevronRight,
-              ),
-              if (widget.signedIn)
-                const AppMenuItem(
-                  value: 'logout',
-                  label: '退出登录',
-                  icon: FLucideIcons.logOut,
-                  destructive: true,
-                  dividerBefore: true,
-                ),
-            ],
-          ),
-  );
 }

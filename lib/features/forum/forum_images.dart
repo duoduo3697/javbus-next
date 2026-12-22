@@ -115,8 +115,10 @@ class ForumAvatar extends ConsumerWidget {
     this.onTap,
     this.onTapLabel,
     this.alignment = Alignment.center,
+    this.placeholder,
   });
   final Alignment alignment;
+  final Widget? placeholder;
   final String name, referer;
   final String? url;
   final double size;
@@ -141,7 +143,7 @@ class ForumAvatar extends ConsumerWidget {
         );
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final fallback = PersonAvatar(name: name, size: size);
+    final fallback = placeholder ?? PersonAvatar(name: name, size: size);
     if (url == null) return _target(fallback);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final data = ref.watch(
@@ -543,6 +545,7 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
 
   Future<void> save() async {
     if (saving) return;
+    final feedback = AppFeedbackTarget(context);
     setState(() => saving = true);
     try {
       final bytes = await _bytes();
@@ -553,19 +556,12 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
       }
       await ref.read(platformActionsProvider).saveImage(bytes);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('图片已保存到相册')));
+        feedback.show('已保存到相册', kind: AppFeedbackKind.success);
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error is RemovedForumImage
-                  ? error.message
-                  : '图片未保存，请检查图片或相册权限后重试',
-            ),
-          ),
+        feedback.show(
+          error is RemovedForumImage ? error.message : '未能保存图片，请重试',
         );
       }
     } finally {
@@ -590,6 +586,7 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
 
   Future<void> menu(Offset position) async {
     if (saving) return;
+    final feedback = AppFeedbackTarget(context);
     List<SavedPostImage> saved;
     try {
       saved = widget.postId == null
@@ -597,8 +594,7 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
           : await ref.read(savedImagesProvider(widget.owner).future);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('图片收藏读取失败，请重试')));
+        feedback.show('图片收藏读取失败，请重试');
       }
       return;
     }
@@ -653,8 +649,9 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
       }
       ref.invalidate(savedImagesProvider(widget.owner));
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(existing == null ? '图片已收藏' : '已取消图片收藏')),
+        feedback.show(
+          existing == null ? '已收藏到应用' : '已取消图片收藏',
+          kind: AppFeedbackKind.success,
         );
         if (existing != null && widget.images[index].localPath != null) {
           Navigator.pop(context);
@@ -662,14 +659,8 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error is RemovedForumImage
-                  ? error.message
-                  : '图片收藏未完成，请检查存储空间或网络后重试',
-            ),
-          ),
+        feedback.show(
+          error is RemovedForumImage ? error.message : '未能收藏图片，请重试',
         );
       }
     } finally {

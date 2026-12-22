@@ -195,7 +195,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('账号与设置'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('外观设置'));
+      await tester.tap(find.text('外观'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
@@ -203,7 +203,11 @@ void main() {
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.dark,
       );
-      expect(find.text('跟随系统'), findsNothing);
+      expect(find.text('跟随系统'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       await tester.tap(find.text('片源库'));
       await tester.pumpAndSettle();
       expect(
@@ -235,13 +239,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('账号与设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('外观设置'));
+    await tester.tap(find.text('外观'));
     await tester.pumpAndSettle();
     expect(find.text('跟随系统'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('外观设置'), findsOneWidget);
-    expect(find.text('跟随系统'), findsNothing);
+    expect(find.text('外观'), findsOneWidget);
+    expect(find.text('跟随系统'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

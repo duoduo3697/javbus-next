@@ -147,6 +147,8 @@ void main() {
           animatedGif(),
         );
       });
+      expect(find.text('已收藏到应用'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
       container.invalidate(forumMediaLoaderProvider);
       await tester.pumpWidget(
         UncontrolledProviderScope(

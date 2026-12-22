@@ -130,8 +130,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
           );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('筛选未保存，请重试')));
+        showAppFeedback(context, '筛选未保存，请重试');
       }
     }
   }

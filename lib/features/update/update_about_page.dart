@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/copy_feedback.dart';
 import '../profile/profile_widgets.dart';
+import '../profile/settings_components.dart';
 import 'app_update.dart';
 
 final appInfoProvider = FutureProvider.autoDispose<Map<String, String>>(
@@ -18,8 +19,7 @@ class UpdateAboutPage extends ConsumerWidget {
         info = ref.watch(appInfoProvider).asData?.value;
     return PageFrame(
       title: '关于 JNext',
-      child: ListView(
-        padding: const EdgeInsets.all(24),
+      child: SettingsBody(
         children: [
           Center(
             child: Image.asset(
@@ -40,8 +40,12 @@ class UpdateAboutPage extends ConsumerWidget {
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text('轻量、好看、易维护的跨平台社区客户端'),
           ),
-          InfoRow('当前版本', info?['version'] ?? '正在读取…'),
-          SectionCard(
+          SettingsGroup(
+            children: [
+              SettingsRow(title: '当前版本', value: info?['version'] ?? '正在读取…'),
+            ],
+          ),
+          SettingsGroup(
             title: '版本更新',
             children: [
               if (state.message != null) ...[

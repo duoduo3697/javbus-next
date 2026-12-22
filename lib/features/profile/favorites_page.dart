@@ -206,10 +206,9 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
         if (mounted) setState(() => syncErrorHandled = true);
       } catch (e) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(e is CatalogFailure ? e.message : '收藏刷新失败，已有内容已保留'),
-            ),
+          showAppFeedback(
+            context,
+            e is CatalogFailure ? e.message : '收藏刷新失败，已有内容已保留',
           );
         }
       }

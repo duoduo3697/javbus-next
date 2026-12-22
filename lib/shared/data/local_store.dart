@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'dart:convert';
 
 import 'catalog.dart';
+import 'local_backup_store.dart';
 
 abstract interface class LocalStore {
   Future<Set<String>> favorites({String owner = 'javbus:guest'});
@@ -31,7 +32,7 @@ abstract interface class LocalStore {
 }
 
 /// Account-scoped favorites, drafts and reading records. Opening remains lazy.
-class SqliteLocalStore implements LocalStore {
+class SqliteLocalStore implements LocalStore, LocalBackupStore {
   Future<Database>? _database;
   Future<Database> get _db => _database ??= _open();
   Future<Database> _open() async => openDatabase(
@@ -365,4 +366,116 @@ class SqliteLocalStore implements LocalStore {
       "DELETE FROM feature_data WHERE substr(key, 1, 14) = 'forum-reading/' AND substr(key, 15) NOT IN (SELECT id FROM history WHERE kind = 'post')",
     );
   }
+
+  @override
+  Future<LocalBackupSnapshot> backupSnapshot() async =>
+      (await _db).transaction((db) async {
+        final records = await db.query('feature_data');
+        final drafts = await db.query('drafts');
+        final favorites = <String, Set<String>>{};
+        final history = <String, Map<String, int>>{};
+        for (final row in await db.query('favorites')) {
+          favorites
+              .putIfAbsent(row['owner']! as String, () => {})
+              .add(row['id']! as String);
+        }
+        for (final row in await db.query('history')) {
+          history.putIfAbsent(
+            row['kind']! as String,
+            () => {},
+          )[row['id']! as String] = row['visited']! as int;
+        }
+        return LocalBackupSnapshot(
+          records: {
+            for (final r in records) r['key']! as String: r['data']! as String,
+          },
+          drafts: {
+            for (final r in drafts) r['key']! as String: r['data']! as String,
+          },
+          favorites: favorites,
+          history: history,
+        );
+      });
+
+  @override
+  Future<LocalBackupMerge> mergeBackup(LocalBackupSnapshot snapshot) async =>
+      (await _db).transaction((db) async {
+        var added = 0, duplicates = 0, conflicts = 0;
+        for (final e in snapshot.replacements.entries) {
+          final old = await db.query(
+            'feature_data',
+            columns: ['data'],
+            where: 'key = ?',
+            whereArgs: [e.key],
+          );
+          if (old.firstOrNull?['data'] != e.value.before) {
+            throw StateError('本机记录在恢复期间发生变化，请重试');
+          }
+          await db.insert('feature_data', {
+            'key': e.key,
+            'data': e.value.after,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        Future<void> mergeValues(
+          String table,
+          Map<String, String> values,
+        ) async {
+          for (final entry in values.entries) {
+            final old = await db.query(
+              table,
+              columns: ['data'],
+              where: 'key = ?',
+              whereArgs: [entry.key],
+            );
+            if (old.isNotEmpty) {
+              if (old.single['data'] == entry.value) {
+                duplicates++;
+              } else {
+                conflicts++;
+              }
+              continue;
+            }
+            await db.insert(table, {'key': entry.key, 'data': entry.value});
+            added++;
+          }
+        }
+
+        await mergeValues('feature_data', snapshot.records);
+        await mergeValues('drafts', snapshot.drafts);
+        for (final owner in snapshot.favorites.entries) {
+          for (final id in owner.value) {
+            final old = await db.query(
+              'favorites',
+              where: 'owner = ? AND id = ?',
+              whereArgs: [owner.key, id],
+            );
+            if (old.isNotEmpty) {
+              duplicates++;
+              continue;
+            }
+            await db.insert('favorites', {'owner': owner.key, 'id': id});
+            added++;
+          }
+        }
+        for (final kind in snapshot.history.entries) {
+          for (final entry in kind.value.entries) {
+            final old = await db.query(
+              'history',
+              where: 'kind = ? AND id = ?',
+              whereArgs: [kind.key, entry.key],
+            );
+            if (old.isNotEmpty) {
+              duplicates++;
+              continue;
+            }
+            await db.insert('history', {
+              'kind': kind.key,
+              'id': entry.key,
+              'visited': entry.value,
+            });
+            added++;
+          }
+        }
+        return LocalBackupMerge(added, duplicates, conflicts);
+      });
 }

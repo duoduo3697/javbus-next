@@ -40,22 +40,28 @@ Future<void> launchGuest(
 
 void main() {
   for (final size in [const Size(402, 874), const Size(820, 1180)]) {
-    testWidgets('guest account menu opens supplement and returns to My $size', (
-      tester,
-    ) async {
-      await launchGuest(tester, MemoryStore(), size: size);
-      await tester.tap(find.text('我的').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('账号与设置'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('补充资源'));
-      await tester.pumpAndSettle();
-      expect(find.byType(SupplementPage), findsOneWidget);
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(Tab, '影册'), findsOneWidget);
-      expect(find.byTooltip('账号与设置'), findsOneWidget);
-    });
+    testWidgets(
+      'guest settings open supplement and return through settings $size',
+      (tester) async {
+        await launchGuest(tester, MemoryStore(), size: size);
+        await tester.tap(find.text('我的').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('账号与设置'));
+        await tester.pumpAndSettle();
+        expect(find.text('设置'), findsOneWidget);
+        await tester.tap(find.text('补充资源'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SupplementPage), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.byType(SupplementPage), findsNothing);
+        expect(find.text('设置'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(Tab, '影册'), findsOneWidget);
+        expect(find.byTooltip('账号与设置'), findsOneWidget);
+      },
+    );
   }
 
   testWidgets(
