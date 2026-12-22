@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/platform_actions.dart';
@@ -15,133 +16,192 @@ class UpdateAboutPage extends ConsumerWidget {
   const UpdateAboutPage({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(appUpdateProvider),
-        info = ref.watch(appInfoProvider).asData?.value;
+    final info = ref.watch(appInfoProvider).asData?.value;
     return PageFrame(
       title: '关于 JNext',
       child: SettingsBody(
         children: [
-          Center(
-            child: Image.asset(
-              Theme.of(context).brightness == Brightness.dark
-                  ? 'assets/branding/jnext-icon_dark.png'
-                  : 'assets/branding/jnext-icon.png',
-              width: 64,
-              height: 64,
-              semanticLabel: 'JNext',
+          const Padding(
+            padding: EdgeInsets.only(top: 18, bottom: 24),
+            child: Text(
+              'JNext',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
             ),
           ),
-          const SizedBox(height: 20),
-          const Text(
-            'JNext',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
+          SettingsGroup(
+            children: [
+              SettingsRow(
+                title: '版本与更新',
+                icon: FLucideIcons.info,
+                value: info?['version'],
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const SettingsDetailScope(
+                      hideHeader: false,
+                      child: VersionUpdatePage(),
+                    ),
+                  ),
+                ),
+              ),
+              SettingsRow(
+                title: '许可与开源声明',
+                icon: FLucideIcons.info,
+                onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: 'JNext',
+                  applicationVersion: info?['version'],
+                  applicationLegalese: '自有代码采用 JNext 自定义源码许可；第三方依赖按各自许可提供。',
+                ),
+              ),
+              SettingsRow(
+                title: '反馈与建议',
+                icon: FLucideIcons.info,
+                onTap: () async {
+                  final feedback = AppFeedbackTarget(context);
+                  try {
+                    await ref
+                        .read(platformActionsProvider)
+                        .openExternal(
+                          Uri.parse(
+                            'https://github.com/duoduo3697/javbus-next/issues',
+                          ),
+                        );
+                  } catch (_) {
+                    feedback.show('未能打开反馈页面，请重试');
+                  }
+                },
+              ),
+            ],
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('轻量、好看、易维护的跨平台社区客户端'),
-          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A separate task in the existing detail Navigator; actions use a single
+/// clickable row, without a second outlined/filled button inside the card.
+class VersionUpdatePage extends ConsumerWidget {
+  const VersionUpdatePage({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(appUpdateProvider);
+    final info = ref.watch(appInfoProvider).asData?.value;
+    final controller = ref.read(appUpdateProvider.notifier);
+    return PageFrame(
+      title: '版本与更新',
+      child: SettingsBody(
+        children: [
           SettingsGroup(
             children: [
               SettingsRow(title: '当前版本', value: info?['version'] ?? '正在读取…'),
+              SettingsRow(
+                title: '检查更新',
+                onTap: state.busy ? null : controller.check,
+                trailing: state.busy
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : null,
+              ),
             ],
           ),
-          SettingsGroup(
-            title: '版本更新',
-            children: [
-              if (state.message != null) ...[
-                Text(state.message!, style: const TextStyle(height: 1.7)),
-                const SizedBox(height: 12),
-              ],
-              OutlinedButton(
-                onPressed: state.busy
-                    ? null
-                    : () => ref.read(appUpdateProvider.notifier).check(),
-                child: const Text('检查更新'),
+          if (state.message case final message?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 25),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  message,
+                  style: const TextStyle(fontSize: 14, height: 1.7),
+                ),
               ),
-              if (state.release case final release?) ...[
-                const SizedBox(height: 12),
-                Text(
-                  release.name,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                SelectableText(release.notes),
-                const SizedBox(height: 16),
-                LinearProgressIndicator(
-                  value: (state.received / release.size).clamp(0, 1),
-                ),
-                Text(
-                  '${(state.received / 1024 / 1024).toStringAsFixed(1)} / ${(release.size / 1024 / 1024).toStringAsFixed(1)} MB',
+            ),
+          if (state.release case final release?)
+            SettingsGroup(
+              title: '可用更新',
+              children: [
+                SettingsField('版本', release.name),
+                if (release.notes.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: SelectableText(
+                      release.notes,
+                      style: const TextStyle(fontSize: 14, height: 1.7),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (state.received > 0 ||
+                          state.busy ||
+                          state.complete) ...[
+                        LinearProgressIndicator(
+                          value: (state.received / release.size).clamp(0, 1),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      Text(
+                        '${(state.received / 1024 / 1024).toStringAsFixed(1)} / ${(release.size / 1024 / 1024).toStringAsFixed(1)} MB',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
                 ),
                 if (!state.complete)
-                  FilledButton(
-                    onPressed: () => state.busy
-                        ? ref.read(appUpdateProvider.notifier).pause()
-                        : ref.read(appUpdateProvider.notifier).start(),
-                    child: Text(
-                      state.busy
-                          ? '暂停下载'
-                          : state.received > 0
-                          ? '继续下载'
-                          : '下载 APK',
-                    ),
+                  SettingsRow(
+                    title: state.busy
+                        ? '暂停下载'
+                        : state.received > 0
+                        ? '继续下载'
+                        : '下载 APK',
+                    onTap: state.busy ? controller.pause : controller.start,
                   )
                 else
-                  FilledButton(
-                    onPressed: () async {
+                  SettingsRow(
+                    title: '安装更新',
+                    onTap: () async {
+                      final feedback = AppFeedbackTarget(context);
                       try {
-                        final opened = await ref
-                            .read(appUpdateProvider.notifier)
-                            .install();
-                        if (context.mounted) {
-                          inform(
-                            context,
-                            opened ? '已打开系统安装界面' : '请允许安装此来源的应用，返回后再次点击安装',
-                          );
-                        }
+                        final opened = await controller.install();
+                        feedback.show(
+                          opened ? '已打开系统安装界面' : '请允许安装此来源的应用，返回后再次点击安装',
+                          kind: opened
+                              ? AppFeedbackKind.success
+                              : AppFeedbackKind.info,
+                        );
                       } catch (_) {
-                        if (context.mounted) {
-                          inform(context, '未能打开安装界面，请重新核对安装包');
-                        }
+                        feedback.show('未能打开安装界面，请重新核对安装包');
                       }
                     },
-                    child: const Text('安装更新'),
                   ),
               ],
-            ],
-          ),
-          AsyncButton(
-            label: '复制版本与系统信息',
-            outline: true,
-            action: () async {
-              final data = await ref.read(platformActionsProvider).systemInfo();
-              if (context.mounted) {
-                await copyText(
-                  context,
-                  'JNext ${data['version']}\n${data['system']}\n${data['device']}',
-                );
-              }
-            },
-          ),
-          const SizedBox(height: 12),
-          AsyncButton(
-            label: '前往 GitHub Issues 反馈',
-            outline: true,
-            action: () => ref
-                .read(platformActionsProvider)
-                .openExternal(
-                  Uri.parse('https://github.com/duoduo3697/javbus-next/issues'),
-                ),
-          ),
-          const SizedBox(height: 12),
-          TextButton(
-            onPressed: () => showLicensePage(
-              context: context,
-              applicationName: 'JNext',
-              applicationVersion: info?['version'],
-              applicationLegalese: '自有代码采用 JNext 自定义源码许可；第三方依赖按各自许可提供。',
             ),
-            child: const Text('许可信息'),
+          SettingsGroup(
+            children: [
+              SettingsRow(
+                title: '复制版本与系统信息',
+                onTap: () async {
+                  final feedback = AppFeedbackTarget(context);
+                  try {
+                    final data = await ref
+                        .read(platformActionsProvider)
+                        .systemInfo();
+                    if (context.mounted && feedback.isCurrent) {
+                      await copyText(
+                        context,
+                        'JNext ${data['version']}\n${data['system']}\n${data['device']}',
+                      );
+                    }
+                  } catch (_) {
+                    feedback.show('未能读取版本信息，请重试');
+                  }
+                },
+              ),
+            ],
           ),
         ],
       ),

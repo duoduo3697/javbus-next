@@ -72,15 +72,14 @@ class PageFrame extends StatelessWidget {
                   actions: actions,
                   bottom: bottom,
                 ))
-        : MediaQuery.sizeOf(context).shortestSide >= 600 &&
-              context
-                      .dependOnInheritedWidgetOfExactType<
-                        SettingsDetailScope
-                      >() !=
-                  null
+        : context.dependOnInheritedWidgetOfExactType<SettingsDetailScope>() !=
+              null
         ? AppBar(
             automaticallyImplyLeading: false,
             titleSpacing: 0,
+            toolbarHeight: MediaQuery.sizeOf(context).shortestSide >= 600
+                ? 56
+                : 76,
             title: SettingsToolbar(
               title: showTitle
                   ? Text(title)
