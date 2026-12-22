@@ -67,7 +67,7 @@ class FixtureForum implements ForumReadRepository, ForumSnapshots, ForumClock {
         time: '2026-12-2 19:59',
       ),
     ],
-    uri: Uri.parse('https://example.invalid/forum/thread-101-1-1.html'),
+    uri: Uri.parse('https://www.javbus.com/forum/thread-101-1-1.html'),
     serverTime: calibrated ? DateTime.utc(2026, 12, 2, 12) : null,
     timeOffset: calibrated ? const Duration(hours: 8) : null,
   );
