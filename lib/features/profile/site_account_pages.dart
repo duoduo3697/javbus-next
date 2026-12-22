@@ -88,7 +88,7 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage> {
         for (final e in inputs.entries) e.key: e.value.text,
       }, captcha: code.text);
       if (!mounted) return;
-      inform(context, '已保存到网站');
+      inform(context, '已保存到网站', kind: AppFeedbackKind.success);
       if (widget.kind == 'security') {
         for (final c in inputs.values) {
           c.clear();

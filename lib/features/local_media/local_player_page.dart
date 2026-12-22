@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,7 +52,7 @@ class _LocalPlayerPageState extends ConsumerState<LocalPlayerPage> {
       final actions = ref.read(platformActionsProvider);
       final bytes = await session.capture();
       await actions.saveImage(bytes);
-      if (mounted) inform(context, '画面已保存到相册');
+      if (mounted) inform(context, '画面已保存到相册', kind: AppFeedbackKind.success);
     } catch (_) {
       if (mounted) inform(context, '截图未保存，请检查当前画面或相册权限后重试');
     }

@@ -74,7 +74,13 @@ class SiteMessagesPage extends ConsumerWidget {
                         }
                         try {
                           await feed.markAll();
-                          if (context.mounted) inform(context, '网站提醒已全部标为已读');
+                          if (context.mounted) {
+                            inform(
+                              context,
+                              '网站提醒已全部标为已读',
+                              kind: AppFeedbackKind.success,
+                            );
+                          }
                         } catch (e) {
                           if (context.mounted) {
                             inform(
@@ -287,7 +293,7 @@ class _SiteChatPageState extends ConsumerState<SiteChatPage> {
       form = await repo.prepare(widget.uid);
       await repo.send(form!, input.text);
       input.clear();
-      if (mounted) inform(context, '私信已发送');
+      if (mounted) inform(context, '私信已发送', kind: AppFeedbackKind.success);
     } catch (e) {
       if (mounted) {
         setState(() {

@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -65,8 +67,7 @@ class SupplementBrowseFeed extends ConsumerWidget {
                 .select(BrowseFilter(zone: zone));
           } catch (_) {
             if (context.mounted) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('筛选未保存，请重试')));
+              showAppFeedback(context, '筛选未保存，请重试');
             }
           }
         },
@@ -252,8 +253,7 @@ class _BrowseSheetState extends ConsumerState<_BrowseSheet> {
       if (mounted && valid) Navigator.pop(context, draft);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('筛选未保存，请重试')));
+        showAppFeedback(context, '筛选未保存，请重试');
       }
     } finally {
       if (mounted) setState(() => saving = false);

@@ -263,8 +263,7 @@ class MovieRangeSelect extends ConsumerWidget {
                 .select(value);
           } catch (_) {
             if (context.mounted) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('影片范围未保存，请重试')));
+              showAppFeedback(context, '影片范围未保存，请重试');
             }
           }
         },
@@ -337,14 +336,9 @@ class _FavoriteButtonState extends ConsumerState<FavoriteButton> {
                     }
                   } catch (error) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            error is CatalogFailure
-                                ? error.message
-                                : '收藏未保存，请重试',
-                          ),
-                        ),
+                      showAppFeedback(
+                        context,
+                        error is CatalogFailure ? error.message : '收藏未保存，请重试',
                       );
                     }
                   } finally {

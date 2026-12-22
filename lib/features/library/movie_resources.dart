@@ -349,9 +349,7 @@ class _ResourceTileState extends ConsumerState<_ResourceTile> {
       if (mounted) {
         setState(() => busy = false);
         if (message != null) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(message)));
+          showAppFeedback(context, message);
         }
       }
     }

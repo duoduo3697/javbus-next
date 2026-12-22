@@ -52,6 +52,7 @@ class ForumThreadController extends ChangeNotifier {
   }
 
   void _applyPage(ForumThreadPage page, {required bool replace}) {
+    _relativeTime ??= siteNow != null;
     if (replace) {
       _pages.clear();
       comments.clear();
@@ -88,7 +89,15 @@ class ForumThreadController extends ChangeNotifier {
   bool _disposed = false;
   DateTime? _siteTime;
   final _clock = Stopwatch();
-  DateTime? get siteNow => _siteTime?.add(_clock.elapsed);
+  DateTime? get siteNow =>
+      _siteTime?.add(_clock.elapsed) ??
+      (repository is ForumClock ? (repository as ForumClock).siteNow : null);
+
+  bool? _relativeTime;
+
+  /// Choose once when the first content is ready, including a disk preview.
+  /// A later response may update the content but never flips its time style.
+  DateTime? get displayNow => _relativeTime == false ? null : siteNow;
   void _readClock(ForumThreadPage page) {
     final server = page.serverTime, offset = page.timeOffset;
     _siteTime = server == null || offset == null
@@ -199,8 +208,8 @@ class ForumThreadController extends ChangeNotifier {
       }
       if (replace) _visited.clear();
       _visited.add(page.uri);
-      _applyPage(page, replace: replace);
       _readClock(page);
+      _applyPage(page, replace: replace);
     } catch (e) {
       if (!_disposed && ticket == _generation) {
         if (e is CatalogAccessFailure) {

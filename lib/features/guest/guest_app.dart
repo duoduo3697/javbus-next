@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/feedback_session_boundary.dart';
 import '../local_media/local_media_page.dart';
 import '../local_media/local_media_tab.dart';
 import '../../shared/widgets/movie_cards.dart';
@@ -48,13 +50,15 @@ class _GuestAppState extends ConsumerState<GuestApp> {
   @override
   void initState() {
     super.initState();
+    router.routerDelegate.addListener(dismissAppFeedback);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final auth = ref.read(authRepositoryProvider);
       if (auth?.status != null && !auth!.verified) {
-        messenger.currentState?.showSnackBar(
-          SnackBar(content: Text('${auth.status}，已进入访客影视')),
-        );
+        final target = router.routerDelegate.navigatorKey.currentContext;
+        if (target != null) {
+          showAppFeedback(target, '${auth.status}，已进入访客影视');
+        }
       }
     });
   }
@@ -74,11 +78,13 @@ class _GuestAppState extends ConsumerState<GuestApp> {
         builder: (_, _, shell) => _GuestShell(shell: shell, library: library),
         branches: [
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/', builder: (_, _) => _GuestHome(library)),
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(
                 path: '/discover',
@@ -87,6 +93,7 @@ class _GuestAppState extends ConsumerState<GuestApp> {
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(
                 path: '/favorites',
@@ -95,6 +102,7 @@ class _GuestAppState extends ConsumerState<GuestApp> {
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/me', builder: (_, _) => _GuestMe(library)),
             ],
@@ -206,6 +214,8 @@ class _GuestAppState extends ConsumerState<GuestApp> {
 
   @override
   void dispose() {
+    router.routerDelegate.removeListener(dismissAppFeedback);
+    dismissAppFeedback();
     router.dispose();
     library.dispose();
     super.dispose();
@@ -241,7 +251,9 @@ class _GuestAppState extends ConsumerState<GuestApp> {
           ),
           child: FTheme(
             data: dark ? AppTheme.dark : AppTheme.light,
-            child: MovieCardGestures(child: child!),
+            child: FeedbackSessionBoundary(
+              child: MovieCardGestures(child: child!),
+            ),
           ),
         );
       },

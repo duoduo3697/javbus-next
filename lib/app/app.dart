@@ -1,3 +1,5 @@
+import '../shared/widgets/feedback_session_boundary.dart';
+import '../shared/widgets/app_feedback.dart';
 import '../shared/data/movie_sources.dart';
 import '../shared/widgets/movie_cards.dart';
 
@@ -43,7 +45,7 @@ class JNextApp extends ConsumerStatefulWidget {
 class _JNextAppState extends ConsumerState<JNextApp> {
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   late final GoRouter router = GoRouter(
-    observers: [_RouteMessages(messengerKey)],
+    observers: [AppFeedbackObserver()],
     initialLocation:
         widget.initialLocation ??
         switch (ref.read(preferencesProvider).getString('mainEntry')) {
@@ -57,16 +59,19 @@ class _JNextAppState extends ConsumerState<JNextApp> {
         builder: (context, state, shell) => _Shell(shell),
         branches: [
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/', builder: (_, _) => const LibraryPage()),
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/forum', builder: (_, _) => const ForumPage()),
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(
                 path: '/favorites',
@@ -75,6 +80,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/me', builder: (_, _) => const ProfilePage()),
             ],
@@ -261,8 +267,16 @@ class _JNextAppState extends ConsumerState<JNextApp> {
   );
   @override
   void dispose() {
+    router.routerDelegate.removeListener(dismissAppFeedback);
+    dismissAppFeedback();
     router.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    router.routerDelegate.addListener(dismissAppFeedback);
   }
 
   @override
@@ -294,7 +308,9 @@ class _JNextAppState extends ConsumerState<JNextApp> {
           ),
           child: FTheme(
             data: dark ? AppTheme.dark : AppTheme.light,
-            child: MovieCardGestures(child: child!),
+            child: FeedbackSessionBoundary(
+              child: MovieCardGestures(child: child!),
+            ),
           ),
         );
       },
@@ -352,9 +368,7 @@ class _Shell extends ConsumerWidget {
                               );
                         } catch (_) {
                           if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('主入口偏好未保存')),
-                            );
+                            showAppFeedback(context, '主入口偏好未保存');
                           }
                         }
                       },
@@ -384,17 +398,4 @@ class _Shell extends ConsumerWidget {
       );
     },
   );
-}
-
-class _RouteMessages extends NavigatorObserver {
-  _RouteMessages(this.messenger);
-  final GlobalKey<ScaffoldMessengerState> messenger;
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (route is PageRoute) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        messenger.currentState?.hideCurrentSnackBar();
-      });
-    }
-  }
 }

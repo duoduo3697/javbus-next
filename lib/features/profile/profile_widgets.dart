@@ -1,3 +1,7 @@
+import '../../shared/widgets/app_feedback.dart';
+export '../../shared/widgets/app_feedback.dart'
+    show AppFeedbackKind, AppFeedbackTarget;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -7,8 +11,11 @@ import '../../shared/widgets/content_widgets.dart';
 import 'profile_repository.dart';
 import 'settings_components.dart';
 
-void inform(BuildContext context, String text) =>
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+void inform(
+  BuildContext context,
+  String text, {
+  AppFeedbackKind kind = AppFeedbackKind.error,
+}) => showAppFeedback(context, text, kind: kind);
 Future<bool> confirm(
   BuildContext context,
   String title,

@@ -545,7 +545,9 @@ class _CachePageState extends ConsumerState<CachePage> {
       persisted = true;
       await cache?.resize(selected * cacheGigabyte);
       if (mounted) ref.invalidate(cacheBytesProvider);
-      if (mounted) inform(context, '缓存上限已设为 $selected GB');
+      if (mounted) {
+        inform(context, '缓存上限已设为 $selected GB', kind: AppFeedbackKind.success);
+      }
     } catch (_) {
       if (mounted) {
         if (!persisted) setState(() => limit = previous);
@@ -660,7 +662,9 @@ class _CachePageState extends ConsumerState<CachePage> {
               ref.invalidate(forumImageProvider);
               ref.invalidate(imageRetentionProvider);
               ref.invalidate(cacheBytesProvider);
-              if (context.mounted) inform(context, '缓存已清理');
+              if (context.mounted) {
+                inform(context, '缓存已清理', kind: AppFeedbackKind.success);
+              }
             },
           ),
           if (ref.watch(profileProvider).asData?.value.signedIn == true) ...[

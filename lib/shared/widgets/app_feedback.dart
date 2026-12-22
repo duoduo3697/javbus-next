@@ -6,18 +6,95 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/catalog.dart';
 
+enum AppFeedbackKind { success, error, info }
+
 VoidCallback? _dismissFeedback;
+AppFeedbackKind? _activeKind;
+String? _activeMessage;
+int _feedbackEpoch = 0;
+
+/// Navigation and session boundaries invalidate both notices and late results.
+void dismissAppFeedback() {
+  _feedbackEpoch++;
+  _dismissFeedback?.call();
+}
+
+/// Include imperative image-viewer routes as well as router-managed pages.
+class AppFeedbackObserver extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) dismissAppFeedback();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) dismissAppFeedback();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (newRoute is PageRoute || oldRoute is PageRoute) dismissAppFeedback();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) dismissAppFeedback();
+  }
+}
+
+/// Capture before awaiting an operation, so its result belongs to this page
+/// and session even if the widget remains mounted across an account change.
+class AppFeedbackTarget {
+  AppFeedbackTarget(this.context) : _epoch = _feedbackEpoch;
+  final BuildContext context;
+  final int _epoch;
+
+  bool get isCurrent => context.mounted && _epoch == _feedbackEpoch;
+
+  void show(
+    String message, {
+    AppFeedbackKind kind = AppFeedbackKind.error,
+    IconData? icon,
+    String keyName = 'app-feedback',
+  }) {
+    if (isCurrent) {
+      showAppFeedback(
+        context,
+        message,
+        kind: kind,
+        icon: icon,
+        keyName: keyName,
+      );
+    }
+  }
+}
 
 /// One non-blocking notice at a time; never retain the caller's account data.
 VoidCallback showAppFeedback(
   BuildContext context,
   String message, {
   IconData? icon,
+  AppFeedbackKind kind = AppFeedbackKind.error,
+  String? actionLabel,
+  VoidCallback? onAction,
   String keyName = 'app-feedback',
-  Duration duration = const Duration(seconds: 3),
+  Duration? duration,
 }) {
+  if (!context.mounted ||
+      !(ModalRoute.of(context)?.isCurrent ?? true) ||
+      !TickerMode.valuesOf(context).enabled) {
+    return () {};
+  }
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return () {};
+  // A repeated result is announced only once. A success cannot displace
+  // an error that the user still needs time to read.
+  if (_dismissFeedback != null &&
+      ((onAction == null && _activeMessage == message && _activeKind == kind) ||
+          (_activeKind == AppFeedbackKind.error &&
+              kind == AppFeedbackKind.success))) {
+    return () {};
+  }
   _dismissFeedback?.call();
   late OverlayEntry entry;
   var dismissed = false;
@@ -26,26 +103,53 @@ VoidCallback showAppFeedback(
     dismissed = true;
     entry.remove();
     entry.dispose();
-    if (_dismissFeedback == dismiss) _dismissFeedback = null;
+    if (_dismissFeedback == dismiss) {
+      _dismissFeedback = null;
+      _activeKind = null;
+      _activeMessage = null;
+    }
   }
 
   final accessible = MediaQuery.maybeOf(context)?.accessibleNavigation ?? false;
   final colors = context.theme.colors;
+  final statusIcon =
+      icon ?? (kind == AppFeedbackKind.success ? FLucideIcons.check : null);
+  final lifetime =
+      duration ??
+      (onAction != null
+          ? const Duration(seconds: 6)
+          : kind == AppFeedbackKind.success
+          ? const Duration(milliseconds: 1400)
+          : const Duration(seconds: 3));
   entry = OverlayEntry(
     builder: (context) {
       final media = MediaQuery.of(context);
+      final view = View.of(context);
+      final size = media.size.isEmpty
+          ? view.physicalSize / view.devicePixelRatio
+          : media.size;
+      final availableHeight =
+          size.height - media.viewInsets.bottom - media.padding.vertical;
+      // The navigation bar is behind the IME. Keep more of a short landscape
+      // viewport available for the message and any recovery action.
+      final gap = media.viewInsets.bottom > 0 ? 8.0 : 80.0;
       return Positioned(
         left: 16,
         right: 16,
-        bottom: media.viewInsets.bottom + media.padding.bottom + 80,
+        bottom: media.viewInsets.bottom + media.padding.bottom + gap,
         child: IgnorePointer(
+          ignoring: onAction == null,
           child: Center(
             child: _FeedbackLifetime(
-              duration: accessible ? const Duration(seconds: 10) : duration,
+              duration: accessible ? const Duration(seconds: 10) : lifetime,
               dismiss: dismiss,
               onDisposed: () {
                 dismissed = true;
-                if (_dismissFeedback == dismiss) _dismissFeedback = null;
+                if (_dismissFeedback == dismiss) {
+                  _dismissFeedback = null;
+                  _activeKind = null;
+                  _activeMessage = null;
+                }
               },
               child: Semantics(
                 liveRegion: true,
@@ -58,31 +162,42 @@ VoidCallback showAppFeedback(
                   ),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: math.min(media.size.width - 32, 360),
+                      maxWidth: 360,
+                      maxHeight: math.max(0, availableHeight - gap - 8),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (icon != null) ...[
-                            Icon(icon, size: 16, color: colors.primary),
-                            const SizedBox(width: 8),
-                          ],
-                          Flexible(
-                            child: Text(
-                              message,
-                              style: TextStyle(
-                                fontSize: 13,
-                                height: 1.5,
-                                color: colors.foreground,
+                    child: SingleChildScrollView(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (statusIcon != null) ...[
+                              Icon(statusIcon, size: 16, color: colors.primary),
+                              const SizedBox(width: 8),
+                            ],
+                            Flexible(
+                              child: Text(
+                                message,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  height: 1.5,
+                                  color: colors.foreground,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                            if (actionLabel != null && onAction != null)
+                              TextButton(
+                                onPressed: () {
+                                  dismiss();
+                                  onAction();
+                                },
+                                child: Text(actionLabel),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -96,6 +211,8 @@ VoidCallback showAppFeedback(
   );
   overlay.insert(entry);
   _dismissFeedback = dismiss;
+  _activeKind = kind;
+  _activeMessage = message;
   return dismiss;
 }
 

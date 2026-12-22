@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -98,14 +100,9 @@ class _SupplementFavoriteButtonState
                     }
                   } catch (e) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            e is CatalogFailure
-                                ? e.message
-                                : '收藏状态尚未确认，请刷新详情核对',
-                          ),
-                        ),
+                      showAppFeedback(
+                        context,
+                        e is CatalogFailure ? e.message : '收藏状态尚未确认，请刷新详情核对',
                       );
                     }
                   } finally {

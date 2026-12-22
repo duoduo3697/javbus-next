@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -238,9 +240,7 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
                         }
                       } catch (_) {
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('筛选未保存，请重试')),
-                          );
+                          showAppFeedback(context, '筛选未保存，请重试');
                         }
                       }
                     },

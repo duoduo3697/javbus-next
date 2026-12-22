@@ -45,7 +45,6 @@ class _SiteLinksPageState extends ConsumerState<SiteLinksPage> {
     if (!mounted) return;
     input.clear();
     FocusManager.instance.primaryFocus?.unfocus();
-    inform(context, '域名已添加');
   });
 
   @override
@@ -59,7 +58,6 @@ class _SiteLinksPageState extends ConsumerState<SiteLinksPage> {
         builder: (context, _) => RefreshIndicator(
           onRefresh: () => run(() async {
             await links.refresh();
-            if (context.mounted) inform(context, '域名已更新，历史地址仍保留');
           }),
           child: SettingsBody(
             children: [
