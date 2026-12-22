@@ -11,6 +11,7 @@ import 'package:jnext/features/profile/settings_components.dart';
 import 'package:jnext/features/profile/site_account.dart';
 import 'package:jnext/features/profile/site_profile_provider.dart';
 import 'package:jnext/shared/state/app_state.dart';
+import 'package:jnext/shared/widgets/app_feedback.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,6 +26,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('jnext-settings-test-');
   });
   tearDown(() async {
+    dismissAppFeedback();
     await root.delete(recursive: true);
   });
   Future<void> mount(
@@ -163,6 +165,37 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final size in [const Size(390, 844), const Size(1194, 834)]) {
+    testWidgets(
+      'settings nested navigation clears feedback and late results $size',
+      (tester) async {
+        await mount(tester, size, route: '/me/backup');
+        final rootTarget = AppFeedbackTarget(
+          tester.element(find.byType(BackupPage)),
+        );
+        rootTarget.show('previous-page-notice');
+        await tester.pump();
+        await tester.tap(find.text('新建方案'));
+        await tester.pumpAndSettle();
+        expect(find.text('previous-page-notice'), findsNothing);
+        expect(rootTarget.isCurrent, isFalse);
+        final parentTarget = AppFeedbackTarget(
+          tester.element(find.byType(BackupPage, skipOffstage: false)),
+        );
+        final editor = tester.element(find.byType(BackupPlanEditor));
+        showAppFeedback(editor, 'editor-notice');
+        await tester.pump();
+        Navigator.of(editor).pop();
+        await tester.pumpAndSettle();
+        expect(find.text('editor-notice'), findsNothing);
+        expect(parentTarget.isCurrent, isFalse);
+        parentTarget.show('late-result');
+        await tester.pump();
+        expect(find.text('late-result'), findsNothing);
+        expect(find.byType(BackupPage), findsOneWidget);
+      },
+    );
+  }
   testWidgets(
     'a settings detail opened directly has a safe return destination',
     (tester) async {

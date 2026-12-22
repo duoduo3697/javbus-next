@@ -21,6 +21,11 @@ import 'package:jnext/shared/data/local_store.dart';
 import 'package:jnext/shared/data/site_links.dart';
 import 'package:jnext/features/library/javbus_client.dart';
 import 'package:jnext/shared/state/app_state.dart';
+import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/data/cache_snapshots.dart';
+import 'package:jnext/shared/data/forum_models.dart';
+import 'package:jnext/features/forum/forum_read_repository.dart';
+import 'package:jnext/shared/widgets/app_feedback.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -40,6 +45,48 @@ class FixtureProfile extends ProfileController {
 
 const imagePixel =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==';
+
+class FixtureForum implements ForumReadRepository, ForumSnapshots, ForumClock {
+  Completer<ForumThreadPage> pending = Completer();
+  @override
+  DateTime? siteNow;
+  ForumThreadPage page({bool calibrated = false}) => ForumThreadPage(
+    const CatalogItem(
+      id: 'javbus:post:101',
+      kind: ContentKind.post,
+      title: 'QA time presentation',
+      subtitle: '',
+      body: '',
+    ),
+    const [
+      ForumReply(
+        id: '201',
+        author: 'QA author',
+        body: 'Synthetic content for time presentation verification.',
+        floor: 1,
+        time: '2026-12-2 19:59',
+      ),
+    ],
+    uri: Uri.parse('https://example.invalid/forum/thread-101-1-1.html'),
+    serverTime: calibrated ? DateTime.utc(2026, 12, 2, 12) : null,
+    timeOffset: calibrated ? const Duration(hours: 8) : null,
+  );
+  @override
+  Future<ForumThreadPage?> cachedThread(String id, {Uri? pageUrl}) async =>
+      page();
+  @override
+  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) =>
+      pending.future;
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async =>
+      const ContentPage([], null);
+  @override
+  Future<ForumCommentPage> comments(String id, String pid, Uri pageUrl) async =>
+      const ForumCommentPage([]);
+  @override
+  CatalogItem? find(String id) => id == page().item.id ? page().item : null;
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance(),
@@ -74,11 +121,13 @@ Future<void> main() async {
     );
     await prefs.setBool('fixture-seeded', true);
   }
+  final forum = FixtureForum();
   final container = ProviderContainer(
     overrides: [
       preferencesProvider.overrideWithValue(prefs),
       localStoreProvider.overrideWithValue(store),
       catalogProvider.overrideWithValue(TestCatalogRepository()),
+      forumReadRepositoryProvider.overrideWithValue(forum),
       siteLinksProvider.overrideWithValue(SiteLinks(prefs, JavbusClient())),
       profileProvider.overrideWith(FixtureProfile.new),
       siteProfileProvider('123').overrideWith(
@@ -109,7 +158,34 @@ Future<void> main() async {
           jsonDecode(await command.readAsString()) as Map<String, dynamic>;
       await command.delete();
       await repo.load();
-      if (op['action'] == 'route') {
+      if (op['action'] == 'clock-reset') {
+        forum.pending = Completer();
+        forum.siteNow = op['warm'] == true
+            ? DateTime.utc(2026, 12, 2, 20)
+            : null;
+        await File('${root.path}/qa-result.json')
+            .writeAsString(jsonEncode({'ok': true, 'nonce': op['nonce']}));
+      } else if (op['action'] == 'clock-complete') {
+        forum.siteNow = DateTime.utc(2026, 12, 2, 20);
+        forum.pending.complete(forum.page(calibrated: true));
+        await File('${root.path}/qa-result.json')
+            .writeAsString(jsonEncode({'ok': true, 'nonce': op['nonce']}));
+      } else if (op['action'] == 'feedback') {
+        GoRouter? router;
+        void visit(Element element) {
+          router ??= GoRouter.maybeOf(element);
+          if (router == null) element.visitChildElements(visit);
+        }
+
+        WidgetsBinding.instance.rootElement!.visitChildElements(visit);
+        showAppFeedback(
+          router!.routerDelegate.navigatorKey.currentContext!,
+          op['message'] as String,
+          kind: AppFeedbackKind.values.byName(op['kind'] as String),
+        );
+        await File('${root.path}/qa-result.json')
+            .writeAsString(jsonEncode({'ok': true, 'nonce': op['nonce']}));
+      } else if (op['action'] == 'route') {
         GoRouter? router;
         void visit(Element element) {
           router ??= GoRouter.maybeOf(element);

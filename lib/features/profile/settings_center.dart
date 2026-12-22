@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/movie_cards.dart';
+import '../../shared/widgets/app_feedback.dart';
 import '../auth/auth_repository.dart';
 import '../backup/backup_page.dart';
 import '../backup/backup_models.dart';
@@ -190,6 +191,7 @@ class _SettingsDetailNavigatorState extends State<_SettingsDetailNavigator> {
       onPopWithResult: (result) => navigator.currentState!.pop(result),
       child: Navigator(
         key: navigator,
+        observers: [AppFeedbackObserver()],
         onGenerateRoute: (_) =>
             MaterialPageRoute<void>(builder: (_) => widget.child),
       ),
