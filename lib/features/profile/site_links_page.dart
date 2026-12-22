@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/site_links.dart';
 import '../../shared/widgets/content_tag.dart';
 import 'profile_widgets.dart';
+import 'settings_components.dart';
 
 class SiteLinksPage extends ConsumerStatefulWidget {
   const SiteLinksPage({super.key});
@@ -60,9 +61,7 @@ class _SiteLinksPageState extends ConsumerState<SiteLinksPage> {
             await links.refresh();
             if (context.mounted) inform(context, '域名已更新，历史地址仍保留');
           }),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(24),
+          child: SettingsBody(
             children: [
               const Text('帖子里的备用域名链接可直接打开对应页面，内容统一通过主域名访问，继续使用当前登录。'),
               const SizedBox(height: 24),

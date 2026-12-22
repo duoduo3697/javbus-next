@@ -218,25 +218,7 @@ class _GuestMeState extends ConsumerState<_GuestMe>
       builder: (anchor) => IconButton(
         tooltip: '账号与设置',
         icon: const Icon(FLucideIcons.menu),
-        onPressed: () async {
-          final value = await showAppMenu<String>(
-            context,
-            anchor: anchor,
-            label: '账号与设置',
-            builder: (_) => AppMenuList<String>(
-              onSelected: (value) => Navigator.pop(context, value),
-              items: const [
-                AppMenuItem(
-                  value: '/me/supplement',
-                  label: '补充资源',
-                  icon: FLucideIcons.layers,
-                  trailing: FLucideIcons.chevronRight,
-                ),
-              ],
-            ),
-          );
-          if (context.mounted && value != null) context.push(value);
-        },
+        onPressed: () => context.push('/me/settings'),
       ),
     ),
     bottom: TabBar(

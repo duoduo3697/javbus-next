@@ -75,3 +75,5 @@ If you find this project useful, consider giving it a Star.
     <img alt="Star History" src="https://api.star-history.com/svg?repos=duoduo3697/javbus-next&amp;type=date&amp;legend=top-left" />
   </picture>
 </a>
+
+模块化备份与恢复的范围、单个 `.jnext` 容器、自动任务及兼容边界见 [备份格式 v1](docs/backup-format.md)。

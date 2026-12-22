@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/content_widgets.dart';
 import 'profile_repository.dart';
+import 'settings_components.dart';
 
 void inform(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -55,18 +56,62 @@ class PageFrame extends StatelessWidget {
   final Widget? leading;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: showTitle
-          ? Text(title)
-          : Semantics(
-              namesRoute: true,
-              label: title,
-              child: const SizedBox.shrink(),
+    appBar: SettingsDetailScope.hidesHeader(context)
+        ? (bottom == null && actions.isEmpty
+              ? null
+              : AppBar(
+                  automaticallyImplyLeading: false,
+                  toolbarHeight: actions.isEmpty ? 0 : 56,
+                  actions: actions,
+                  bottom: bottom,
+                ))
+        : MediaQuery.sizeOf(context).shortestSide >= 600 &&
+              context
+                      .dependOnInheritedWidgetOfExactType<
+                        SettingsDetailScope
+                      >() !=
+                  null
+        ? AppBar(
+            automaticallyImplyLeading: false,
+            titleSpacing: 0,
+            title: SettingsToolbar(
+              title: showTitle
+                  ? Text(title)
+                  : Semantics(
+                      namesRoute: true,
+                      label: title,
+                      child: const SizedBox.shrink(),
+                    ),
+              leading:
+                  leading ??
+                  (SettingsDetailScope.backAction(context) != null ||
+                          Navigator.of(context).canPop()
+                      ? BackButton(
+                          onPressed: SettingsDetailScope.backAction(context),
+                        )
+                      : null),
+              actions: actions,
             ),
-      leading: leading,
-      actions: actions,
-      bottom: bottom,
-    ),
+            bottom: bottom,
+          )
+        : AppBar(
+            title: showTitle
+                ? Text(title)
+                : Semantics(
+                    namesRoute: true,
+                    label: title,
+                    child: const SizedBox.shrink(),
+                  ),
+            leading:
+                leading ??
+                (SettingsDetailScope.backAction(context) == null
+                    ? null
+                    : BackButton(
+                        onPressed: SettingsDetailScope.backAction(context),
+                      )),
+            actions: actions,
+            bottom: bottom,
+          ),
     body: SafeArea(
       top: false,
       child: Align(

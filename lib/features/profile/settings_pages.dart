@@ -22,6 +22,7 @@ import '../forum/forum_images.dart';
 import '../update/app_update.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
+import 'settings_components.dart';
 
 class BrowsingPage extends StatelessWidget {
   const BrowsingPage({super.key});
@@ -568,13 +569,12 @@ class _CachePageState extends ConsumerState<CachePage> {
     child: PageFrame(
       title: '缓存管理',
       maxWidth: 680,
-      child: ListView(
-        padding: const EdgeInsets.all(24),
+      child: SettingsBody(
         children: [
-          SectionCard(
+          SettingsGroup(
             title: '最大缓存空间',
             children: [
-              InfoRow('空间上限', '$limit GB'),
+              SettingsRow(title: '空间上限', value: '$limit GB'),
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -616,18 +616,19 @@ class _CachePageState extends ConsumerState<CachePage> {
               ),
             ],
           ),
-          const SizedBox(height: 24),
-          SectionCard(
+          SettingsGroup(
             title: '已用缓存空间',
             children: [
               ref
                   .watch(cacheBytesProvider)
                   .when(
-                    loading: () => const InfoRow('可清理空间', '正在读取…'),
-                    error: (_, _) => const InfoRow('可清理空间', '当前平台暂不可读取'),
-                    data: (bytes) => InfoRow(
-                      '可清理空间',
-                      bytes == 0
+                    loading: () =>
+                        const SettingsRow(title: '可清理空间', value: '正在读取…'),
+                    error: (_, _) =>
+                        const SettingsRow(title: '可清理空间', value: '当前平台暂不可读取'),
+                    data: (bytes) => SettingsRow(
+                      title: '可清理空间',
+                      value: bytes == 0
                           ? '0 B'
                           : bytes < 1024
                           ? '$bytes B'
@@ -638,9 +639,9 @@ class _CachePageState extends ConsumerState<CachePage> {
                           : '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB',
                     ),
                   ),
-              const InfoRow(
-                '清理范围',
-                '图片、资料、列表与帖子快照，以及临时文件。图片收藏、其他收藏、登录状态、历史和草稿均保留。',
+              const SettingsRow(
+                title: '清理范围',
+                subtitle: '图片、资料、列表与帖子快照，以及临时文件。图片收藏、其他收藏、登录状态、历史和草稿均保留。',
               ),
             ],
           ),
@@ -662,18 +663,18 @@ class _CachePageState extends ConsumerState<CachePage> {
               if (context.mounted) inform(context, '缓存已清理');
             },
           ),
-          const SizedBox(height: 24),
-          ListTile(
-            title: const Text('管理浏览历史'),
-            trailing: const Icon(FLucideIcons.chevronRight),
-            onTap: () => context.push('/me/history'),
-          ),
-          if (ref.watch(profileProvider).asData?.value.signedIn == true)
-            ListTile(
-              title: const Text('管理草稿'),
-              trailing: const Icon(FLucideIcons.chevronRight),
-              onTap: () => context.push('/me/drafts'),
+          if (ref.watch(profileProvider).asData?.value.signedIn == true) ...[
+            const SizedBox(height: 24),
+            SettingsGroup(
+              children: [
+                SettingsRow(
+                  title: '管理草稿',
+                  icon: FLucideIcons.filePenLine,
+                  onTap: () => context.push('/me/drafts'),
+                ),
+              ],
             ),
+          ],
         ],
       ),
     ),

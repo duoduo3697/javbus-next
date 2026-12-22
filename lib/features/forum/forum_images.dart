@@ -115,8 +115,10 @@ class ForumAvatar extends ConsumerWidget {
     this.onTap,
     this.onTapLabel,
     this.alignment = Alignment.center,
+    this.placeholder,
   });
   final Alignment alignment;
+  final Widget? placeholder;
   final String name, referer;
   final String? url;
   final double size;
@@ -141,7 +143,7 @@ class ForumAvatar extends ConsumerWidget {
         );
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final fallback = PersonAvatar(name: name, size: size);
+    final fallback = placeholder ?? PersonAvatar(name: name, size: size);
     if (url == null) return _target(fallback);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final data = ref.watch(

@@ -13,17 +13,18 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../app/scroll_behavior.dart';
 import '../../shared/state/app_state.dart';
+import '../../shared/state/local_data_revision.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../auth/auth_repository.dart';
 import '../auth/login_page.dart';
 import '../profile/profile_widgets.dart';
 import '../profile/settings_pages.dart';
+import '../profile/settings_center.dart';
 import '../profile/appearance_menu.dart';
 import '../update/update_about_page.dart';
 import 'guest_library.dart';
 import '../../shared/data/catalog.dart';
-import '../../shared/widgets/app_menu.dart';
 import '../javdb/supplement_page.dart';
 import '../javdb/supplement_state.dart';
 import '../javdb/supplement_widgets.dart';
@@ -129,6 +130,19 @@ class _GuestAppState extends ConsumerState<GuestApp> {
         path: '/me/local-media',
         builder: (_, _) => const LocalMediaPage(management: true),
       ),
+      GoRoute(path: '/me/settings', builder: (_, _) => const SettingsCenter()),
+      GoRoute(
+        path: '/me/backup',
+        builder: (_, _) => const SettingsCenter(section: 'backup'),
+      ),
+      GoRoute(
+        path: '/me/appearance',
+        builder: (_, _) => const SettingsCenter(section: 'appearance'),
+      ),
+      GoRoute(
+        path: '/me/links',
+        builder: (_, _) => const SettingsCenter(section: 'links'),
+      ),
       GoRoute(path: '/me/login', builder: (_, _) => const SiteLoginPage()),
       GoRoute(
         path: '/me/supplement',
@@ -198,36 +212,41 @@ class _GuestAppState extends ConsumerState<GuestApp> {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp.router(
-    title: 'JNext',
-    scrollBehavior: appScrollBehavior,
-    scaffoldMessengerKey: messenger,
-    debugShowCheckedModeBanner: false,
-    routerConfig: router,
-    locale: const Locale('zh', 'CN'),
-    localizationsDelegates: FLocalizations.localizationsDelegates,
-    supportedLocales: FLocalizations.supportedLocales,
-    theme: AppTheme.material(AppTheme.light),
-    darkTheme: AppTheme.material(AppTheme.dark),
-    themeMode: ref.watch(themeProvider),
-    builder: (context, child) {
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: Colors.transparent,
-          statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-          systemNavigationBarIconBrightness: dark
-              ? Brightness.light
-              : Brightness.dark,
-        ),
-        child: FTheme(
-          data: dark ? AppTheme.dark : AppTheme.light,
-          child: MovieCardGestures(child: child!),
-        ),
-      );
-    },
-  );
+  Widget build(BuildContext context) {
+    ref.listen(localDataRevisionProvider, (_, _) {
+      unawaited(library.load());
+    });
+    return MaterialApp.router(
+      title: 'JNext',
+      scrollBehavior: appScrollBehavior,
+      scaffoldMessengerKey: messenger,
+      debugShowCheckedModeBanner: false,
+      routerConfig: router,
+      locale: const Locale('zh', 'CN'),
+      localizationsDelegates: FLocalizations.localizationsDelegates,
+      supportedLocales: FLocalizations.supportedLocales,
+      theme: AppTheme.material(AppTheme.light),
+      darkTheme: AppTheme.material(AppTheme.dark),
+      themeMode: ref.watch(themeProvider),
+      builder: (context, child) {
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+            statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+            systemNavigationBarIconBrightness: dark
+                ? Brightness.light
+                : Brightness.dark,
+          ),
+          child: FTheme(
+            data: dark ? AppTheme.dark : AppTheme.light,
+            child: MovieCardGestures(child: child!),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _GuestShell extends ConsumerWidget {
