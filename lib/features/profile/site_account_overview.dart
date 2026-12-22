@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +8,7 @@ import '../../shared/widgets/content_widgets.dart';
 import '../forum/forum_images.dart';
 import 'account_avatar_preview.dart';
 import 'profile_repository.dart';
+import 'profile_statistics.dart';
 import 'profile_widgets.dart';
 import 'settings_components.dart';
 import 'site_account.dart';
@@ -47,24 +46,26 @@ class SiteAccountOverview extends ConsumerWidget {
               ),
             ),
             data: (profile) {
-              final credits = profile.fields.entries
+              final statistics = ProfileStatistics.fromFields(profile.fields);
+              final fields = statistics.fields;
+              final credits = fields.entries
                   .where((e) => _creditLabel.hasMatch(e.key))
                   .toList();
-              final group = profile.fields.entries
+              final group = fields.entries
                   .where((e) => RegExp(r'^(用户组|用戶組)$').hasMatch(e.key))
                   .firstOrNull
                   ?.value;
-              final permissions = profile.fields.entries
+              final permissions = fields.entries
                   .where(
                     (e) =>
                         _permissionLabel.hasMatch(e.key) &&
                         !RegExp(r'^(用户组|用戶組)$').hasMatch(e.key),
                   )
                   .toList();
-              final signatures = profile.fields.entries
+              final signatures = fields.entries
                   .where((e) => _signatureLabel.hasMatch(e.key))
                   .toList();
-              final basic = profile.fields.entries
+              final basic = fields.entries
                   .where(
                     (e) =>
                         !_creditLabel.hasMatch(e.key) &&
@@ -86,6 +87,15 @@ class SiteAccountOverview extends ConsumerWidget {
                   eager: true,
                   children: [
                     _Identity(profile: profile, group: group),
+                    if (statistics.counts.isNotEmpty)
+                      SettingsGroup(
+                        title: '社区统计',
+                        children: [
+                          SettingsStatistics(
+                            entries: statistics.counts.entries,
+                          ),
+                        ],
+                      ),
                     if (basic.isNotEmpty || own)
                       SettingsGroup(
                         title: '基本资料',
@@ -125,7 +135,8 @@ class SiteAccountOverview extends ConsumerWidget {
                       SettingsGroup(
                         title: own ? '积分与签到' : '积分',
                         children: [
-                          if (credits.isNotEmpty) _Credits(entries: credits),
+                          if (credits.isNotEmpty)
+                            SettingsStatistics(entries: credits),
                           if (own) ...[
                             SettingsField(
                               '登录奖励',
@@ -174,7 +185,12 @@ class _Identity extends ConsumerWidget {
     final referer =
         'https://www.javbus.com/forum/home.php?mod=space&uid=${profile.uid}&do=profile';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 12, 2, 28),
+      padding: EdgeInsets.fromLTRB(
+        2,
+        SettingsMetrics.wide(context) ? 8 : 12,
+        2,
+        SettingsMetrics.wide(context) ? 32 : 28,
+      ),
       child: Row(
         children: [
           ForumAvatar(
@@ -242,57 +258,4 @@ class _Identity extends ConsumerWidget {
       ),
     );
   }
-}
-
-class _Credits extends StatelessWidget {
-  const _Credits({required this.entries});
-  final List<MapEntry<String, String>> entries;
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) {
-      final scale = math.max(
-        1.0,
-        MediaQuery.textScalerOf(context).scale(14) / 14,
-      );
-      final width = math.max(
-        (bounds.maxWidth - 26) / 3,
-        math.min(bounds.maxWidth, 80 * scale),
-      );
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 1),
-        child: Wrap(
-          spacing: 12,
-          runSpacing: 16,
-          children: [
-            for (final e in entries)
-              SizedBox(
-                width: width,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SelectableText(
-                      e.value,
-                      style: const TextStyle(
-                        fontSize: 23,
-                        height: 1.3,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: -.5,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      e.key,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.theme.colors.mutedForeground,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      );
-    },
-  );
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
 import 'package:jnext/app/app.dart';
 import 'package:jnext/features/backup/backup_platform.dart';
 import 'package:jnext/features/backup/backup_page.dart';
@@ -66,6 +67,7 @@ void main() {
     const Size(390, 844),
     const Size(844, 390),
     const Size(834, 1194),
+    const Size(960, 640),
     const Size(1194, 834),
   ]) {
     for (final dark in [false, true]) {
@@ -77,6 +79,22 @@ void main() {
           expect(find.text('账号安全'), findsOneWidget);
           expect(find.text('个人信息'), findsWidgets);
           if (size.width < size.height) {
+            final avatar = find.byType(SettingsAvatar).first;
+            expect(tester.getSize(avatar).width, 44);
+            final card = find
+                .ancestor(
+                  of: avatar,
+                  matching: find.byWidgetPredicate(
+                    (w) =>
+                        w is Material &&
+                        w.borderRadius == BorderRadius.circular(16),
+                  ),
+                )
+                .first;
+            expect(
+              tester.getSize(card).height,
+              size.shortestSide >= 600 ? 88 : 84,
+            );
             final groups = tester
                 .widgetList<SettingsGroup>(find.byType(SettingsGroup))
                 .toList();
@@ -92,6 +110,41 @@ void main() {
         },
       );
     }
+  }
+  for (final scale in [1.0, 1.3]) {
+    testWidgets(
+      'OPPO 8.8 landscape uses measured A navigation at scale $scale',
+      (tester) async {
+        await mount(
+          tester,
+          const Size(960, 640),
+          scale: scale,
+          route: '/me/backup',
+        );
+        final row = find.widgetWithText(SettingsNavigationRow, '个人信息');
+        expect(row, findsOneWidget);
+        expect(tester.getSize(row).width, 244);
+        expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+        final icon = find.descendant(
+          of: row,
+          matching: find.byIcon(FLucideIcons.userRound),
+        );
+        expect(tester.widget<Icon>(icon).size, 16);
+        expect(tester.getTopLeft(icon).dx - tester.getTopLeft(row).dx, 10);
+        expect(
+          tester
+              .widget<Text>(
+                find.descendant(of: row, matching: find.text('个人信息')),
+              )
+              .style!
+              .fontSize,
+          14,
+        );
+        expect(find.byType(BackupPage), findsOneWidget);
+        expect(tester.getRect(find.byType(BackupPage)).left, 280);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
   for (final size in [const Size(834, 1194), const Size(1194, 834)]) {
     for (final route in ['/me/account', '/me/backup']) {
@@ -115,6 +168,25 @@ void main() {
         }
       });
     }
+  }
+  for (final scale in [1.0, 1.3]) {
+    testWidgets('OPPO sidebar reveals the current destination at $scale', (
+      tester,
+    ) async {
+      await mount(
+        tester,
+        const Size(960, 640),
+        scale: scale,
+        route: '/me/about',
+      );
+      final selected = find.widgetWithText(SettingsNavigationRow, '关于 JNext');
+      expect(selected.hitTestable(), findsOneWidget);
+      expect(tester.widget<SettingsNavigationRow>(selected).selected, isTrue);
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+      expect(selected.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   }
   testWidgets('tablet home heading aligns with the centered card column', (
     tester,
@@ -144,17 +216,22 @@ void main() {
   testWidgets(
     'backup editor keeps draft while rotating portrait-landscape-portrait and back returns to plans',
     (tester) async {
-      await mount(tester, const Size(834, 1194), route: '/me/backup');
+      await mount(
+        tester,
+        const Size(640, 960),
+        scale: 1.3,
+        route: '/me/backup',
+      );
       await tester.tap(find.text('新建方案'));
       await tester.pumpAndSettle();
       expect(find.byType(BackupPlanEditor), findsOneWidget);
       final input = find.byType(EditableText).first;
       await tester.enterText(input, '保留中的方案');
       await tester.pump();
-      tester.view.physicalSize = const Size(1194, 834);
+      tester.view.physicalSize = const Size(960, 640);
       await tester.pumpAndSettle();
       expect(find.text('保留中的方案'), findsOneWidget);
-      tester.view.physicalSize = const Size(834, 1194);
+      tester.view.physicalSize = const Size(640, 960);
       await tester.pumpAndSettle();
       expect(find.text('保留中的方案'), findsOneWidget);
       FocusManager.instance.primaryFocus?.unfocus();
