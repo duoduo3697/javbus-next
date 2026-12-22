@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,10 +16,9 @@ import 'library_filter_sheet.dart';
 
 void _error(BuildContext context, Object error) {
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(error is CatalogFailure ? error.message : '操作未完成，请重试'),
-      ),
+    showAppFeedback(
+      context,
+      error is CatalogFailure ? error.message : '操作未完成，请重试',
     );
   }
 }

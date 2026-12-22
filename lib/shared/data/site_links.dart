@@ -17,6 +17,11 @@ final siteLinksProvider = Provider<SiteLinks>(
 /// Recognition aliases only. The transport continues to trust the main host.
 class SiteLinks extends ChangeNotifier {
   SiteLinks(this.preferences, this.client) {
+    reloadLocal();
+  }
+
+  void reloadLocal() {
+    _domains.clear();
     try {
       final saved = preferences.getString(_key);
       if (saved != null) {
@@ -50,6 +55,7 @@ class SiteLinks extends ChangeNotifier {
       // A damaged alias list cannot change the trusted request origin.
     }
     _domains['javbus.com'] = (source: 'main', seen: 0);
+    notifyListeners();
   }
 
   static const _key = 'site.linkDomains.v1';

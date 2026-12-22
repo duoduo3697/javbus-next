@@ -478,7 +478,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   Widget _timeLabel(String value) => ValueListenableBuilder(
     valueListenable: timeTicks,
     builder: (context, _, _) {
-      final label = ForumTime.label(value, now: reader.siteNow);
+      final label = ForumTime.label(value, now: reader.displayNow);
       return Semantics(
         label: '$label，发布于${ForumTime.full(value)}',
         excludeSemantics: true,
@@ -1016,39 +1016,42 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       }
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          submitted.moderated
-              ? '已提交，等待网站审核'
-              : !submitted.draftCleared
-              ? '已发布，本地草稿暂未清理，请先核对帖子'
-              : switch (kind) {
-                  ForumWriteKind.reply => '回复已发布',
-                  ForumWriteKind.comment => '评论回复已发布',
-                  ForumWriteKind.append => '追评已发布',
-                },
-        ),
-        action:
-            kind == ForumWriteKind.reply &&
-                submitted.pid != null &&
-                submitted.page != null
-            ? SnackBarAction(
-                label: '查看新回复',
-                onPressed: () async {
-                  if (onlyAuthor) await toggleAuthor();
-                  if (!mounted) return;
-                  _beginRestoration();
-                  try {
-                    await reader.refresh(pageUrl: submitted.page);
-                    if (mounted) await _seek('${submitted.pid}:-1', 0);
-                  } finally {
-                    _finishRestoration();
-                  }
-                },
-              )
-            : null,
-      ),
+    showAppFeedback(
+      context,
+      submitted.moderated
+          ? '已提交，等待网站审核'
+          : !submitted.draftCleared
+          ? '已发布，本地草稿暂未清理，请先核对帖子'
+          : switch (kind) {
+              ForumWriteKind.reply => '回复已发布',
+              ForumWriteKind.comment => '评论回复已发布',
+              ForumWriteKind.append => '追评已发布',
+            },
+      kind: !submitted.draftCleared
+          ? AppFeedbackKind.error
+          : AppFeedbackKind.info,
+      actionLabel:
+          kind == ForumWriteKind.reply &&
+              submitted.pid != null &&
+              submitted.page != null
+          ? '查看新回复'
+          : null,
+      onAction:
+          kind == ForumWriteKind.reply &&
+              submitted.pid != null &&
+              submitted.page != null
+          ? () async {
+              if (onlyAuthor) await toggleAuthor();
+              if (!mounted) return;
+              _beginRestoration();
+              try {
+                await reader.refresh(pageUrl: submitted.page);
+                if (mounted) await _seek('${submitted.pid}:-1', 0);
+              } finally {
+                _finishRestoration();
+              }
+            }
+          : null,
     );
   }
 

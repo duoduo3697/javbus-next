@@ -7,16 +7,23 @@ import Photos
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let localMedia = LocalMediaDocuments()
+  private let backupDocuments = BackupDocuments()
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    BackupScheduler.shared.register()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "JNextCache") {
+      FlutterMethodChannel(name: "io.github.jnext/backup", binaryMessenger: registrar.messenger()).setMethodCallHandler { [weak self] call, result in
+        guard let self = self else { result(FlutterMethodNotImplemented); return }
+        let window = self.window ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.first { $0.isKeyWindow }
+        self.backupDocuments.handle(call, result: result, presenter: window?.rootViewController)
+      }
       let mediaChannel = FlutterMethodChannel(name: "io.github.jnext/local-media", binaryMessenger: registrar.messenger())
       localMedia.channel = mediaChannel
       mediaChannel.setMethodCallHandler { [weak self] call, result in
@@ -27,6 +34,10 @@ import Photos
         }
       FlutterMethodChannel(name: "io.github.jnext/actions", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in
+          if call.method == "imageDirectory" {
+            do { result(try BackupDocuments.images().path) } catch { result(FlutterError(code: "directory_failed", message: "无法读取收藏图片目录", details: nil)) }
+            return
+          }
           if call.method == "saveImage" {
             guard let data = call.arguments as? FlutterStandardTypedData,
                   data.data.count <= 16 * 1024 * 1024,

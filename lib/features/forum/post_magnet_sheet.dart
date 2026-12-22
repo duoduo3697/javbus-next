@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -32,9 +34,7 @@ Future<void> openPostMagnet(
     message = '无法打开应用，请重试或复制链接';
   }
   if (context.mounted && message != null) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showAppFeedback(context, message);
   }
 }
 

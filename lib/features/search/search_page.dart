@@ -1,3 +1,5 @@
+import '../../shared/widgets/app_feedback.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -122,8 +124,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
       await ref.read(provider.notifier).remember(term);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('搜索历史未保存')));
+        showAppFeedback(context, '搜索历史未保存');
       }
     }
   }
@@ -156,8 +157,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
         await ref.read(movieRangeProvider.notifier).select(next.range);
       } catch (_) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('筛选未保存，请重试')));
+          showAppFeedback(context, '筛选未保存，请重试');
         }
       }
       return;
@@ -370,9 +370,7 @@ class _History extends ConsumerWidget {
                       await ref.read(provider.notifier).clear();
                     } catch (_) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('历史清空失败，请重试')),
-                        );
+                        showAppFeedback(context, '历史清空失败，请重试');
                       }
                     }
                   },

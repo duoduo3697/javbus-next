@@ -154,8 +154,7 @@ class LibraryFilterSummary extends ConsumerWidget {
               );
         } catch (_) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('筛选未保存，请重试')));
+            showAppFeedback(context, '筛选未保存，请重试');
           }
         }
       },
@@ -259,12 +258,9 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error is CatalogFailure ? error.message : '筛选未保存，请重试',
-            ),
-          ),
+        showAppFeedback(
+          context,
+          error is CatalogFailure ? error.message : '筛选未保存，请重试',
         );
       }
     } finally {

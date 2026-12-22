@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+export 'features/backup/backup_background.dart' show backupBackgroundMain;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 

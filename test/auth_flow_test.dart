@@ -98,7 +98,12 @@ void main() {
         await tester.tap(find.text('退出登录'));
         await tester.pumpAndSettle();
         expect(find.text('退出当前账号？'), findsOneWidget);
-        await tester.tap(find.text('退出登录'));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('退出登录'),
+          ),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('收藏'));
         await tester.pumpAndSettle();

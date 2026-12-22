@@ -10,6 +10,7 @@ import '../../shared/data/disk_cache.dart';
 import '../forum/forum_images.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
+import 'settings_components.dart';
 import 'site_account.dart';
 import 'site_avatar_repository.dart';
 import 'site_account_pages.dart';
@@ -110,8 +111,7 @@ class _SiteAvatarPageState extends ConsumerState<SiteAvatarPage> {
       child: AccountRequired(
         child: loading
             ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(24),
+            : SettingsBody(
                 children: [
                   if (image != null)
                     Center(

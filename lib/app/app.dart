@@ -1,5 +1,6 @@
+import '../shared/widgets/feedback_session_boundary.dart';
+import '../shared/widgets/app_feedback.dart';
 import '../shared/data/movie_sources.dart';
-import '../features/local_media/local_media_page.dart';
 import '../shared/widgets/movie_cards.dart';
 
 import 'package:flutter/services.dart';
@@ -22,22 +23,17 @@ import '../features/library/genre_movies_page.dart';
 import '../features/library/detail_page.dart';
 import '../features/profile/profile_page.dart';
 import '../features/profile/favorites_page.dart';
-import '../features/profile/account_pages.dart';
-import '../features/profile/site_avatar_page.dart';
+import '../features/profile/settings_center.dart';
 import '../features/profile/site_daily_check.dart';
 import '../features/profile/site_message_pages.dart';
 import '../features/auth/login_page.dart';
-import '../features/update/update_about_page.dart';
 import '../features/profile/content_pages.dart';
-import '../features/profile/settings_pages.dart';
-import '../features/profile/site_links_page.dart';
 import '../features/profile/space_page.dart';
 import '../features/search/search_page.dart';
 import '../shared/state/app_state.dart';
 import '../shared/widgets/content_widgets.dart';
 import 'theme.dart';
 import 'scroll_behavior.dart';
-import '../features/javdb/supplement_page.dart';
 
 class JNextApp extends ConsumerStatefulWidget {
   const JNextApp({super.key, this.initialLocation});
@@ -49,7 +45,7 @@ class JNextApp extends ConsumerStatefulWidget {
 class _JNextAppState extends ConsumerState<JNextApp> {
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   late final GoRouter router = GoRouter(
-    observers: [_RouteMessages(messengerKey)],
+    observers: [AppFeedbackObserver()],
     initialLocation:
         widget.initialLocation ??
         switch (ref.read(preferencesProvider).getString('mainEntry')) {
@@ -63,16 +59,19 @@ class _JNextAppState extends ConsumerState<JNextApp> {
         builder: (context, state, shell) => _Shell(shell),
         branches: [
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/', builder: (_, _) => const LibraryPage()),
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/forum', builder: (_, _) => const ForumPage()),
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(
                 path: '/favorites',
@@ -81,6 +80,7 @@ class _JNextAppState extends ConsumerState<JNextApp> {
             ],
           ),
           StatefulShellBranch(
+            observers: [AppFeedbackObserver()],
             routes: [
               GoRoute(path: '/me', builder: (_, _) => const ProfilePage()),
             ],
@@ -89,34 +89,49 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       ),
       GoRoute(
         path: '/me/local-media',
-        builder: (_, _) => const LocalMediaPage(management: true),
+        builder: (_, _) => const SettingsCenter(section: 'local-media'),
+      ),
+      GoRoute(path: '/me/settings', builder: (_, _) => const SettingsCenter()),
+      GoRoute(
+        path: '/me/backup',
+        builder: (_, _) => const SettingsCenter(section: 'backup'),
+      ),
+      GoRoute(
+        path: '/me/appearance',
+        builder: (_, _) => const SettingsCenter(section: 'appearance'),
       ),
       GoRoute(path: '/me/login', builder: (_, _) => const SiteLoginPage()),
       GoRoute(
         path: '/me/supplement',
-        builder: (_, _) => const SupplementPage(),
+        builder: (_, _) => const SettingsCenter(section: 'supplement'),
       ),
-      GoRoute(path: '/me/account', builder: (_, _) => const AccountPage()),
-      GoRoute(path: '/me/avatar', builder: (_, _) => const SiteAvatarPage()),
+      GoRoute(
+        path: '/me/account',
+        builder: (_, _) => const SettingsCenter(section: 'account'),
+      ),
+      GoRoute(
+        path: '/me/avatar',
+        builder: (_, _) => const SettingsCenter(section: 'avatar'),
+      ),
       GoRoute(
         path: '/me/edit',
-        builder: (_, _) => const AccountFormPage(kind: 'profile'),
+        builder: (_, _) => const SettingsCenter(section: 'edit'),
       ),
       GoRoute(
         path: '/me/security',
-        builder: (_, _) => const AccountFormPage(kind: 'security'),
+        builder: (_, _) => const SettingsCenter(section: 'security'),
       ),
       GoRoute(
         path: '/me/privacy',
-        builder: (_, _) => const AccountFormPage(kind: 'privacy'),
+        builder: (_, _) => const SettingsCenter(section: 'privacy'),
       ),
       GoRoute(
         path: '/me/credits',
-        builder: (_, _) => const AccountDetailPage(permissions: false),
+        builder: (_, _) => const SettingsCenter(section: 'credits'),
       ),
       GoRoute(
         path: '/me/permissions',
-        builder: (_, _) => const AccountDetailPage(permissions: true),
+        builder: (_, _) => const SettingsCenter(section: 'permissions'),
       ),
       GoRoute(
         path: '/me/messages',
@@ -133,10 +148,22 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       ),
       GoRoute(path: '/me/content', builder: (_, _) => const MyContentPage()),
       GoRoute(path: '/me/drafts', builder: (_, _) => const DraftsPage()),
-      GoRoute(path: '/me/history', builder: (_, _) => const BrowsingPage()),
-      GoRoute(path: '/me/cache', builder: (_, _) => const CachePage()),
-      GoRoute(path: '/me/links', builder: (_, _) => const SiteLinksPage()),
-      GoRoute(path: '/me/about', builder: (_, _) => const UpdateAboutPage()),
+      GoRoute(
+        path: '/me/history',
+        builder: (_, _) => const SettingsCenter(section: 'history'),
+      ),
+      GoRoute(
+        path: '/me/cache',
+        builder: (_, _) => const SettingsCenter(section: 'cache'),
+      ),
+      GoRoute(
+        path: '/me/links',
+        builder: (_, _) => const SettingsCenter(section: 'links'),
+      ),
+      GoRoute(
+        path: '/me/about',
+        builder: (_, _) => const SettingsCenter(section: 'about'),
+      ),
       GoRoute(
         path: '/space/:id',
         builder: (_, s) => SpacePage(id: s.pathParameters['id']!),
@@ -240,8 +267,16 @@ class _JNextAppState extends ConsumerState<JNextApp> {
   );
   @override
   void dispose() {
+    router.routerDelegate.removeListener(dismissAppFeedback);
+    dismissAppFeedback();
     router.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    router.routerDelegate.addListener(dismissAppFeedback);
   }
 
   @override
@@ -273,7 +308,9 @@ class _JNextAppState extends ConsumerState<JNextApp> {
           ),
           child: FTheme(
             data: dark ? AppTheme.dark : AppTheme.light,
-            child: MovieCardGestures(child: child!),
+            child: FeedbackSessionBoundary(
+              child: MovieCardGestures(child: child!),
+            ),
           ),
         );
       },
@@ -331,9 +368,7 @@ class _Shell extends ConsumerWidget {
                               );
                         } catch (_) {
                           if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('主入口偏好未保存')),
-                            );
+                            showAppFeedback(context, '主入口偏好未保存');
                           }
                         }
                       },
@@ -363,17 +398,4 @@ class _Shell extends ConsumerWidget {
       );
     },
   );
-}
-
-class _RouteMessages extends NavigatorObserver {
-  _RouteMessages(this.messenger);
-  final GlobalKey<ScaffoldMessengerState> messenger;
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (route is PageRoute) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        messenger.currentState?.hideCurrentSnackBar();
-      });
-    }
-  }
 }
