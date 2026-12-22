@@ -13,6 +13,8 @@
 | [UI 规范](ui-guidelines.md)筛选契约：单一 FilterPanel／FilterSummary，默认零占位 | 原生产筛选组件与行为保留；本轮路由只接入设置内容 | 全量测试包含 `filter_presentation_contract_test.dart`，保留既有 CI 命名检查 | 本轮未重新进行筛选页设备验收；设置重构不能据此替代历史筛选设备证据 |
 | [开发规范](development-guidelines.md)与格式 v1：账号隔离、事务合并，不恢复凭据或重放提交 | `BackupData` 允许字段适配、`LocalBackupStore`、SQLite 比较后写入；待核对项进入独立只读清单 | `backup_data_test.dart`、`backup_repository_test.dart` 覆盖归属、偏好类型、重复／冲突、事务失败、缺失原文件修复与前后台输入保留 | 原生 SQLite 合并／回滚、独立账号图片隔离、影片分组／1536ms 进度验证；无真实站内写入 |
 | 格式 v1：单个完整 .jnext、流式 ZIP64、完整性校验、历史样本不可重写 | `BackupArchive`、有界输出与独立 worker；元数据配额、路径／条目／摘要检查 | 两份独立 Python ZIP 固定样本，其中一份覆盖全部八模块；损坏、未知版本／模块、缺失能力、更新保留、空间与取消测试 | 本机实际通过大于 4GiB 的 ZIP64 打包及完整读取；**不等同 Android／iOS 大文件设备验收** |
+| [反馈规范](feedback-guidelines.md)“离开页面、切换主 Tab 或账号／会话变化时清理对应提醒” | `AppFeedbackTarget`、`FeedbackSessionBoundary`、路由观察器；设置内层 Navigator 同样安装 `AppFeedbackObserver` | `operation_feedback_test.dart`、`settings_backup_layout_test.dart` 覆盖错误优先、重复合并、会话迟到结果及手机／平板内层页面进退清理 | `phone-copy-success-light.png` 为帖子菜单实际复制；`phone-feedback-{success,error}-light.png` 为生产反馈组件的注入状态；`tablet-editor-after-feedback-navigation.png` 核对进入编辑后清理。未将注入图片收藏反馈当作真实保存链路 |
+| [UI 规范](ui-guidelines.md)“帖子首屏时间”：首次正文出现时确定显示方式，包括缓存预览 | `ForumClock`、`ForumThreadController.displayNow` 与正文时间组件；不从磁盘恢复旧校准时钟 | `forum_time_presentation_test.dart` 覆盖冷／热会话、缓存返回、失败重试及原生夹具在生产页面中的渲染 | `phone-time-{cold,warm}-{preview,fresh}.png`：冷会话完整日期保持，热会话“1 分钟前”保持；数据为虚构夹具，不等同真实登录站点验收 |
 
 卡片宽度、标题归列及字段对齐通过自动化断言与原生矩阵联合核对，不以单独源码或评分代替实际截图，也不扩大为其他平台与业务的验收结论。
 
@@ -23,6 +25,8 @@
 已实际验证系统目录授权、备份选取、图片及 2 秒合成 H.264 视频的导出／恢复／重复导入，原始媒体字节一致；主站账号 123 的绑定保留，另一个虚构账号的图片保留且未混入所选影片绑定。连续更新同一个输出通过，文件名稳定而版本令牌变化；“立即备份”页面报告实际校验结果。自动任务通过原生 JobScheduler 启动并更新下一次日期；前台导入预览在后台任务完成后仍能恢复。进程与存储故障回归使用注入的测试替身，不能冒充系统强杀验收。
 
 实际媒体、截图、构建日志、哈希和设备交接记录留在仓库外；公开样本仅含虚构／合成数据。截图编号与上述文件名对应，交付时附原始图。目录管理、缓存及其他表单沿用同一设置组件；缓存页保留“管理草稿”，未改变站点提交协议。
+
+提示与时间优化和本轮设置／备份统一合并。追加手机横屏深色、字体 1.3 与平板横竖深色反馈检查；设置子页面进退不携带旧提示。图片收藏成功／失败截图通过测试命令注入，只用于呈现验收；实际剪贴板操作由帖子菜单完成。备份执行结果仍保留原有持续结果页，不用短效提示代替完整、部分或失败状态。
 
 ## 构建与限制
 

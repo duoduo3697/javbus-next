@@ -12,6 +12,7 @@ import 'package:jnext/features/backup/backup_platform.dart';
 import 'package:jnext/features/local_media/local_media_repository.dart';
 import 'package:crypto/crypto.dart';
 import 'package:jnext/features/backup/backup_repository.dart';
+import 'package:jnext/features/backup/backup_page.dart';
 import 'package:jnext/features/forum/saved_images_repository.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
 import 'package:jnext/features/profile/site_account.dart';
@@ -58,13 +59,19 @@ class FixtureForum implements ForumReadRepository, ForumSnapshots, ForumClock {
       subtitle: '',
       body: '',
     ),
-    const [
+    [
       ForumReply(
         id: '201',
         author: 'QA author',
         body: 'Synthetic content for time presentation verification.',
         floor: 1,
         time: '2026-12-2 19:59',
+        pageUri: Uri.parse('https://www.javbus.com/forum/thread-101-1-1.html'),
+        content: const [
+          ForumBlock(
+            spans: [ForumInline('Synthetic text for copy verification.')],
+          ),
+        ],
       ),
     ],
     uri: Uri.parse('https://www.javbus.com/forum/thread-101-1-1.html'),
@@ -171,15 +178,18 @@ Future<void> main() async {
         await File('${root.path}/qa-result.json')
             .writeAsString(jsonEncode({'ok': true, 'nonce': op['nonce']}));
       } else if (op['action'] == 'feedback') {
-        GoRouter? router;
+        BuildContext? target;
         void visit(Element element) {
-          router ??= GoRouter.maybeOf(element);
-          if (router == null) element.visitChildElements(visit);
+          if (element.widget is BackupPage ||
+              element.widget is BackupPlanEditor) {
+            target = element;
+          }
+          element.visitChildElements(visit);
         }
 
         WidgetsBinding.instance.rootElement!.visitChildElements(visit);
         showAppFeedback(
-          router!.routerDelegate.navigatorKey.currentContext!,
+          target!,
           op['message'] as String,
           kind: AppFeedbackKind.values.byName(op['kind'] as String),
         );

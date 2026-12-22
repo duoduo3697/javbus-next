@@ -17,6 +17,10 @@ import 'javbus_test.dart' show client, body, FixtureAdapter;
 import 'package:jnext/features/forum/javbus_forum_repository.dart';
 
 import 'support.dart';
+import 'support/native_settings_backup_fixture.dart'
+    show FixtureForum, FixtureProfile;
+
+import 'package:jnext/features/profile/profile_repository.dart';
 
 class TimedSnapshots extends SnapshotForum implements ForumClock {
   TimedSnapshots({this.siteNow});
@@ -50,6 +54,41 @@ class TimedSnapshots extends SnapshotForum implements ForumClock {
 }
 
 void main() {
+  testWidgets(
+    'native clock fixture renders production floors before and after calibration',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final repository = FixtureForum();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesProvider.overrideWithValue(prefs),
+            localStoreProvider.overrideWithValue(MemoryStore()),
+            catalogProvider.overrideWithValue(TestCatalogRepository()),
+            profileProvider.overrideWith(FixtureProfile.new),
+            forumReadRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: const JNextApp(initialLocation: '/post/javbus:post:101'),
+        ),
+      );
+      for (var i = 0; i < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(tester.takeException(), isNull);
+      expect(find.text('2026年12月2日 19:59'), findsOneWidget);
+      repository.siteNow = DateTime.utc(2026, 12, 2, 20);
+      repository.pending.complete(repository.page(calibrated: true));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('2026年12月2日 19:59'), findsOneWidget);
+      expect(
+        find.text('Synthetic text for copy verification.'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   for (final size in [const Size(390, 844), const Size(1280, 800)]) {
     for (final warm in [false, true]) {
       testWidgets(
