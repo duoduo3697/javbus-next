@@ -1,0 +1,27 @@
+{
+  "name": "JNext",
+  "identifier": "io.github.jnext.source",
+  "sourceURL": "https://github.com/duoduo3697/javbus-next/releases/latest/download/altstore.json",
+  "subtitle": "JNext 官方更新源",
+  "description": "JNext 的 iPhone 和 iPad 安装与更新源。",
+  "website": "https://github.com/duoduo3697/javbus-next",
+  "iconURL": "https://raw.githubusercontent.com/duoduo3697/javbus-next/main/assets/branding/jnext-icon.png",
+  "tintColor": "BE3347",
+  "apps": [
+    {
+      "name": "JNext",
+      "bundleIdentifier": "io.github.jnext",
+      "developerName": "JNext",
+      "localizedDescription": "轻量的第三方社区客户端，支持手机和平板。本应用面向成年人，请在使用前阅读项目说明与许可。",
+      "iconURL": "https://raw.githubusercontent.com/duoduo3697/javbus-next/main/assets/branding/jnext-icon.png",
+      "tintColor": "BE3347",
+      "category": "social",
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

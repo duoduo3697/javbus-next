@@ -18,6 +18,10 @@ class SettingsUpdateFixture extends AppUpdateController {
       'idle' => const UpdateState(),
       'checking' => const UpdateState(busy: true),
       'latest' => const UpdateState(checked: true, message: '当前已是最新版本'),
+      'iosAvailable' => const UpdateState(
+        checked: true,
+        message: '发现新版本 v0.1.115',
+      ),
       'failure' => const UpdateState(
         checked: true,
         message: '暂时无法读取发布信息，请稍后重试',
