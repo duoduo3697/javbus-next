@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:jnext/shared/widgets/app_panel.dart';
 import 'package:jnext/app/theme.dart';
 import 'package:jnext/features/forum/forum_magnets.dart';
 import 'package:jnext/features/forum/post_magnet_sheet.dart';
@@ -68,6 +69,9 @@ Future<void> showLinks(
   await tester.pumpAndSettle();
   await tester.tap(find.text('测试链接汇总'));
   await tester.pumpAndSettle();
+  expect(find.byType(AppPanelHeader), findsOneWidget);
+  expect(find.byType(AppPanelFooter), findsOneWidget);
+  expect(find.byTooltip('关闭').hitTestable(), findsOneWidget);
 }
 
 void main() {

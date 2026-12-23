@@ -3,12 +3,13 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/platform_actions.dart';
-import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/content_tag.dart';
+import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/pull_refresh.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_images.dart';
-import 'site_notices.dart';
 import 'profile_widgets.dart';
+import 'site_notices.dart';
 
 class SiteNoticeList extends ConsumerStatefulWidget {
   const SiteNoticeList({super.key, required this.feed});
@@ -130,7 +131,7 @@ class _SiteNoticeListState extends ConsumerState<SiteNoticeList>
             ),
             Expanded(
               child: ScrollToTop(
-                child: RefreshIndicator(
+                child: PullRefresh(
                   onRefresh: () => feed.load(refresh: true),
                   child: ListView.builder(
                     key: const PageStorageKey('site-notices'),
@@ -146,7 +147,7 @@ class _SiteNoticeListState extends ConsumerState<SiteNoticeList>
                               if (feed.busy)
                                 const Padding(
                                   padding: EdgeInsets.all(24),
-                                  child: CircularProgressIndicator(),
+                                  child: ListProgress(),
                                 ),
                               if (feed.error != null)
                                 StatusView(

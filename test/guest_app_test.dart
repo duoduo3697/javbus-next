@@ -71,19 +71,19 @@ void main() {
       await tester.tap(find.text('我的').last);
       await tester.pumpAndSettle();
       expect(find.widgetWithText(Tab, '影册'), findsOneWidget);
-      await tester.tap(find.widgetWithText(Tab, '影片'));
+      await tester.tap(find.widgetWithText(Tab, '本地'));
       await tester.pumpAndSettle();
-      expect(find.text('已匹配 · 0 部影片'), findsOneWidget);
-      await tester.tap(find.widgetWithText(Tab, '影片'));
+      expect(find.text('已匹配影片 · 0 部影片'), findsOneWidget);
+      await tester.tap(find.widgetWithText(Tab, '本地'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('未匹配'));
+      await tester.tap(find.text('未匹配影片'));
       await tester.pumpAndSettle();
-      expect(find.text('未匹配 · 0 个文件'), findsOneWidget);
+      expect(find.text('未匹配影片 · 0 个文件'), findsOneWidget);
       await tester.tap(find.widgetWithText(Tab, '影册'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(Tab, '影片'));
+      await tester.tap(find.widgetWithText(Tab, '本地'));
       await tester.pumpAndSettle();
-      expect(find.text('未匹配 · 0 个文件'), findsOneWidget);
+      expect(find.text('未匹配影片 · 0 个文件'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

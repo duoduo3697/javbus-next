@@ -1,35 +1,35 @@
-import '../javdb/supplement_state.dart';
-
 import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/data/catalog_source.dart';
-import '../search/movie_search_controller.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_menu.dart';
-import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/cached_bytes_image.dart';
+import '../../shared/widgets/catalog_image.dart';
+import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/image_retention.dart';
 import '../../shared/widgets/movie_cards.dart';
-import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/pull_refresh.dart';
+import '../../shared/widgets/zoom_gallery.dart';
+import '../javdb/supplement_state.dart';
 import '../profile/profile_widgets.dart';
 import '../profile/settings_components.dart';
-import 'local_media_repository.dart';
+import '../search/movie_search_controller.dart';
 import 'local_media_matcher.dart';
-import 'shizuku_directory_page.dart';
-
-import 'package:go_router/go_router.dart';
-
+import 'local_media_repository.dart';
 import 'local_player_page.dart';
 import 'local_resume_banner.dart';
+import 'shizuku_directory_page.dart';
 
 part 'local_film_group_actions.dart';
 part 'local_film_group_pages.dart';
+part 'local_pictures.dart';
 part 'local_movie_match_page.dart';
 
 class LocalMediaPage extends ConsumerStatefulWidget {
@@ -37,6 +37,7 @@ class LocalMediaPage extends ConsumerStatefulWidget {
     super.key,
     this.management = false,
     this.pendingOnly = false,
+    this.pictures = false,
     this.nested = false,
     this.onShowPending,
     this.source,
@@ -45,6 +46,7 @@ class LocalMediaPage extends ConsumerStatefulWidget {
   });
   final bool management, pendingOnly, nested;
   final MovieSource? source;
+  final bool pictures;
   final String? groupId, groupOwner;
   final VoidCallback? onShowPending;
   @override
@@ -136,7 +138,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       }
       if (!mounted) return;
     }
-    await _match();
+    if (!widget.pictures) await _match();
     if (mounted) {
       setState(
         () => message = failures > 0
@@ -251,7 +253,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
         await confirm(
           context,
           '移除这个目录？',
-          '仅移除本地索引和授权，不会删除原视频。',
+          '仅移除本地索引和授权，不会删除原视频或图片。',
           action: '移除',
         )) {
       if (mounted) await _run(() => repository.remove(directory));
@@ -469,14 +471,14 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                 icon: const Icon(FLucideIcons.folderPlus),
               ),
             ],
-            child: RefreshIndicator(
+            child: PullRefresh(
               onRefresh: busy ? () async {} : _scan,
               child: SettingsBody(
                 children: [
-                  if (busy) const LinearProgressIndicator(),
+                  if (busy) const ListProgress.linear(),
                   _feedback(),
                   SettingsGroup(
-                    title: '影片目录',
+                    title: '本地目录',
                     children: [
                       if (repository.loaded && repository.directories.isEmpty)
                         const SettingsRow(title: '尚未添加目录'),
@@ -485,7 +487,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                           title: directory.name,
                           icon: FLucideIcons.folder,
                           subtitle:
-                              '${directory.usesShizuku ? 'Shizuku · ' : ''}${repository.videos.where((v) => v.directory == directory.token).length} 个视频文件',
+                              '${directory.usesShizuku ? 'Shizuku · ' : ''}${repository.videos.where((v) => v.directory == directory.token).length} 个视频文件 · ${repository.images.where((v) => v.directory == directory.token).length} 张图片',
                           onTap: busy ? null : () => _directoryMenu(directory),
                         ),
                     ],
@@ -506,6 +508,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
             ),
           );
         }
+        if (widget.pictures) return _pictures(account);
         final groups = <String, List<LocalVideo>>{};
         for (final file in repository.videos) {
           final binding = account == null ? null : file.bindings[account];
@@ -635,7 +638,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
     MovieGridMetrics? geometry;
     Object? geometryKey;
     final body = MovieCardGestures(
-      child: RefreshIndicator(
+      child: PullRefresh(
         onRefresh: busy ? () async {} : _scan,
         child: CustomScrollView(
           key: PageStorageKey(
@@ -665,16 +668,16 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                                 playlist: _playbackFiles(selected: file),
                               ),
                       ),
-                    if (busy) const LinearProgressIndicator(),
+                    if (busy) const ListProgress.linear(),
                     Row(
                       children: [
                         Expanded(
                           child: Text(
-                            '${pending ? '未匹配' : switch (source) {
+                            '${pending ? '未匹配影片' : switch (source) {
                                     MovieSource.regular => '有码',
                                     MovieSource.fc2 => 'FC2',
-                                    MovieSource.anime => '已匹配',
-                                    null => '已匹配',
+                                    MovieSource.anime => '已匹配影片',
+                                    null => '已匹配影片',
                                   }} · ${current == null ? groups.length : display.length} ${pending ? '个文件' : '部影片'}',
                             style: TextStyle(
                               color: context.theme.colors.mutedForeground,
@@ -711,7 +714,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.all(24),
-                  child: Center(child: CircularProgressIndicator()),
+                  child: Center(child: ListProgress()),
                 ),
               )
             else if (display.isEmpty)
@@ -725,11 +728,11 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                     message: current != null
                         ? '当前分类下没有成员'
                         : repository.directories.isEmpty
-                        ? '尚未添加影片目录'
+                        ? '尚未添加本地目录'
                         : pending
                         ? '没有未匹配的影片'
                         : account == null
-                        ? '有效登录后可匹配站点资料\n本地文件可在“未匹配”中播放'
+                        ? '有效登录后可匹配站点资料\n本地文件可在“未匹配影片”中播放'
                         : '还没有已匹配的影片',
                     action:
                         !pending &&
@@ -847,7 +850,9 @@ class _LocalVideoPoster extends ConsumerWidget {
       color: context.theme.colors.muted,
       child: Center(
         child: Icon(
-          video.available ? FLucideIcons.film : FLucideIcons.fileWarning,
+          video.available
+              ? (video.isImage ? FLucideIcons.image : FLucideIcons.film)
+              : FLucideIcons.fileWarning,
           color: context.theme.colors.mutedForeground,
         ),
       ),
@@ -868,7 +873,7 @@ class _LocalVideoPoster extends ConsumerWidget {
             return bytes;
           },
         ),
-        fit: BoxFit.contain,
+        fit: video.isImage ? BoxFit.cover : BoxFit.contain,
         alignment: Alignment.center,
         frameBuilder: (_, child, frame, synchronous) =>
             synchronous || frame != null ? child : placeholder,

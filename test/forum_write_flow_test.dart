@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:jnext/shared/widgets/app_panel.dart';
 import 'package:jnext/app/app.dart';
 import 'package:jnext/features/auth/auth_repository.dart';
 import 'package:jnext/features/forum/forum_editor.dart';
@@ -66,6 +67,15 @@ void main() {
       await tester.tap(find.byTooltip('写回复'));
       await tester.pumpAndSettle();
       final input = find.byKey(const ValueKey('reply-input'));
+      expect(find.byType(AppPanelHeader), findsOneWidget);
+      expect(find.byType(AppPanelFooter), findsOneWidget);
+      expect(
+        tester.widget<BottomSheet>(find.byType(BottomSheet)).enableDrag,
+        isFalse,
+      );
+      await tester.tapAt(const Offset(8, 40));
+      await tester.pumpAndSettle();
+      expect(input, findsOneWidget);
       final editable = find.descendant(
         of: input,
         matching: find.byType(EditableText),

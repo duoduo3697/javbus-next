@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,7 @@ import 'package:jnext/features/profile/account_avatar_preview.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
 import 'package:jnext/features/profile/settings_components.dart';
 import 'package:jnext/features/profile/site_account.dart';
+import 'package:jnext/features/auth/captcha_field.dart';
 import 'package:jnext/features/profile/site_account_overview.dart';
 import 'package:jnext/features/profile/site_profile_provider.dart';
 import 'package:jnext/shared/state/app_state.dart';
@@ -61,6 +63,7 @@ Future<void> mountAccount(
   bool avatar = true,
   ForumMediaLoader? loader,
   AuthRepository? auth,
+  SiteAccountRepository? account,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -76,6 +79,7 @@ Future<void> mountAccount(
         preferencesProvider.overrideWithValue(prefs),
         localStoreProvider.overrideWithValue(MemoryStore()),
         if (auth != null) authRepositoryProvider.overrideWithValue(auth),
+        if (account != null) siteAccountProvider.overrideWithValue(account),
         catalogProvider.overrideWithValue(FixtureCatalogRepository()),
         profileProvider.overrideWith(AccountFixtureProfile.new),
         siteProfileProvider(uid).overrideWith(
@@ -99,7 +103,106 @@ Future<void> mountAccount(
   await tester.pumpAndSettle();
 }
 
+class SecurityFixture extends SiteAccountRepository {
+  SecurityFixture() : super(WriteFixture().auth);
+  int images = 0;
+  bool failImage = false;
+  @override
+  Future<SiteForm> form(String kind, {String? group}) async => SiteForm(
+    owner: 'javbus:user:123',
+    revision: 1,
+    kind: kind,
+    page: Uri.parse('https://example.test/profile'),
+    action: Uri.parse('https://example.test/save'),
+    fields: [
+      for (final entry in {
+        'oldpassword': '旧密码',
+        'newpassword': '新密码',
+        'newpassword2': '确认新密码',
+        'emailnew': '邮箱',
+        'questionidnew': '安全提问',
+        'answernew': '安全提问答案',
+      }.entries)
+        SiteField(
+          name: entry.key,
+          label: entry.value,
+          type: entry.key == 'questionidnew'
+              ? 'select'
+              : entry.key == 'emailnew'
+              ? 'text'
+              : 'password',
+          value: entry.key == 'emailnew' ? 'fiction@example.test' : '',
+          options: entry.key == 'questionidnew' ? {'': '不变', '1': '虚构提问'} : {},
+        ),
+    ],
+    hidden: {},
+    captchaScript: Uri.parse('https://example.test/code'),
+  );
+  @override
+  Future<Uint8List?> captcha(SiteForm form) async {
+    images++;
+    if (failImage) throw StateError('offline');
+    return base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==',
+    );
+  }
+}
+
 void main() {
+  testWidgets(
+    'security opens a menu, isolates tasks and refreshes only the captcha',
+    (tester) async {
+      final repo = SecurityFixture();
+      await mountAccount(tester, account: repo, initial: '/me/security');
+      expect(find.text('旧密码'), findsNothing);
+      expect(find.text('f•••@example.test'), findsOneWidget);
+      expect(repo.images, 0);
+      for (final task in ['修改密码', '安全提问', '修改邮箱']) {
+        await tester.tap(find.text(task));
+        await tester.pumpAndSettle();
+        expect(find.text('旧密码'), findsOneWidget);
+        expect(
+          find.text('新密码'),
+          task == '修改密码' ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('安全提问答案'),
+          task == '安全提问' ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('新邮箱'),
+          task == '修改邮箱' ? findsOneWidget : findsNothing,
+        );
+        expect(find.byType(CaptchaField), findsOneWidget);
+        final input = find.byKey(const ValueKey('login-captcha'));
+        await tester.enterText(
+          find.byType(TextFormField).first,
+          'example-input',
+        );
+        await tester.enterText(input, '1111');
+        repo.failImage = true;
+        await tester.tap(find.bySemanticsLabel('更换验证码图片'));
+        await tester.pumpAndSettle();
+        expect(find.text('验证码加载失败，点击图片重试'), findsOneWidget);
+        expect(find.text('1111'), findsNothing);
+        expect(
+          tester
+              .widget<TextFormField>(find.byType(TextFormField).first)
+              .controller!
+              .text,
+          'example-input',
+        );
+        repo.failImage = false;
+        await tester.tap(find.bySemanticsLabel('重试加载验证码'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('验证码加载失败'), findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      expect(repo.images, 9);
+    },
+  );
+
   for (final (size, scale) in [
     (const Size(320, 640), 1.6),
     (const Size(412, 892), 1.0),

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:jnext/shared/widgets/app_panel.dart';
 import 'package:jnext/app/theme.dart';
 import 'package:jnext/features/profile/appearance_menu.dart';
 import 'package:jnext/shared/state/app_state.dart';
@@ -34,6 +35,84 @@ class RetryTheme extends ThemeController {
 }
 
 void main() {
+  for (final size in [
+    const Size(360, 800),
+    const Size(844, 390),
+    const Size(800, 1280),
+    const Size(1280, 800),
+  ]) {
+    testWidgets(
+      'action menu keeps its title, close target and scrollable choices at $size',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        int? result;
+        final label = '旅行影像' * 20;
+        await tester.pumpWidget(
+          frame(
+            Builder(
+              builder: (context) => Center(
+                child: TextButton(
+                  onPressed: () async {
+                    result = await chooseAppMenu<int>(
+                      context,
+                      label: label,
+                      items: [
+                        for (var i = 1; i <= 20; i++)
+                          AppMenuItem(value: i, label: '文件 $i'),
+                      ],
+                    );
+                  },
+                  child: const Text('打开文件菜单'),
+                ),
+              ),
+            ),
+            dark: size.width > size.height,
+          ),
+        );
+        Future<void> open() async {
+          await tester.tap(find.text('打开文件菜单'));
+          await tester.pumpAndSettle();
+        }
+
+        await open();
+        expect(find.byType(AppPanelHeader), findsOneWidget);
+        expect(option(label), findsOneWidget);
+        expect(tester.getSize(find.byTooltip('关闭')), const Size(48, 48));
+        final rect = tester.getRect(menu);
+        if (size.shortestSide < 600) {
+          expect(rect.width, size.width.clamp(0, 560));
+          expect(rect.bottom, size.height);
+          final sheet = tester.widget<BottomSheet>(find.byType(BottomSheet));
+          expect(
+            (sheet.shape! as RoundedRectangleBorder).borderRadius,
+            const BorderRadius.vertical(top: Radius.circular(24)),
+          );
+        } else {
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(rect.width, 360);
+        }
+        await tester.tap(find.byTooltip('关闭'));
+        await tester.pumpAndSettle();
+        expect(menu, findsNothing);
+        expect(result, isNull);
+        await open();
+        await tester.ensureVisible(option('文件 20'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('关闭').hitTestable(), findsOneWidget);
+        await tester.tap(option('文件 20'));
+        await tester.pumpAndSettle();
+        expect(result, 20);
+        expect(menu, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final size in [
     const Size(360, 800),
     const Size(844, 390),

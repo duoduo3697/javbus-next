@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:jnext/shared/widgets/app_panel.dart';
 import 'package:jnext/features/javdb/discovery_filter.dart';
 import 'package:jnext/features/javdb/discovery_page.dart';
 import 'package:jnext/features/javdb/supplement_catalog.dart';
@@ -74,6 +75,10 @@ void main() {
       expect(find.text('想看'), findsOneWidget);
       expect(find.text('片源库收藏'), findsOneWidget);
       expect(find.byType(FavoriteButton), findsNWidgets(2));
+      expect(find.byType(AppPanelHeader), findsOneWidget);
+      await tap(tester, find.byTooltip('关闭'));
+      expect(find.text('收藏记录'), findsNothing);
+      expect(find.text('2 条收藏'), findsOneWidget);
       // Viewing the chooser must never submit a collection write.
       expect(f.site.adapter.calls.where((r) => r.method != 'GET'), isEmpty);
       expect(tester.takeException(), isNull);

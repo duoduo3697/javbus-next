@@ -1,6 +1,7 @@
 import 'weekly_recommendations_ui_test.dart'
     show mountWeekly, expectWeeklyContract;
 
+import 'package:jnext/shared/widgets/app_panel.dart';
 import 'package:jnext/features/javdb/discovery_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:jnext/features/javdb/supplement_state.dart';
 import 'package:jnext/features/library/bus_genres.dart';
 import 'package:jnext/features/library/library_filter_sheet.dart';
 import 'package:jnext/features/library/genre_movies_page.dart';
+import 'package:jnext/features/library/library_page.dart';
 import 'package:jnext/features/library/actress_detail.dart';
 
 import 'actor_work_filters_test.dart' show mountActorFilters;
@@ -37,7 +39,8 @@ import 'support.dart';
 /// Governing rules: docs/ui-guidelines.md#界面去重与筛选契约.
 /// These assertions inspect production pages, not replacement test layouts.
 void expectResultContract(WidgetTester tester, {required bool active}) {
-  if (find.byType(GenreMoviesPage).evaluate().isNotEmpty ||
+  if (find.byType(MovieCollectionPage).evaluate().isNotEmpty ||
+      find.byType(GenreMoviesPage).evaluate().isNotEmpty ||
       find.byType(ActressDetail).evaluate().isNotEmpty) {
     final back = tester.getRect(find.byType(BackButton));
     final filter = tester.getRect(find.byTooltip('筛选影片'));
@@ -119,6 +122,7 @@ void expectOneEditor() {
   expect(find.byType(BottomSheet), tablet ? findsNothing : findsOneWidget);
   expect(find.byType(Dialog), tablet ? findsOneWidget : findsNothing);
   expect(find.byType(FilterPanel), findsOneWidget);
+  expect(find.byType(AppPanelFooter), findsOneWidget);
   expect(find.text('应用'), findsOneWidget, reason: '禁止两套应用操作');
   expect(
     find.descendant(of: find.byType(FilterPanel), matching: find.text('重置')),
@@ -139,7 +143,157 @@ void expectVisibleSearch(WidgetTester tester) {
   expect(search.bottom, lessThanOrEqualTo(bounds.bottom + 0.5));
 }
 
+class _VendorSite extends SupplementSite {
+  _VendorSite(this.zone);
+  final int zone;
+
+  @override
+  Map<String, dynamic> movie([String id = 'sample']) => {
+    ...super.movie(id),
+    'type': zone,
+    if (zone != 3) 'number': 'DEMO-001',
+    'series_id': 'sample',
+    'series_name': '虚构系列',
+    'relative_movies': [],
+  };
+}
+
 void main() {
+  for (final zone in [0, 1, 2, 3]) {
+    for (final role in ['制作商', '系列']) {
+      testWidgets('DB $zone $role detail opens one scoped works filter', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final f = (await tester.runAsync(
+          () => supplement(fixture: _VendorSite(zone)),
+        ))!;
+        final store = MemoryStore();
+        final repo = SupplementCatalog(OrdinaryCatalog(), f.session, store);
+        addTearDown(repo.dispose);
+        await mount(
+          tester,
+          session: f.session,
+          catalog: repo,
+          prefs: prefs,
+          store: store,
+          location: '/item/javdb:movie:sample',
+        );
+        await tap(tester, find.byKey(ValueKey('movie-field-$role')));
+        final kind = role == '制作商' ? 'maker' : 'series';
+        final id = kind == 'maker' ? 'maker' : 'sample';
+        final scope = 'javdb:$kind:$id${zone == 3 ? '' : ':$zone'}';
+        expect(
+          tester
+              .widget<MovieCollectionPage>(find.byType(MovieCollectionPage))
+              .filter,
+          scope,
+        );
+        expectResultContract(tester, active: false);
+        await tap(tester, find.byTooltip('筛选影片'));
+        expect(find.byType(FilterPanel), findsOneWidget);
+        if (zone == 0 || (zone == 3 && kind == 'maker')) {
+          expectOneEditor();
+          expect(find.text('含字幕'), findsOneWidget);
+          expect(find.text('评分'), findsOneWidget);
+          expect(
+            find.text('发行日期从旧到新'),
+            kind == 'maker' ? findsOneWidget : findsNothing,
+          );
+          expect(find.text('年月'), findsNothing);
+          await tap(tester, find.widgetWithText(ContentTag, '含字幕'));
+          await tap(tester, find.widgetWithText(ContentTag, '已有磁力'));
+          await tap(tester, find.text('评分'));
+          if (kind == 'maker') {
+            await tap(tester, find.widgetWithText(ContentTag, '虚构标签'));
+            await tap(tester, find.widgetWithText(ContentTag, '虚构标签二'));
+          }
+          expectOneEditor();
+          await tap(tester, find.text('应用'));
+          expectResultContract(tester, active: true);
+          final query = tester
+              .widget<ContentFeed>(find.byType(ContentFeed))
+              .query;
+          final applied = BrowseFilter.parse(query.filter!);
+          expect(applied.flags, unorderedEquals(['m', 'c']));
+          expect(applied.entity!.id, id);
+          expect(applied.zone, zone);
+          expect(applied.sort, BrowseSort.score);
+          if (kind == 'maker') {
+            expect(applied.tags.keys, unorderedEquals(['42', '43']));
+            await tap(tester, find.text('评分'));
+            expectOneEditor();
+            await tap(
+              tester,
+              find.descendant(
+                of: find.byType(FilterPanel),
+                matching: find.text('重置'),
+              ),
+            );
+            await tester.binding.handlePopRoute();
+            await settle(tester);
+            expect(
+              tester.widget<ContentFeed>(find.byType(ContentFeed)).query.filter,
+              query.filter,
+            );
+          }
+        } else {
+          expect(find.text('应用'), findsNothing);
+          expect(find.text('全部影片'), findsOneWidget);
+          await tester.binding.handlePopRoute();
+          await settle(tester);
+          expectResultContract(tester, active: false);
+          await tap(tester, find.byTooltip('筛选影片'));
+          await tap(tester, find.text('已有磁力'));
+          expect(find.byType(FilterPanel), findsNothing);
+          expectResultContract(tester, active: true);
+          final feed = tester.widget<ContentFeed>(find.byType(ContentFeed));
+          expect(feed.query.filter, scope);
+          expect(feed.fixedMovieRange, MovieRange.magnet);
+          final param = f.site.adapter.calls
+              .lastWhere((r) => r.uri.path == '/api/v1/movies/tags')
+              .uri
+              .queryParameters;
+          expect(
+            param['filter_by'],
+            '$zone:${kind == "maker" ? "m" : "s"}:$id:m::',
+          );
+          await tap(tester, find.text('已有磁力'));
+          expect(find.byType(FilterPanel), findsOneWidget);
+          await tap(tester, find.byTooltip('关闭筛选'));
+          expectResultContract(tester, active: true);
+        }
+        final key = zone == 3 ? 'library.fc2.movieRange' : 'library.movieRange';
+        expect(prefs.getString(key), 'magnet');
+        expect(
+          prefs.getString(
+            zone == 3 ? 'library.movieRange' : 'library.fc2.movieRange',
+          ),
+          isNull,
+        );
+        await tap(tester, find.text('重置'));
+        expectResultContract(tester, active: false);
+        expect(prefs.getString(key), 'all');
+        if (kind == 'maker' && (zone == 0 || zone == 3)) {
+          final reset = BrowseFilter.parse(
+            tester.widget<ContentFeed>(find.byType(ContentFeed)).query.filter!,
+          );
+          expect(reset.zone, zone);
+          expect(reset.entity!.id, id);
+          expect(reset.conditions, isEmpty);
+        }
+        expect(find.text('$role · 虚构$role'), findsOneWidget);
+        await tap(tester, find.byType(BackButton));
+        expect(find.byKey(ValueKey('movie-field-$role')), findsOneWidget);
+      });
+    }
+  }
+
   testWidgets(
     'Bus actor production page has one right filter and one draft range summary',
     (tester) async {

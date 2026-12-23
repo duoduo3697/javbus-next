@@ -1,21 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
-import '../resource_search/resource_search_controller.dart';
-import '../resource_search/resource_search_repository.dart';
 import '../../shared/data/movie_resources.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/state/app_state.dart';
+import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/content_tag.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/copy_feedback.dart';
-import '../../shared/widgets/content_tag.dart';
-import '../../shared/widgets/app_feedback.dart';
+import '../resource_search/resource_search_controller.dart';
+import '../resource_search/resource_search_repository.dart';
 import 'movie_detail_layout.dart';
 
 /// Starts its one request when the existing detail reaches the resource area.
@@ -102,6 +101,10 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                     (!subtitles || item.tags.contains('字幕')),
               )
               .toList();
+          final pending = snapshot.connectionState != ConnectionState.done;
+          final busy = pending || fallback?.busy == true;
+          final failed = snapshot.hasError || fallback?.hasFailures == true;
+          final retryable = !busy && (failed || all.isEmpty);
           return SliverMainAxisGroup(
             slivers: [
               SliverToBoxAdapter(
@@ -110,23 +113,49 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 24),
-                      Row(
-                        children: [
-                          const Expanded(child: MovieDetailHeading('资源')),
-                          if (snapshot.hasData &&
-                              (fallback == null ||
-                                  all.isNotEmpty ||
-                                  !fallback!.busy))
-                            Text(
-                              hd || subtitles
-                                  ? '${resources.length} / ${all.length} 项'
-                                  : '${all.length} 项',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: context.theme.colors.mutedForeground,
+                      SizedBox(
+                        height: 48,
+                        child: Row(
+                          children: [
+                            const Expanded(child: MovieDetailHeading('资源')),
+                            if (all.isNotEmpty || !busy && !failed)
+                              Text(
+                                hd || subtitles
+                                    ? '${resources.length} / ${all.length} 项'
+                                    : '${all.length} 项',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.theme.colors.mutedForeground,
+                                ),
                               ),
-                            ),
-                        ],
+                            if (busy)
+                              const SizedBox.square(
+                                dimension: 48,
+                                child: Center(
+                                  child: SizedBox.square(
+                                    dimension: 20,
+                                    child: CircularProgressIndicator(
+                                      semanticsLabel: '正在加载资源',
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else if (retryable)
+                              IconButton(
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 48,
+                                  height: 48,
+                                ),
+                                tooltip: '重新加载资源',
+                                onPressed: retry,
+                                icon: const Icon(
+                                  FLucideIcons.refreshCw,
+                                  size: 20,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 8),
                       if (snapshot.hasData &&
@@ -161,28 +190,13 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                   ),
                 ),
               ),
-              if (snapshot.connectionState != ConnectionState.done)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                )
-              else if (snapshot.hasError)
+              if (all.isEmpty)
                 SliverToBoxAdapter(
                   child: _resourceWidth(
-                    ReadFailureNotice(
-                      error: snapshot.error!,
-                      revision: request,
-                      message: '资源加载失败，可下拉重试',
-                    ),
+                    busy
+                        ? const SizedBox(height: 96)
+                        : StatusView(message: failed ? '资源加载失败' : '暂时没有可用资源'),
                   ),
-                )
-              else if (all.isEmpty && fallback == null)
-                SliverToBoxAdapter(
-                  child: _resourceWidth(const StatusView(message: '暂时没有可用资源')),
                 )
               else if (resources.isEmpty && fallback == null)
                 SliverToBoxAdapter(
@@ -210,8 +224,30 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                     );
                   },
                 ),
-                if (fallback != null) _fallbackFooter(),
+                if (failed && !busy)
+                  SliverToBoxAdapter(
+                    child: _resourceWidth(
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          '部分资源加载失败',
+                          style: TextStyle(
+                            color: context.theme.colors.mutedForeground,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
+              if (fallback != null)
+                SliverLayoutBuilder(
+                  builder: (context, constraints) {
+                    nearEnd =
+                        constraints.remainingPaintExtent > 0 &&
+                        constraints.scrollOffset == 0;
+                    return const SliverToBoxAdapter(child: SizedBox(height: 1));
+                  },
+                ),
             ],
           );
         },
@@ -242,74 +278,24 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
         fallback!.hasMore) {
       gestureUsed = true;
       unawaited(fallback!.more());
-    } else if (delta < 0 && (nearEnd || _resourceVisible())) {
-      if (fallback?.hasFailures == true && !fallback!.busy) {
-        gestureUsed = true;
-        unawaited(fallback!.retry());
-      } else if (fallback == null && request != null) {
-        // A successful primary list is never re-requested by this gesture.
-        final epoch = generation;
-        unawaited(
-          request!.then<void>(
-            (_) {},
-            onError: (Object _, StackTrace _) {
-              if (mounted && generation == epoch && !gestureUsed) {
-                gestureUsed = true;
-                setState(() {
-                  request = load();
-                });
-              }
-            },
-          ),
-        );
-      }
     }
   }
 
-  bool _resourceVisible() {
-    final sliver = context.findRenderObject();
-    return sliver is RenderSliver &&
-        sliver.attached &&
-        (sliver.geometry?.paintExtent ?? 0) > 0;
+  void retry() {
+    final search = fallback;
+    if (request == null || search?.busy == true) return;
+    if (search?.hasFailures == true) {
+      unawaited(search!.retry());
+      return;
+    }
+    setState(() {
+      generation++;
+      search?.dispose();
+      fallback = null;
+      nearEnd = false;
+      request = null;
+    });
   }
-
-  Widget _fallbackFooter() => SliverLayoutBuilder(
-    builder: (context, constraints) {
-      nearEnd =
-          constraints.remainingPaintExtent > 0 && constraints.scrollOffset == 0;
-      final search = fallback!;
-      final empty = search.visibleResults.isEmpty;
-      if (!search.busy && !search.hasFailures && !empty) {
-        return const SliverToBoxAdapter(child: SizedBox(height: 1));
-      }
-      return SliverToBoxAdapter(
-        child: MovieDetailInset(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: search.busy
-                ? const Center(
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  )
-                : search.hasFailures
-                ? Text(
-                    empty ? '资源加载失败，可下拉重试' : '部分资源加载失败，可下拉重试',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.theme.colors.mutedForeground,
-                    ),
-                  )
-                : empty
-                ? const StatusView(message: '暂时没有可用资源')
-                : const SizedBox(height: 16),
-          ),
-        ),
-      );
-    },
-  );
 }
 
 Widget _resourceWidth(Widget child) => MovieDetailInset(child: child);

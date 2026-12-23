@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import 'movie_works_app_bar.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/content_widgets.dart';
@@ -204,35 +205,14 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
       worksKey = GlobalKey();
     }
     return Scaffold(
-      appBar: AppBar(
-        leading: SizedBox.square(
-          dimension: 48,
-          child: BackButton(
-            onPressed: () {
-              if (context.canPop()) {
-                context.pop();
-              } else {
-                context.go('/');
-              }
-            },
-          ),
-        ),
+      appBar: movieWorksAppBar(
+        context,
+        onFilter: valid ? edit : null,
         title: Semantics(
           namesRoute: true,
           label: '演员资料',
           child: const SizedBox.shrink(),
         ),
-        actions: [
-          SizedBox.square(
-            dimension: 48,
-            child: IconButton(
-              tooltip: '筛选影片',
-              onPressed: valid ? edit : null,
-              icon: const Icon(FLucideIcons.slidersHorizontal),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
       ),
       body: !valid
           ? StatusView(

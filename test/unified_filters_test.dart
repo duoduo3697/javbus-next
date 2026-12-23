@@ -137,6 +137,56 @@ void main() {
     site.mode = 'malformed';
     await expectLater(checked.fetch(q, 1), throwsA(anything));
   });
+  for (final zone in [0, 3]) {
+    test('DB $zone maker keeps filters and server sort across pages', () async {
+      final f = await supplement(fixture: BrowseSite());
+      final repo = SupplementCatalog(
+        TestCatalogRepository(),
+        f.session,
+        MemoryStore(),
+      );
+      addTearDown(repo.dispose);
+      final maker = BrowseFilter(
+        zone: zone,
+        entity: const BrowseEntity('maker', 'sample', '制作商'),
+        flags: ['m', 'c'],
+        tags: {'43': '标签二', '42': '标签一'},
+      );
+      for (final sort in [
+        BrowseSort.release,
+        BrowseSort.oldest,
+        BrowseSort.score,
+      ]) {
+        final query = FeedQuery(
+          ContentKind.movie,
+          filter: maker.copyWith(sort: sort).key,
+        );
+        for (final page in [0, 1]) {
+          await repo.fetch(query, page);
+          final params = f.site.adapter.calls.last.uri.queryParameters;
+          expect(params['filter_by'], '$zone:m:sample:c,m::');
+          expect(params['filter_by_tags'], '42,43');
+          expect(
+            params['sort_by'],
+            sort == BrowseSort.score ? 'score' : 'release',
+          );
+          expect(
+            params['order_by'],
+            sort == BrowseSort.oldest ? 'asc' : 'desc',
+          );
+          expect(params['page'], '${page + 1}');
+        }
+      }
+      for (final invalid in [
+        maker.copyWith(year: 2025),
+        maker.copyWith(flags: ['s']),
+        maker.copyWith(sort: BrowseSort.hit),
+      ]) {
+        expect(() => BrowseFilter.parse(invalid.key), throwsFormatException);
+      }
+    });
+  }
+
   test('entity query preserves tested m/c tags and series score; rejects untested combinations', () async {
     final f = await supplement(fixture: BrowseSite());
     final repo = SupplementCatalog(
@@ -163,9 +213,8 @@ void main() {
       value.copyWith(sort: BrowseSort.hit),
       BrowseFilter(zone: 3, entity: value.entity),
       const BrowseFilter(
-        zone: 0,
-        entity: BrowseEntity('maker', 'sample', '制作商'),
-        sort: BrowseSort.score,
+        zone: 3,
+        entity: BrowseEntity('actor', 'sample', '演员'),
       ),
     ]) {
       expect(() => BrowseFilter.parse(invalid.key), throwsFormatException);

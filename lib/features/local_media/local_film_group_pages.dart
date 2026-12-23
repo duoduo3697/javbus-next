@@ -20,12 +20,14 @@ class _FilmEntry {
 class _FilmSelectionPage extends ConsumerStatefulWidget {
   const _FilmSelectionPage({
     required this.entries,
+    required this.pictures,
     required this.repository,
     required this.owner,
     this.group,
     this.initial = const {},
   });
   final List<_FilmEntry> entries;
+  final bool pictures;
   final LocalMediaRepository repository;
   final String? owner;
   final LocalFilmGroup? group;
@@ -42,7 +44,7 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
     final current = ref.watch(localMediaOwnerProvider) == widget.owner;
     if (!current) {
       return Scaffold(
-        appBar: AppBar(title: const Text('选择影片')),
+        appBar: AppBar(title: Text(widget.pictures ? '选择图片' : '选择影片')),
         body: const Center(child: Text('账号已切换，请返回后重新选择')),
       );
     }
@@ -50,10 +52,18 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
       listenable: widget.repository,
       builder: (context, _) {
         final ownership = <String, LocalFilmGroup>{
-          for (final group in widget.repository.groupsFor(widget.owner))
+          for (final group in widget.repository.groupsFor(
+            widget.owner,
+            pictures: widget.pictures,
+          ))
             for (final id in group.files) id: group,
         };
-        final validIds = widget.repository.videos.map((v) => v.id).toSet();
+        final validIds =
+            (widget.pictures
+                    ? widget.repository.images
+                    : widget.repository.videos)
+                .map((v) => v.id)
+                .toSet();
         LocalFilmGroup? owned(_FilmEntry e) => e.ids
             .map((id) => ownership[id])
             .whereType<LocalFilmGroup>()
@@ -90,7 +100,13 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
             ),
         ];
         return Scaffold(
-          appBar: AppBar(title: Text(widget.group == null ? '选择影片' : '编辑成员')),
+          appBar: AppBar(
+            title: Text(
+              widget.group == null
+                  ? (widget.pictures ? '选择图片' : '选择影片')
+                  : '编辑成员',
+            ),
+          ),
           body: Column(
             children: [
               Expanded(
@@ -102,17 +118,23 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                           child: TextField(
                             onChanged: (value) => setState(() => query = value),
-                            decoration: const InputDecoration(
-                              prefixIcon: Icon(FLucideIcons.search),
-                              hintText: '搜索片名或文件名',
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(FLucideIcons.search),
+                              hintText: widget.pictures
+                                  ? '搜索图片文件名'
+                                  : '搜索片名或文件名',
                             ),
                           ),
                         ),
                       ),
                       if (entries.isEmpty)
-                        const SliverFillRemaining(
+                        SliverFillRemaining(
                           hasScrollBody: false,
-                          child: Center(child: Text('没有符合条件的影片')),
+                          child: Center(
+                            child: Text(
+                              widget.pictures ? '没有符合条件的图片' : '没有符合条件的影片',
+                            ),
+                          ),
                         )
                       else
                         SliverLayoutBuilder(
@@ -244,7 +266,8 @@ class _FilmGroupCover extends StatelessWidget {
 }
 
 class _FilmGroupNameDialog extends StatefulWidget {
-  const _FilmGroupNameDialog({required this.initial});
+  const _FilmGroupNameDialog({required this.initial, required this.pictures});
+  final bool pictures;
   final String initial;
   @override
   State<_FilmGroupNameDialog> createState() => _FilmGroupNameDialogState();
@@ -267,7 +290,9 @@ class _FilmGroupNameDialogState extends State<_FilmGroupNameDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: Text(widget.initial.isEmpty ? '新建影片组' : '重命名'),
+    title: Text(
+      widget.initial.isEmpty ? (widget.pictures ? '新建图片组' : '新建影片组') : '重命名',
+    ),
     content: TextField(
       controller: controller,
       autofocus: true,

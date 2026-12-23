@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'pull_refresh.dart';
 import '../data/catalog.dart';
 import '../data/movie_sources.dart';
 import '../state/app_state.dart';

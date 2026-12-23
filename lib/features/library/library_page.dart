@@ -3,7 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../shared/data/catalog.dart';
+import 'movie_works_app_bar.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/filter_panel.dart';
+import '../../shared/widgets/filter_summary.dart';
 import '../javdb/browse_page.dart';
 import 'genre_movies_page.dart';
 import '../../shared/state/app_state.dart';
@@ -125,15 +129,40 @@ class MovieCollectionPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final parts = filter.split(':');
-    if (parts.length == 4 &&
-        parts[0] == 'javdb' &&
-        parts[3] == '0' &&
-        const ['maker', 'series'].contains(parts[1])) {
+    if (GenreMoviesPage.worksZone(parts) != null) {
       return GenreMoviesPage(filter: filter, title: title);
     }
-    final fc2 = parts.length != 4 || parts[3] == '3';
+    // The original FC2 links omit the zone suffix.
+    final fc2 =
+        parts.first == 'javdb' && (parts.length == 3 || parts.last == '3');
+    final provider = fc2 ? fc2MovieRangeProvider : movieRangeProvider;
+    final range = ref.watch(provider);
+
+    Future<void> select(MovieRange value) async {
+      if (value == ref.read(provider)) return;
+      try {
+        await ref.read(provider.notifier).select(value);
+      } catch (_) {
+        if (context.mounted) {
+          showAppFeedback(context, '影片范围未保存，请重试');
+        }
+      }
+    }
+
+    Future<void> edit() async {
+      final result = await chooseFilterOption<MovieRange>(
+        context,
+        title: '资源',
+        value: range,
+        options: const [(MovieRange.all, '全部影片'), (MovieRange.magnet, '已有磁力')],
+      );
+      if (context.mounted && result != null) await select(result);
+    }
+
     return Scaffold(
-      appBar: AppBar(
+      appBar: movieWorksAppBar(
+        context,
+        onFilter: edit,
         title: Text(
           title ??
               (filter.startsWith('javbus:genre:')
@@ -146,14 +175,13 @@ class MovieCollectionPage extends ConsumerWidget {
       body: ContentFeed(
         key: ValueKey('collection:$filter'),
         query: FeedQuery(ContentKind.movie, filter: filter),
-        fixedMovieRange: filter.startsWith('javdb:')
-            ? ref.watch(fc2 ? fc2MovieRangeProvider : movieRangeProvider)
-            : null,
-        movieControls: filter.startsWith('javdb:')
-            ? MovieRangeSelect(
-                source: fc2 ? MovieSource.fc2 : MovieSource.regular,
-              )
-            : null,
+        fixedMovieRange: range,
+        movieControls: FilterSummary(
+          conditions: [
+            if (range == MovieRange.magnet) (label: '已有磁力', onPressed: edit),
+          ],
+          onReset: () => select(MovieRange.all),
+        ),
         groupMoviesByDate:
             filter.startsWith('javbus:studio:') ||
             filter.startsWith('javbus:label:') ||

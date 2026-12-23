@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/pull_refresh.dart';
 import 'local_media_repository.dart';
 
 class ShizukuDirectoryPage extends ConsumerStatefulWidget {
@@ -117,7 +118,7 @@ class _ShizukuDirectoryPageState extends ConsumerState<ShizukuDirectoryPage> {
     body: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
-        child: RefreshIndicator(
+        child: PullRefresh(
           onRefresh: _check,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -138,7 +139,7 @@ class _ShizukuDirectoryPageState extends ConsumerState<ShizukuDirectoryPage> {
               if (busy)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
-                  child: LinearProgressIndicator(),
+                  child: ListProgress.linear(),
                 ),
               if (error != null)
                 Padding(

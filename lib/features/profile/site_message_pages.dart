@@ -4,17 +4,18 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
-import '../../shared/widgets/content_widgets.dart';
-import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/app_menu.dart';
+import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/pull_refresh.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_images.dart';
-import 'profile_widgets.dart';
 import 'profile_repository.dart';
+import 'profile_widgets.dart';
 import 'site_account.dart';
-import 'site_messages.dart';
-import 'site_notices.dart';
-import 'site_notice_list.dart';
 import 'site_account_pages.dart';
+import 'site_messages.dart';
+import 'site_notice_list.dart';
+import 'site_notices.dart';
 
 class SiteMessagesPage extends ConsumerWidget {
   const SiteMessagesPage({super.key});
@@ -168,7 +169,7 @@ class _SitePmListState extends ConsumerState<SitePmList>
   Widget build(BuildContext context) {
     super.build(context);
     return ScrollToTop(
-      child: RefreshIndicator(
+      child: PullRefresh(
         onRefresh: () => load(),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -196,7 +197,7 @@ class _SitePmListState extends ConsumerState<SitePmList>
                       if (mounted) load();
                     }),
               ),
-            if (busy) const Center(child: CircularProgressIndicator()),
+            if (busy) const Center(child: ListProgress()),
             if (error != null)
               StatusView(
                 message: error is CatalogFailure
@@ -325,7 +326,7 @@ class _SiteChatPageState extends ConsumerState<SiteChatPage> {
       child: Column(
         children: [
           Expanded(
-            child: RefreshIndicator(
+            child: PullRefresh(
               onRefresh: () => load(),
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -366,7 +367,7 @@ class _SiteChatPageState extends ConsumerState<SiteChatPage> {
                     ),
                   if (data?.items.isEmpty == true && !busy)
                     const StatusView(message: '暂无对话记录'),
-                  if (busy) const Center(child: CircularProgressIndicator()),
+                  if (busy) const Center(child: ListProgress()),
                 ],
               ),
             ),
