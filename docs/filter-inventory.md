@@ -2,7 +2,7 @@
 
 以下为重构前的历史盘点。2026-12-20 起面板与摘要按 [A 版规范](ui-guidelines.md#界面去重与筛选契约) 统一，另补入提醒页的全部／未读即时筛选。
 
-2026-12-23 更新：[作品页](../lib/features/library/library_page.dart)已移除下文历史盘点所述的列表文字下拉。Bus 制作商、发行商、系列及 DB 兼容作品页与分类结果共用右上角筛选入口。DB 有码与 FC2 制作商使用[同一组合面板](supplement-browse.md)，可叠加资源、分类和排序。固定对象保留，仅有范围的页面使用即时选择。见[作品页核验](filter-presentation-validation.md)。
+2026-12-23 更新：[作品页](../lib/features/library/library_page.dart)已移除下文历史盘点所述的列表文字下拉。Bus 制作商、发行商、系列及 DB 兼容作品页与分类结果共用右上角筛选入口。DB 有码与 FC2 制作商使用[同一组合面板](supplement-browse.md)，可叠加资源、分类和排序。固定对象保留，仅有范围的页面使用即时选择。见[筛选界面契约测试](../test/filter_presentation_contract_test.dart)与[制作商筛选及分页测试](../test/unified_filters_test.dart)。
 
 本轮按当时生产源码统计入口、条件和交互，不改界面，不把历史文档中的已移除入口计入现状。未进行新一轮设备逐页截图验收；以下观感成因是布局与组件实现分析。
 
