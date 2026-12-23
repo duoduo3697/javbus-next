@@ -1,19 +1,21 @@
-import '../../shared/widgets/app_feedback.dart';
-import '../javdb/supplement_favorites.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/movie_sources.dart';
 import '../../shared/state/app_state.dart';
+import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/app_panel.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/pull_refresh.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_time.dart';
+import '../javdb/supplement_favorites.dart';
+import '../javdb/supplement_state.dart';
+import 'favorite_filters.dart';
 import 'profile_repository.dart';
 import 'saved_images_page.dart';
-import 'favorite_filters.dart';
-import '../../shared/data/movie_sources.dart';
-import '../javdb/supplement_state.dart';
 
 class FavoritesPage extends ConsumerStatefulWidget {
   const FavoritesPage({super.key});
@@ -220,7 +222,7 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
             ? null
             : favorites.error ?? savedItems.error,
         message: '收藏读取失败，请下拉重试',
-        child: RefreshIndicator(
+        child: PullRefresh(
           onRefresh: () async {
             if (favorites.hasError || savedItems.hasError) {
               ref.invalidate(favoritesProvider);
@@ -244,13 +246,6 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
                     child: Text('部分旧收藏待归类，下拉同步更新', textAlign: TextAlign.center),
                   ),
                 ),
-              if (sync.isLoading)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('正在同步收藏…', textAlign: TextAlign.center),
-                  ),
-                ),
               if (!syncErrorHandled && sync.asData?.value[kind] != null)
                 SliverToBoxAdapter(
                   child: Padding(
@@ -263,17 +258,13 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
                 ),
               if ((favorites.isLoading || savedItems.isLoading) &&
                   !savedItems.hasValue)
-                const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator()),
-                )
+                const SliverFillRemaining(child: Center(child: ListProgress()))
               else if (favorites.hasError || savedItems.hasError)
                 SliverFillRemaining(
                   child: Center(child: const SizedBox.shrink()),
                 )
               else if (items.isEmpty && sync.isLoading)
-                const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator()),
-                )
+                const SliverFillRemaining(child: Center(child: ListProgress()))
               else if (items.isEmpty)
                 const SliverFillRemaining(
                   hasScrollBody: false,
@@ -322,39 +313,48 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
 }
 
 void _showFavoriteRecords(BuildContext context, List<CatalogItem> records) {
-  showModalBottomSheet<void>(
-    context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
+  showAppPanel<void>(
+    context,
     builder: (sheet) => SafeArea(
       top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '收藏记录',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            const Text('各条记录独立保存与取消。'),
-            for (final item in records)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(item.id.startsWith('javdb:') ? '想看' : '片源库收藏'),
-                subtitle: Text(item.movieCode ?? ''),
-                trailing: FavoriteButton(id: item.id, item: item),
-                onTap: () {
-                  Navigator.pop(sheet);
-                  openItem(context, item, sources: MovieSources(records));
-                },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppPanelHeader(title: '收藏记录', onClose: () => Navigator.pop(sheet)),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '各条记录独立保存与取消。',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: sheet.theme.colors.mutedForeground,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final item in records)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        item.id.startsWith('javdb:') ? '想看' : '片源库收藏',
+                      ),
+                      subtitle: Text(item.movieCode ?? ''),
+                      trailing: FavoriteButton(id: item.id, item: item),
+                      onTap: () {
+                        Navigator.pop(sheet);
+                        openItem(context, item, sources: MovieSources(records));
+                      },
+                    ),
+                ],
               ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     ),
   );

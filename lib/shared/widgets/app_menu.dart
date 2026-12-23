@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_panel.dart';
 import 'filter_panel.dart';
 
 class AppMenuItem<T> {
@@ -39,6 +40,7 @@ Future<T?> chooseAppMenu<T>(
   matchAnchorWidth: matchAnchorWidth,
   builder: (menu) => AppMenuList<T>(
     items: items,
+    compact: matchAnchorWidth,
     footer: footer,
     onSelected: (value) => Navigator.pop(menu, value),
   ),
@@ -55,71 +57,40 @@ Future<T?> showAppMenu<T>(
   bool matchAnchorWidth = false,
 }) {
   final media = MediaQuery.of(context);
-  Widget surface(BuildContext menu, {bool sheet = false}) => Builder(
-    builder: (surfaceContext) {
-      final colors = surfaceContext.theme.colors;
-      return Semantics(
-        label: label,
-        scopesRoute: true,
-        explicitChildNodes: true,
-        child: Material(
-          key: const ValueKey('app-menu-surface'),
-          color: colors.card,
-          elevation: sheet ? 0 : 8,
-          borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (sheet)
-                SizedBox(
-                  height: 24,
-                  child: Center(
-                    child: Container(
-                      width: 32,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: colors.border,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+  final sheet = !matchAnchorWidth && media.size.shortestSide < 600;
+  Widget surface(BuildContext menu) => Semantics(
+    label: matchAnchorWidth ? label : null,
+    scopesRoute: true,
+    explicitChildNodes: true,
+    child: Material(
+      key: const ValueKey('app-menu-surface'),
+      color: menu.theme.colors.card,
+      elevation: sheet ? 0 : 8,
+      borderRadius: sheet ? null : BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: matchAnchorWidth
+          ? builder(menu)
+          : LayoutBuilder(
+              builder: (context, bounds) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (bounds.maxHeight >= 160)
+                    AppPanelHeader(
+                      title: label,
+                      maxLines: 2,
+                      onClose: () => Navigator.pop(menu),
                     ),
-                  ),
-                ),
-              Flexible(child: builder(menu)),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-
-  if (!matchAnchorWidth && media.size.width < 600) {
-    return showModalBottomSheet<T>(
-      context: context,
-      useRootNavigator: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      constraints: BoxConstraints(maxWidth: media.size.width),
-      builder: (menu) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: math.max(
-                0,
-                MediaQuery.sizeOf(menu).height -
-                    MediaQuery.viewInsetsOf(menu).bottom -
-                    MediaQuery.paddingOf(menu).vertical -
-                    24,
+                  Flexible(child: builder(menu)),
+                ],
               ),
             ),
-            child: surface(menu, sheet: true),
-          ),
-        ),
-      ),
+    ),
+  );
+  if (sheet) {
+    return showAppPanel<T>(
+      context,
+      builder: (menu) => SafeArea(top: false, child: surface(menu)),
     );
   }
 
@@ -130,9 +101,7 @@ Future<T?> showAppMenu<T>(
     requestFocus: !matchAnchorWidth,
     barrierColor: matchAnchorWidth
         ? Colors.transparent
-        : Colors.black.withValues(
-            alpha: Theme.of(context).brightness == Brightness.dark ? .48 : .28,
-          ),
+        : panelBarrierColor(context),
     builder: (menu) => _AnchoredMenu(
       anchor: anchor,
       initial: fallback,
@@ -300,18 +269,22 @@ class AppMenuList<T> extends StatelessWidget {
     required this.items,
     required this.onSelected,
     this.footer,
+    this.compact = false,
     this.error,
   });
 
   final List<AppMenuItem<T>> items;
   final ValueChanged<T> onSelected;
   final String? footer, error;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(8),
+      padding: compact
+          ? const EdgeInsets.all(8)
+          : const EdgeInsets.fromLTRB(12, 6, 12, 14),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -319,7 +292,7 @@ class AppMenuList<T> extends StatelessWidget {
           for (final item in items) ...[
             if (item.dividerBefore)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: Divider(height: 1, color: colors.border),
               ),
             Semantics(
@@ -338,7 +311,7 @@ class AppMenuList<T> extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                   onTap: item.enabled ? () => onSelected(item.value) : null,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
+                    constraints: BoxConstraints(minHeight: compact ? 48 : 52),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
@@ -363,7 +336,7 @@ class AppMenuList<T> extends StatelessWidget {
                               child: Text(
                                 item.label,
                                 style: TextStyle(
-                                  fontSize: 14,
+                                  fontSize: compact ? 14 : 15,
                                   height: 1.45,
                                   color: !item.enabled
                                       ? colors.mutedForeground

@@ -163,6 +163,7 @@ void main() {
     WidgetTester tester,
     LocalMediaRepository media, {
     bool pending = true,
+    bool pictures = false,
     bool dark = false,
     ValueNotifier<String?>? account,
   }) async {
@@ -197,7 +198,9 @@ void main() {
               child: child!,
             ),
           ),
-          home: Scaffold(body: LocalMediaPage(pendingOnly: pending)),
+          home: Scaffold(
+            body: LocalMediaPage(pendingOnly: pending, pictures: pictures),
+          ),
         ),
       ),
     );
@@ -208,6 +211,87 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  test('image groups are local, exclusive, owner scoped and preserved on interrupted scans', () async {
+    final store = MemoryStore();
+    final photo = file('DEMO-123.JPG', 'photo');
+    final media = await indexed([video, photo], store);
+    expect(photo.codes, isEmpty);
+    expect(media.videos.single.id, video.id);
+    expect(media.images.single.id, photo.id);
+    await media.saveFilmGroup(owner, '影片', {video.id});
+    await media.saveFilmGroup(owner, '剧照', {photo.id}, pictures: true);
+    await expectLater(
+      media.saveFilmGroup(owner, '重复', {photo.id}, pictures: true),
+      throwsStateError,
+    );
+    await expectLater(
+      media.saveFilmGroup(owner, '混合', {video.id}, pictures: true),
+      throwsStateError,
+    );
+    final platform = MediaPlatformFixture()..fail = true;
+    final reopened = LocalMediaRepository(store, platform);
+    await reopened.load();
+    await expectLater(reopened.scan(root), throwsStateError);
+    expect(reopened.groupsFor(owner).single.name, '影片');
+    expect(reopened.groupsFor(owner, pictures: true).single.files, {photo.id});
+    expect(reopened.groupsFor(null, pictures: true), isEmpty);
+    expect(reopened.images.single.available, isTrue);
+    platform.fail = false;
+    await reopened.scan(root);
+    expect(reopened.images.single.available, isFalse);
+    await reopened.removeMissing({photo.id});
+    expect(reopened.images, isEmpty);
+    expect(reopened.groupsFor(owner, pictures: true), isEmpty);
+    expect(reopened.groupsFor(owner), hasLength(1));
+  });
+  testWidgets(
+    'local picture grid creates, renames, opens and dissolves a virtual image group',
+    (tester) async {
+      final media = await indexed([
+        video,
+        file('春日.png', 'a'),
+        file('秋色.webp', 'b'),
+      ]);
+      await mount(tester, media, pictures: true);
+      expect(find.text('图片 · 2 张'), findsOneWidget);
+      await tester.tap(find.text('新建组'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择图片'), findsOneWidget);
+      expect(find.text(video.name), findsNothing);
+      await tester.tap(find.text('春日.png'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下一步'));
+      await tester.pumpAndSettle();
+      expect(find.text('新建图片组'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '旅行');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('未分组 · 1 张'), findsOneWidget);
+      await capture(tester, 'local-pictures');
+      await tester.tap(find.byTooltip('管理图片组'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重命名'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '春游');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('春游'), findsOneWidget);
+      await tester.tap(find.text('春游'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 张'), findsOneWidget);
+      await tester.tap(find.byTooltip('管理图片组'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('解散图片组'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('解散'));
+      await tester.pumpAndSettle();
+      expect(media.groupsFor(owner, pictures: true), isEmpty);
+      expect(media.images, hasLength(2));
+      expect(media.videos, hasLength(1));
+    },
+  );
   testWidgets(
     'card selection creates a group, excludes owned items, opens and dissolves without file changes',
     (tester) async {

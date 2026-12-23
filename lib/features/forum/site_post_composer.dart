@@ -1,15 +1,15 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../shared/widgets/app_menu.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/platform_actions.dart';
+import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../auth/captcha_field.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart';
 import '../profile/site_account.dart';
@@ -31,13 +31,12 @@ class SitePostComposer extends ConsumerStatefulWidget {
   ConsumerState<SitePostComposer> createState() => _SitePostComposerState();
 }
 
-class _SitePostComposerState extends ConsumerState<SitePostComposer> {
-  final title = TextEditingController(),
-      body = TextEditingController(),
-      code = TextEditingController();
+class _SitePostComposerState extends ConsumerState<SitePostComposer>
+    with FormCaptcha<SitePostComposer> {
+  final title = TextEditingController(), body = TextEditingController();
   SitePostForm? form;
   late SitePostForm? initialPrepared = widget.prepared;
-  Uint8List? captcha;
+
   String? category, status;
   bool busy = true, uncertain = false, done = false;
   Timer? timer;
@@ -61,17 +60,20 @@ class _SitePostComposerState extends ConsumerState<SitePostComposer> {
               ? await repo.restore(widget.draftId!)
               : await repo.prepare(widget.board));
       initialPrepared = null;
-      final bytes = await repo.captcha(f);
+
       final draft = await ref.read(forumDraftsProvider).readDraft(keyName);
       if (!mounted) return;
       setState(() {
         form = f;
-        captcha = bytes;
+        code.clear();
+        codeFailed = false;
+        captcha = null;
         title.text = draft.title.isNotEmpty ? draft.title : f.title;
         body.text = draft.body.isNotEmpty ? draft.body : f.body;
         category = draft.category ?? f.category;
         busy = false;
       });
+      if (f.captchaScript != null) await changeCode(() => repo.captcha(f));
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -137,7 +139,7 @@ class _SitePostComposerState extends ConsumerState<SitePostComposer> {
   }
 
   Future<void> submit({bool siteSave = false, bool delete = false}) async {
-    if (busy || form == null || uncertain) return;
+    if (busy || codeBlocked || form == null || uncertain) return;
     if (delete && !await confirm(context, '删除站内草稿？', '删除后无法从网站草稿箱恢复。')) return;
     setState(() => busy = true);
     if (!await saveLocal()) {
@@ -195,7 +197,7 @@ class _SitePostComposerState extends ConsumerState<SitePostComposer> {
     timer?.cancel();
     title.dispose();
     body.dispose();
-    code.dispose();
+
     super.dispose();
   }
 
@@ -299,13 +301,11 @@ class _SitePostComposerState extends ConsumerState<SitePostComposer> {
                           label: const Text('选择图片上传'),
                         ),
                       ),
-                      if (captcha != null) ...[
-                        Image.memory(captcha!, height: 64),
-                        TextField(
-                          controller: code,
-                          decoration: const InputDecoration(labelText: '验证码'),
+                      if (form!.captchaScript != null)
+                        codeField(
+                          busy || uncertain || form!.used,
+                          () => ref.read(sitePostProvider)!.captcha(form!),
                         ),
-                      ],
                       const SizedBox(height: 12),
                       if (status != null)
                         Text(status!, style: const TextStyle(fontSize: 12)),
@@ -335,14 +335,16 @@ class _SitePostComposerState extends ConsumerState<SitePostComposer> {
                         ),
                       const SizedBox(height: 16),
                       FilledButton(
-                        onPressed: busy || form!.used || uncertain
+                        onPressed:
+                            busy || codeBlocked || form!.used || uncertain
                             ? null
                             : () => submit(),
                         child: Text(busy ? '正在提交…' : '发布到网站'),
                       ),
                       if (form!.canSave)
                         OutlinedButton(
-                          onPressed: busy || form!.used || uncertain
+                          onPressed:
+                              busy || codeBlocked || form!.used || uncertain
                               ? null
                               : () => submit(siteSave: true),
                           child: const Text('保存到站内草稿箱'),

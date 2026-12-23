@@ -37,7 +37,7 @@ Future<void> mountCurrent(
 }
 
 void main() {
-  for (final id in ['bus', 'fc2']) {
+  for (final id in ['bus', 'fc2', 'db-maker', 'fc2-maker']) {
     testWidgets(
       'Tablet keyboard keeps the complete $id field and actions in view',
       (tester) async {
@@ -47,6 +47,12 @@ void main() {
         await mountCurrent(tester, id, size: const Size(1280, 800));
         expect(find.byType(Dialog), findsOneWidget);
         final fields = find.byType(TextField);
+        if (id.endsWith('-maker')) {
+          expect(fields, findsOneWidget);
+          expect(find.text('评分'), findsOneWidget);
+          expect(find.text('发行日期从旧到新'), findsOneWidget);
+          expect(find.text('含字幕'), findsOneWidget);
+        }
         for (final field in [
           for (var i = 0; i < fields.evaluate().length; i++) fields.at(i),
         ]) {
@@ -145,11 +151,16 @@ void main() {
     },
   );
   testWidgets(
-    'Bus vendor collection really has no filter, actor range fits its two options',
+    'Vendor ranges open a short immediate panel, actor keeps its draft panel',
     (tester) async {
-      await mountCurrent(tester, 'bus-works');
-      expect(find.byType(FilterPanel), findsNothing);
-      expect(find.byTooltip('筛选影片'), findsNothing);
+      for (final id in ['bus-works', 'db-legacy']) {
+        await mountCurrent(tester, id);
+        expect(find.byType(FilterPanel), findsOneWidget);
+        expect(find.text('全部影片'), findsOneWidget);
+        expect(find.text('已有磁力'), findsOneWidget);
+        expect(find.text('应用'), findsNothing);
+        expect(tester.getSize(find.byType(FilterPanel)).height, lessThan(260));
+      }
       await mountCurrent(tester, 'bus-actor');
       expect(find.byType(FilterPanel), findsOneWidget);
       expect(tester.getSize(find.byType(FilterPanel)).height, lessThan(260));
@@ -173,6 +184,7 @@ void main() {
           }
           if ((scene.id.startsWith('search-') && scene.id != 'search-source') ||
               scene.id.startsWith('local-') ||
+              scene.id == 'bus-works' ||
               scene.id == 'db-legacy') {
             expect(find.byType(FilterPanel), findsOneWidget, reason: scene.id);
           }

@@ -1,22 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../shared/data/catalog.dart';
 import '../../shared/data/cache_snapshots.dart';
-import '../../shared/state/app_state.dart';
-import '../profile/profile_repository.dart';
-import 'movie_detail.dart';
+import '../../shared/data/catalog.dart';
 import '../../shared/data/movie_sources.dart';
-import '../javdb/supplement_state.dart';
-
-import 'package:go_router/go_router.dart';
-
+import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_feedback.dart';
-
-import 'actress_detail.dart';
+import '../../shared/widgets/pull_refresh.dart';
 import '../javdb/supplement_favorite_button.dart';
+import '../javdb/supplement_state.dart';
+import '../profile/profile_repository.dart';
+import 'actress_detail.dart';
+import 'movie_detail.dart';
 
 class DetailPage extends ConsumerStatefulWidget {
   const DetailPage({super.key, required this.id, this.sources});
@@ -128,7 +126,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
           onLogin: () => context.push(
             widget.id.startsWith('javdb:') ? '/me/supplement' : '/me/login',
           ),
-          child: RefreshIndicator(
+          child: PullRefresh(
             onRefresh: () async {
               ref.invalidate(catalogDetailProvider(widget.id));
               try {
@@ -144,7 +142,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
                   hasScrollBody: false,
                   child: Center(
                     child: detail.isLoading
-                        ? const CircularProgressIndicator()
+                        ? const ListProgress()
                         : const SizedBox.shrink(),
                   ),
                 ),

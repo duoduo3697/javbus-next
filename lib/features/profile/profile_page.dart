@@ -1,20 +1,19 @@
-import '../../shared/state/app_state.dart';
-import '../javdb/supplement_state.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/state/app_state.dart';
+import '../forum/forum_images.dart';
+import '../javdb/supplement_state.dart';
 import '../local_media/local_media_page.dart';
 import '../local_media/local_media_tab.dart';
+import 'content_pages.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
-import 'site_messages.dart';
 import 'site_daily_check.dart';
+import 'site_messages.dart';
 import 'site_profile_provider.dart';
-import '../forum/forum_images.dart';
-import 'content_pages.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({super.key});
@@ -244,6 +243,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
         nested: true,
         localFilms: LocalMediaPage(
           pendingOnly: films.pending,
+          pictures: films.pictures,
           source: films.source,
           nested: true,
           onShowPending: () => films.select(true),

@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import UniformTypeIdentifiers
 import AVFoundation
+import ImageIO
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -69,7 +70,7 @@ private final class LocalMediaDocuments: NSObject, UIDocumentPickerDelegate {
   private var pickingDirectory = false
   private var leases: [String: URL] = [:]
   private let worker = DispatchQueue(label: "io.github.jnext.local-media")
-  private let extensions: Set<String> = ["mp4", "mkv", "avi", "mov", "m4v", "wmv", "ts", "m2ts", "webm"]
+  private let extensions: Set<String> = ["mp4", "mkv", "avi", "mov", "m4v", "wmv", "ts", "m2ts", "webm", "jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif"]
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult, presenter: UIViewController?) {
     if call.method == "getBrightness" {
@@ -141,7 +142,9 @@ private final class LocalMediaDocuments: NSObject, UIDocumentPickerDelegate {
       } catch { result(failure(error)) }
       return
     }
-    if call.method == "thumbnail" {
+    if ["thumbnail", "imageThumbnail", "imagePreview"].contains(call.method) {
+      let picture = call.method != "thumbnail"
+      let limit = call.method == "imagePreview" ? 2560 : 512
       guard let args = call.arguments as? [String: String], let token = args["directory"], let relative = args["file"] else { result(failure(accessError())); return }
       worker.async {
         do {
@@ -154,6 +157,20 @@ private final class LocalMediaDocuments: NSObject, UIDocumentPickerDelegate {
           var coordinationError: NSError?
           var preview: Data?
           NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &coordinationError) { url in
+            if picture {
+              guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return }
+              let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: limit
+              ]
+              if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                let frame = UIImage(cgImage: image)
+                preview = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+                  ? frame.jpegData(compressionQuality: 0.9) : frame.pngData()
+              }
+              return
+            }
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 512, height: 512)

@@ -1,3 +1,4 @@
+import '../../shared/widgets/app_panel.dart';
 import '../../shared/widgets/app_feedback.dart';
 
 import 'package:flutter/services.dart';
@@ -80,13 +81,9 @@ Future<void> confirmBtHash(
 }
 
 Future<void> showPostMagnets(BuildContext context, List<ForumMagnet> items) =>
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 640),
+    showAppPanel<void>(
+      context,
+      maxWidth: 640,
       builder: (sheetContext) => SizedBox(
         height: MediaQuery.sizeOf(sheetContext).height * .72,
         child: ScaffoldMessenger(child: _MagnetSheet(items: items)),
@@ -132,13 +129,12 @@ class _MagnetSheetState extends ConsumerState<_MagnetSheet> {
         .where((item) => !item.isHashCandidate)
         .toList();
     return Scaffold(
-      backgroundColor: colors.background,
+      backgroundColor: colors.card,
       bottomNavigationBar: confirmed.isEmpty
           ? null
           : SafeArea(
               top: false,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
+              child: AppPanelFooter(
                 child: FButton(
                   onPress: copying
                       ? null
@@ -152,23 +148,9 @@ class _MagnetSheetState extends ConsumerState<_MagnetSheet> {
         bottom: widget.items.isEmpty,
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 20, right: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '已加载链接 · ${widget.items.length}',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(FLucideIcons.x),
-                  ),
-                ],
-              ),
+            AppPanelHeader(
+              title: '已加载链接 · ${widget.items.length}',
+              onClose: () => Navigator.pop(context),
             ),
             Expanded(
               child: widget.items.isEmpty
@@ -182,7 +164,10 @@ class _MagnetSheetState extends ConsumerState<_MagnetSheet> {
                       ),
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 16,
+                      ),
                       itemCount: widget.items.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {

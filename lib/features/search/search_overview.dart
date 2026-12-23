@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import '../../shared/widgets/pull_refresh.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -83,7 +86,7 @@ class SearchOverview extends ConsumerWidget {
           if (!library && !forum) {
             return Center(
               child: pending
-                  ? const CircularProgressIndicator()
+                  ? const ListProgress()
                   : const StatusView(message: '没有找到相关内容'),
             );
           }
@@ -180,7 +183,7 @@ class SearchOverview extends ConsumerWidget {
               ],
             ];
             return ScrollToTop(
-              child: RefreshIndicator(
+              child: PullRefresh(
                 onRefresh: () =>
                     session.refresh(library: showLibrary, forum: showPosts),
                 child: CustomScrollView(
@@ -242,7 +245,7 @@ class SearchOverview extends ConsumerWidget {
                             padding: EdgeInsets.all(16),
                             child: SizedBox.square(
                               dimension: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: ListProgress(strokeWidth: 2),
                             ),
                           ),
                         ),

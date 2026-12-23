@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_panel.dart';
 import 'content_tag.dart';
 
 /// Dialog consumes the keyboard insets itself. Only the sheet needs padding.
@@ -12,8 +13,9 @@ Future<T?> showFilterPanel<T>(
   if (MediaQuery.sizeOf(context).shortestSide >= 600) {
     return showDialog<T>(
       context: context,
+      barrierColor: panelBarrierColor(context),
       builder: (context) => Dialog(
-        backgroundColor: context.theme.colors.background,
+        backgroundColor: context.theme.colors.card,
         insetPadding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: simple ? 420 : 900),
@@ -22,48 +24,7 @@ Future<T?> showFilterPanel<T>(
       ),
     );
   }
-  return showModalBottomSheet<T>(
-    context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: false,
-    constraints: const BoxConstraints(maxWidth: 560),
-    backgroundColor: context.theme.colors.background,
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: LayoutBuilder(
-        builder: (context, bounds) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // The built-in handle always reserves 48 dp, even when the
-            // landscape keyboard leaves room only for the field and actions.
-            if (bounds.maxHeight >= 3 * kMinInteractiveDimension + 16)
-              Semantics(
-                button: true,
-                label: MaterialLocalizations.of(context)
-                    .modalBarrierDismissLabel,
-                onTap: () => Navigator.maybePop(context),
-                child: SizedBox.square(
-                  dimension: kMinInteractiveDimension,
-                  child: Center(
-                    child: Container(
-                      width: 32,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Flexible(child: builder(context)),
-          ],
-        ),
-      ),
-    ),
-  );
+  return showAppPanel<T>(context, builder: builder);
 }
 
 Future<T?> chooseFilterOption<T>(
@@ -275,7 +236,7 @@ class _FilterPanelState extends State<FilterPanel> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 20,
+      spacing: 16,
       children: rows,
     );
   }
@@ -296,11 +257,9 @@ class _FilterPanelState extends State<FilterPanel> {
               physics: widget.onRefresh == null
                   ? null
                   : const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                20,
-                compact ? 0 : 4,
-                20,
-                compact ? 0 : 16,
+              padding: EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: compact ? 0 : 16,
               ),
               child: LayoutBuilder(builder: groups),
             ),
@@ -312,31 +271,10 @@ class _FilterPanelState extends State<FilterPanel> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (!compact)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 20, right: 8),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 56),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              widget.title,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: '关闭筛选',
-                            onPressed: widget.busy
-                                ? null
-                                : () => Navigator.pop(context),
-                            icon: const Icon(FLucideIcons.x, size: 20),
-                          ),
-                        ],
-                      ),
-                    ),
+                  AppPanelHeader(
+                    title: widget.title,
+                    closeLabel: '关闭筛选',
+                    onClose: widget.busy ? null : () => Navigator.pop(context),
                   ),
                 Flexible(
                   child: widget.onRefresh == null
@@ -347,18 +285,10 @@ class _FilterPanelState extends State<FilterPanel> {
                         ),
                 ),
                 if (!widget.immediate)
-                  Container(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: BorderSide(color: context.theme.colors.border),
-                      ),
-                    ),
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      compact ? 0 : 12,
-                      20,
-                      compact ? 0 : 16,
-                    ),
+                  AppPanelFooter(
+                    padding: compact
+                        ? const EdgeInsets.symmetric(horizontal: 20)
+                        : const EdgeInsets.fromLTRB(20, 12, 20, 16),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [

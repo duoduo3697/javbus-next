@@ -1,13 +1,17 @@
 import 'dart:async';
+
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../auth/captcha_field.dart';
+
 export 'post_entry.dart' show checkPostAccess;
 
 import '../../shared/data/forum_models.dart';
+import '../../shared/widgets/app_panel.dart';
 import '../../shared/widgets/content_widgets.dart';
 import 'forum_drafts.dart';
 import 'site_post_repository.dart';
@@ -62,29 +66,22 @@ Future<ForumSubmitResult?> showRemoteReplyEditor(
   required ForumWriteTarget target,
   String? draftKey,
   ForumWriteForm? preparedForm,
-}) => showModalBottomSheet<ForumSubmitResult>(
-  context: context,
-  useRootNavigator: true,
-  useSafeArea: true,
-  isScrollControlled: true,
-  constraints: const BoxConstraints(maxWidth: 680),
-  isDismissible: false,
-  enableDrag: false,
-  builder: (context) => Padding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight:
-            (MediaQuery.sizeOf(context).height -
-                MediaQuery.viewInsetsOf(context).bottom -
-                MediaQuery.paddingOf(context).top) *
-            .94,
-      ),
-      child: ForumEditor(
-        draftKey: draftKey,
-        target: target,
-        preparedForm: preparedForm,
-      ),
+}) => showAppPanel<ForumSubmitResult>(
+  context,
+  maxWidth: 680,
+  dismissible: false,
+  builder: (context) => ConstrainedBox(
+    constraints: BoxConstraints(
+      maxHeight:
+          (MediaQuery.sizeOf(context).height -
+              MediaQuery.viewInsetsOf(context).bottom -
+              MediaQuery.paddingOf(context).top) *
+          .94,
+    ),
+    child: ForumEditor(
+      draftKey: draftKey,
+      target: target,
+      preparedForm: preparedForm,
     ),
   ),
 );
@@ -117,6 +114,7 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
       ref.read(profileProvider).asData?.value.owner ?? 'javbus:guest';
   late final keyName = widget.draftKey ?? widget.target.draftKey(owner);
   Timer? timer;
+  bool changingCode = false, codeFailed = false;
   bool loading = true, busy = false, finished = false;
   String status = '草稿自动保存在本机';
   @override
@@ -182,6 +180,8 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
         if (pendingSubmission == null) {
           remoteForm = initialPrepared ?? await writer.prepare(widget.target);
           initialPrepared = null;
+          if (!mounted) return;
+          codeFailed = false;
           captcha.clear();
           answer.clear();
         }
@@ -252,7 +252,32 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
     if (mounted) Navigator.pop(context);
   }
 
+  Future<void> _refreshCode() async {
+    if (changingCode || busy) return;
+    captcha.clear();
+    setState(() {
+      changingCode = true;
+      codeFailed = false;
+    });
+    try {
+      final next = await ref
+          .read(forumWriteRepositoryProvider)!
+          .prepare(widget.target);
+      if (!mounted) return;
+      if (next.question != remoteForm?.question) answer.clear();
+      setState(() => remoteForm = next);
+    } on Object {
+      if (mounted) setState(() => codeFailed = true);
+    } finally {
+      if (mounted) setState(() => changingCode = false);
+    }
+  }
+
   Future<void> _submit() async {
+    if (changingCode ||
+        codeFailed && remoteForm != null && pendingSubmission == null) {
+      return;
+    }
     if (busy || owner != ref.read(profileProvider).asData?.value.owner) return;
     if (remoteForm == null && pendingSubmission == null) {
       await _load();
@@ -380,8 +405,14 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
   ];
 
   Widget _publishButton() => FButton(
-    mainAxisSize: MainAxisSize.min,
-    onPress: busy || loading ? null : _submit,
+    mainAxisSize: MainAxisSize.max,
+    onPress:
+        busy ||
+            loading ||
+            changingCode ||
+            codeFailed && remoteForm != null && pendingSubmission == null
+        ? null
+        : _submit,
     child: Flexible(
       child: Text(
         _publishLabel,
@@ -418,8 +449,8 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
               ],
             ),
           )
-        : Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        : AppPanelFooter(
+            padding: const EdgeInsets.fromLTRB(20, 5, 20, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -437,7 +468,7 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerRight,
-                        child: _publishButton(),
+                        child: SizedBox(width: 160, child: _publishButton()),
                       ),
                     ),
                   ],
@@ -479,33 +510,14 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (!compact)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                switch (widget.target.kind) {
-                                  ForumWriteKind.reply => '写回复',
-                                  ForumWriteKind.comment => '回复评论',
-                                  ForumWriteKind.append => '写追评',
-                                },
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: '关闭编辑',
-                              onPressed: busy ? null : _close,
-                              icon: const Icon(
-                                FLucideIcons.x,
-                                semanticLabel: '关闭编辑',
-                              ),
-                            ),
-                          ],
-                        ),
+                      AppPanelHeader(
+                        title: switch (widget.target.kind) {
+                          ForumWriteKind.reply => '写回复',
+                          ForumWriteKind.comment => '回复评论',
+                          ForumWriteKind.append => '写追评',
+                        },
+                        closeLabel: '关闭编辑',
+                        onClose: busy ? null : _close,
                       ),
                     Flexible(
                       fit: FlexFit.loose,
@@ -532,7 +544,12 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
                                             12,
                                             4,
                                           )
-                                        : EdgeInsets.fromLTRB(20, 8, 20, 0),
+                                        : const EdgeInsets.fromLTRB(
+                                            20,
+                                            16,
+                                            20,
+                                            0,
+                                          ),
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
@@ -579,26 +596,18 @@ class _ForumEditorState extends ConsumerState<ForumEditor> {
                                         SizedBox(height: compact ? 4 : 8),
                                         if (remoteForm?.captcha != null) ...[
                                           const SizedBox(height: 16),
-                                          Image.memory(
-                                            remoteForm!.captcha!,
-                                            height: 60,
-                                            excludeFromSemantics: true,
-                                          ),
-                                          FTextField(
-                                            label: const Text('验证码'),
-                                            control: .managed(
-                                              controller: captcha,
+                                          CaptchaField(
+                                            captcha: captcha,
+                                            image: remoteForm!.captcha,
+                                            loading: changingCode,
+                                            submitting:
+                                                busy ||
+                                                pendingSubmission != null,
+                                            captchaFailed: codeFailed,
+                                            reload: _refreshCode,
+                                            imageFailed: () => setState(
+                                              () => codeFailed = true,
                                             ),
-                                            enabled: !busy,
-                                          ),
-                                          TextButton(
-                                            onPressed: busy
-                                                ? null
-                                                : () {
-                                                    captcha.clear();
-                                                    _load();
-                                                  },
-                                            child: const Text('换一张验证码'),
                                           ),
                                         ],
                                         if (remoteForm?.question != null) ...[

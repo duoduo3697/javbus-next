@@ -1,7 +1,9 @@
-import '../../shared/widgets/app_feedback.dart';
-
 import 'dart:async';
 import 'dart:convert';
+
+import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/pull_refresh.dart';
+
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -1183,7 +1185,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         return ReadFailureBoundary(
           error: reader.loading ? null : reader.error,
           onLogin: () => context.push('/me/login'),
-          child: RefreshIndicator(
+          child: PullRefresh(
             onRefresh: _start,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -1192,7 +1194,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                   hasScrollBody: false,
                   child: Center(
                     child: reader.loading
-                        ? const CircularProgressIndicator()
+                        ? const ListProgress()
                         : const SizedBox.shrink(),
                   ),
                 ),
@@ -1217,7 +1219,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  RefreshIndicator(
+                  PullRefresh(
                     onRefresh: _refreshCurrent,
                     child: SizedBox(
                       key: viewport,
@@ -1237,9 +1239,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                                   child: Center(
                                     child: SizedBox.square(
                                       dimension: 22,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
+                                      child: ListProgress(strokeWidth: 2),
                                     ),
                                   ),
                                 ),
@@ -1394,9 +1394,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                                     ? const SizedBox(
                                         width: 22,
                                         height: 22,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
+                                        child: ListProgress(strokeWidth: 2),
                                       )
                                     : reader.error != null &&
                                           !reader.failedEarlier

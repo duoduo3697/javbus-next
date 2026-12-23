@@ -3,7 +3,8 @@ part of 'local_media_page.dart';
 extension _FilmGroupActions on _LocalMediaPageState {
   Future<String?> _groupName(String initial) => showDialog<String>(
     context: context,
-    builder: (_) => _FilmGroupNameDialog(initial: initial),
+    builder: (_) =>
+        _FilmGroupNameDialog(initial: initial, pictures: widget.pictures),
   );
 
   Future<void> _editFilmGroup(
@@ -17,6 +18,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
           MaterialPageRoute(
             builder: (_) => _FilmSelectionPage(
               entries: entries,
+              pictures: widget.pictures,
               repository: repository,
               owner: account,
               group: group,
@@ -29,14 +31,17 @@ extension _FilmGroupActions on _LocalMediaPageState {
     if (!mounted || name == null || owner != account) return;
     final visible = {for (final entry in entries) ...entry.ids};
     final latest = repository
-        .groupsFor(account)
+        .groupsFor(account, pictures: widget.pictures)
         .where((g) => g.id == group?.id)
         .firstOrNull;
     await _run(
-      () => repository.saveFilmGroup(account, latest?.name ?? name, {
-        ...selected,
-        if (latest != null) ...latest.files.difference(visible),
-      }, id: group?.id),
+      () => repository.saveFilmGroup(
+        account,
+        latest?.name ?? name,
+        {...selected, if (latest != null) ...latest.files.difference(visible)},
+        id: group?.id,
+        pictures: widget.pictures,
+      ),
     );
   }
 
@@ -48,7 +53,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
     final action = await chooseAppMenu<String>(
       context,
       label: group.name,
-      items: const [
+      items: [
         AppMenuItem(
           value: 'members',
           label: '编辑成员',
@@ -57,7 +62,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
         AppMenuItem(value: 'rename', label: '重命名', icon: FLucideIcons.pencil),
         AppMenuItem(
           value: 'dissolve',
-          label: '解散影片组',
+          label: widget.pictures ? '解散图片组' : '解散影片组',
           icon: FLucideIcons.layers,
           destructive: true,
         ),
@@ -72,7 +77,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
       final name = await _groupName(group.name);
       if (!mounted || name == null || owner != account) return;
       final latest = repository
-          .groupsFor(account)
+          .groupsFor(account, pictures: widget.pictures)
           .where((g) => g.id == group.id)
           .firstOrNull;
       if (latest != null) {
@@ -82,6 +87,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
             name,
             latest.files,
             id: group.id,
+            pictures: widget.pictures,
           ),
         );
       }
@@ -91,15 +97,23 @@ extension _FilmGroupActions on _LocalMediaPageState {
         await confirm(
           context,
           '解散「${group.name}」？',
-          '成员回到影片列表，原文件和影片资料保留。',
+          widget.pictures ? '图片回到未分组，原文件保留。' : '成员回到影片列表，原文件和影片资料保留。',
           action: '解散',
         )) {
       if (!mounted || owner != account) return;
-      await _run(() => repository.dissolveFilmGroup(account, group.id));
+      await _run(
+        () => repository.dissolveFilmGroup(
+          account,
+          group.id,
+          pictures: widget.pictures,
+        ),
+      );
       if (mounted &&
           widget.groupId != null &&
           owner == account &&
-          !repository.groupsFor(account).any((g) => g.id == group.id)) {
+          !repository
+              .groupsFor(account, pictures: widget.pictures)
+              .any((g) => g.id == group.id)) {
         Navigator.pop(context);
       }
     }

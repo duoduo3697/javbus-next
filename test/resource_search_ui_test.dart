@@ -28,6 +28,9 @@ void main() {
       expect(search.calls, isEmpty);
       await reachResources(tester, settle: false);
       expect(search.calls, isEmpty);
+      expect(find.bySemanticsLabel('正在加载资源'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byTooltip('重新加载资源'), findsNothing);
       original.complete([]);
       await tester.pumpAndSettle();
       expect(search.calls.map((r) => r.$1).toSet().length, 5);
@@ -38,6 +41,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(search.calls.length, before);
       expect(repo.calls, 1);
+      final retry = find.byTooltip('重新加载资源');
+      await tester.ensureVisible(retry);
+      await tester.pumpAndSettle();
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(repo.calls, 2);
+      expect(search.calls.length, before * 2);
     },
   );
   testWidgets('primary failure never triggers search', (tester) async {
@@ -47,7 +57,7 @@ void main() {
     await mount(tester, repo, search: search);
     await reachResources(tester);
     expect(search.calls, isEmpty);
-    expect(find.text('资源加载失败，可下拉重试'), findsOneWidget);
+    expect(find.text('资源加载失败'), findsOneWidget);
   });
   testWidgets('primary results and locally empty filter never trigger search', (
     tester,
@@ -63,6 +73,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '字幕'));
     await tester.pumpAndSettle();
     expect(find.text('没有符合条件的资源'), findsOneWidget);
+    expect(find.byTooltip('重新加载资源'), findsNothing);
     expect(search.calls, isEmpty);
   });
   testWidgets('replacing movie ignores old empty completion', (tester) async {
@@ -140,7 +151,7 @@ void main() {
     },
   );
   testWidgets(
-    'downward drag retries only failed reads and preserves loaded rows',
+    'header button retries only failed reads and preserves loaded rows',
     (tester) async {
       var fail = true;
       final repo = ResourceRepository()..respond = () async => [];
@@ -159,6 +170,12 @@ void main() {
       expect(before, 5);
       fail = false;
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 150));
+      await tester.pumpAndSettle();
+      expect(search.calls.length, before);
+      final retry = find.byTooltip('重新加载资源');
+      await tester.ensureVisible(retry);
+      await tester.pumpAndSettle();
+      await tester.tap(retry);
       await tester.pumpAndSettle();
       expect(search.calls.length, before + 1);
       expect(search.calls.last.$1, ResourceSite.kitty);
@@ -195,7 +212,7 @@ void main() {
             scale: 1.6,
           );
           await reachResources(tester);
-          await tester.scrollUntilVisible(find.text('部分资源加载失败，可下拉重试'), 200);
+          await tester.scrollUntilVisible(find.text('部分资源加载失败'), 200);
           expect(find.textContaining('个来源'), findsNothing);
           expect(find.text('继续查找'), findsNothing);
           expect(find.text('扩大搜索'), findsNothing);

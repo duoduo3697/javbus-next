@@ -84,7 +84,7 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
         shizukuFiles.values.forEach { runCatching { it.close() } }
         shizukuFiles.clear()
     }
-    private val extensions = setOf("mp4", "mkv", "avi", "mov", "m4v", "wmv", "ts", "m2ts", "webm")
+    private val extensions = LocalMediaPaths.MEDIA_EXTENSIONS
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "getSystemVolume", "setSystemVolume" -> {
@@ -190,6 +190,9 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
                                 mapOf("uri" to uri.toString(), "lease" to "")
                             }
                         }
+                        "imageThumbnail", "imagePreview" -> picture(
+                            call.arguments as Map<*, *>, if (call.method == "imageThumbnail") 512 else 2560
+                        )
                         "thumbnail" -> {
                             val args = call.arguments as Map<*, *>
                             val descriptor = if ((args["directory"] as String).startsWith(ShizukuMediaClient.PREFIX))
@@ -244,6 +247,51 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
     private fun tree(value: String): Uri = Uri.parse(value).also {
         require(it.scheme == "content" && DocumentsContract.isTreeUri(it))
     }
+    // Open each pass separately: a SAF provider can return a non-seekable pipe.
+    private fun picture(args: Map<*, *>, limit: Int): ByteArray {
+        val directory = args["directory"] as String
+        val path = args["file"] as String
+        fun stream(): java.io.InputStream =
+            if (directory.startsWith(ShizukuMediaClient.PREFIX))
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(shizuku.open(directory, path))
+            else context.contentResolver.openInputStream(file(args)) ?: error("图片不可读")
+        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        stream().use { android.graphics.BitmapFactory.decodeStream(it, null, options) }
+        require(options.outWidth > 0 && options.outHeight > 0)
+        val largest = maxOf(options.outWidth, options.outHeight)
+        while (largest / options.inSampleSize.coerceAtLeast(1) > limit) {
+            options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+        }
+        options.inJustDecodeBounds = false
+        val bitmap = stream().use { android.graphics.BitmapFactory.decodeStream(it, null, options) }
+            ?: error("图片解码失败")
+        try {
+            val orientation = runCatching {
+                stream().use { android.media.ExifInterface(it).getAttributeInt("Orientation", 1) }
+            }.getOrDefault(1)
+            val matrix = android.graphics.Matrix()
+            when (orientation) {
+                3, 4 -> matrix.setRotate(180f)
+                5, 6 -> matrix.setRotate(90f)
+                7, 8 -> matrix.setRotate(270f)
+            }
+            if (orientation in listOf(2, 4, 5, 7)) matrix.postScale(-1f, 1f)
+            val oriented = android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            try {
+                return java.io.ByteArrayOutputStream().use { output ->
+                    val format = if (oriented.hasAlpha()) android.graphics.Bitmap.CompressFormat.PNG
+                        else android.graphics.Bitmap.CompressFormat.JPEG
+                    check(oriented.compress(format, 90, output))
+                    output.toByteArray()
+                }
+            } finally {
+                if (oriented !== bitmap) oriented.recycle()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private fun file(args: Map<*, *>): Uri {
         val root = tree(args["directory"] as String)
         val uri = Uri.parse(args["file"] as String)

@@ -7,13 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/filter_panel.dart';
 
-enum LocalFilmScope { matched, regular, fc2, pending }
+enum LocalFilmScope { matched, regular, fc2, pending, pictures }
 
 const _labels = {
-  LocalFilmScope.matched: '已匹配',
+  LocalFilmScope.matched: '已匹配影片',
   LocalFilmScope.regular: '有码',
   LocalFilmScope.fc2: 'FC2',
-  LocalFilmScope.pending: '未匹配',
+  LocalFilmScope.pending: '未匹配影片',
+  LocalFilmScope.pictures: '图片',
 };
 
 /// Keeps the user's choice across tab changes and hides expanded categories
@@ -39,13 +40,15 @@ class LocalFilmFilter extends ChangeNotifier {
   int _last;
   late LocalFilmScope _scope;
   bool get _expanded => expanded?.call() == true;
-  LocalFilmScope get scope => _scope == LocalFilmScope.pending
+  LocalFilmScope get scope =>
+      _scope == LocalFilmScope.pending || _scope == LocalFilmScope.pictures
       ? _scope
       : !_expanded
       ? LocalFilmScope.matched
       : _scope == LocalFilmScope.matched
       ? LocalFilmScope.regular
       : _scope;
+  bool get pictures => scope == LocalFilmScope.pictures;
   bool get pending => scope == LocalFilmScope.pending;
   MovieSource? get source => switch (scope) {
     LocalFilmScope.regular => MovieSource.regular,
@@ -57,7 +60,7 @@ class LocalFilmFilter extends ChangeNotifier {
     child: const Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('影片'),
+        Text('本地'),
         SizedBox(width: 4),
         Icon(FLucideIcons.chevronDown, size: 14),
       ],
@@ -92,7 +95,7 @@ class LocalFilmFilter extends ChangeNotifier {
     if (context == null) return;
     final choice = await chooseFilterOption<LocalFilmScope>(
       context,
-      title: '影片',
+      title: '本地',
       value: scope,
       options: [
         for (final value
@@ -104,6 +107,7 @@ class LocalFilmFilter extends ChangeNotifier {
                   ]
                 : [LocalFilmScope.matched, LocalFilmScope.pending])
           (value, _labels[value]!),
+        (LocalFilmScope.pictures, _labels[LocalFilmScope.pictures]!),
       ],
     );
     if (context.mounted && tabs.index == index && choice != null) {

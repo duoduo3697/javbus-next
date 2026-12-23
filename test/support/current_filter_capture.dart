@@ -423,16 +423,15 @@ class _CurrentHostState extends State<CurrentHost>
     }
     final labels = <String, String>{
       'bus': '筛选影片',
+      'bus-works': '筛选影片',
+      'db-legacy': '筛选影片',
       'fc2': '筛选FC2',
       'actors': '切换演员浏览方式',
     };
-    if (id == 'bus-works' || id == 'reader' || id == 'resources') return;
+    if (id == 'reader' || id == 'resources') return;
     if (id == 'search-source') return;
-    if (id == 'search-type' || id == 'search-range' || id == 'db-legacy') {
-      final label = switch (id) {
-        'search-type' || 'search-range' => '筛选影片',
-        _ => '影片资源范围',
-      };
+    if (id == 'search-type' || id == 'search-range') {
+      const label = '筛选影片';
       final opened = pressProduction(
         context,
         (w) => w is Tooltip && w.message == label,
@@ -452,6 +451,7 @@ class _CurrentHostState extends State<CurrentHost>
               ((id.contains('genre') ||
                       id.contains('actor') ||
                       id == 'db-maker' ||
+                      id == 'fc2-maker' ||
                       id == 'db-series') &&
                   w.tooltip == '筛选影片')),
     );
@@ -472,9 +472,13 @@ class _CurrentHostState extends State<CurrentHost>
         title: '剧情',
       );
     }
-    if (id == 'db-maker' || id == 'db-series') {
-      return GenreMoviesPage(
-        filter: 'javdb:${id == 'db-maker' ? 'maker' : 'series'}:sample:0',
+    if (id == 'db-maker' || id == 'fc2-maker' || id == 'db-series') {
+      return MovieCollectionPage(
+        filter: switch (id) {
+          'fc2-maker' => 'javdb:maker:sample:3',
+          'db-maker' => 'javdb:maker:sample:0',
+          _ => 'javdb:series:sample:0',
+        },
         title: '样例作品',
       );
     }
@@ -482,7 +486,7 @@ class _CurrentHostState extends State<CurrentHost>
       return MovieCollectionPage(
         filter: id == 'bus-works'
             ? 'javbus:studio:sample'
-            : 'javdb:maker:sample:3',
+            : 'javdb:series:sample:3',
         title: '样例作品',
       );
     }

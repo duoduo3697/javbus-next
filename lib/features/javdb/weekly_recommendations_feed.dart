@@ -8,6 +8,7 @@ import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_feedback.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/filter_summary.dart';
+import '../../shared/widgets/pull_refresh.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import 'supplement_catalog.dart';
 import 'weekly_recommendations.dart';
@@ -75,7 +76,7 @@ class _WeeklyRecommendationsFeedState
               partial: data != null,
             ),
             onLogin: () => context.push('/me/supplement'),
-            child: RefreshIndicator(
+            child: PullRefresh(
               onRefresh: controller.refresh,
               child: CustomScrollView(
                 key: PageStorageKey(('weekly-recommendations', widget.key)),
@@ -102,9 +103,7 @@ class _WeeklyRecommendationsFeedState
                             ? const SizedBox(
                                 width: 22,
                                 height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
+                                child: ListProgress(strokeWidth: 2),
                               )
                             : controller.error != null
                             ? const SizedBox.shrink()

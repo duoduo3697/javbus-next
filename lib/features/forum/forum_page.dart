@@ -1,24 +1,24 @@
-import '../../shared/widgets/app_feedback.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../shared/data/catalog.dart';
 import '../../shared/data/cache_snapshots.dart';
+import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/state/feed_controller.dart';
+import '../../shared/widgets/app_feedback.dart';
 import '../../shared/widgets/content_widgets.dart';
-import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/filter_summary.dart';
-import 'forum_preferences.dart';
+import '../../shared/widgets/pull_refresh.dart';
+import '../../shared/widgets/scroll_to_top.dart';
+import '../profile/profile_repository.dart';
 import 'forum_filter_sheet.dart';
 import 'forum_panes.dart';
-import 'post_reader.dart';
+import 'forum_preferences.dart';
 import 'post_magnet_sheet.dart';
-import '../profile/profile_repository.dart';
+import 'post_reader.dart';
 
 class ForumPage extends ConsumerStatefulWidget {
   const ForumPage({super.key});
@@ -483,7 +483,7 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
           failedPage: feed.failedPagination,
           loading: feed.loading,
           onRetry: feed.retry,
-          child: RefreshIndicator(
+          child: PullRefresh(
             onRefresh: _refresh,
             child: CustomScrollView(
               key: ValueKey('forum-scroll-${widget.board.id}'),
@@ -612,7 +612,7 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
                           ? const SizedBox(
                               width: 22,
                               height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: ListProgress(strokeWidth: 2),
                             )
                           : feed.error != null
                           ? const SizedBox.shrink()

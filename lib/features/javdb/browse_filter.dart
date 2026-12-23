@@ -64,6 +64,8 @@ class BrowseFilter {
           BrowseSort.score,
           BrowseSort.hit,
         ]
+      : entity?.kind == 'maker'
+      ? [BrowseSort.release, BrowseSort.oldest, BrowseSort.score]
       : entity?.kind == 'series'
       ? [BrowseSort.release, BrowseSort.score]
       : [BrowseSort.release];
@@ -161,18 +163,13 @@ class BrowseFilter {
     );
     if (flags.any((f) => !candidate.allowedFlags.contains(f)) ||
         !candidate.allowedSorts.contains(sort) ||
-        (entity != null && (zone != 0 || year != null || month != null))) {
+        (entity != null &&
+            ((zone == 3 && entity.kind != 'maker') ||
+                year != null ||
+                month != null))) {
       throw const FormatException('Unsupported browse conditions');
     }
-    return BrowseFilter(
-      entity: entity,
-      zone: zone,
-      flags: flags,
-      tags: tags,
-      year: year,
-      month: month,
-      sort: sort,
-    );
+    return candidate;
   }
 }
 

@@ -12,7 +12,7 @@ class ShizukuMediaService : IShizukuMediaService.Stub() {
     private lateinit var paths: LocalMediaPaths
     private var storage: String? = null
     private val roots = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val extensions = setOf("mp4", "mkv", "avi", "mov", "m4v", "wmv", "ts", "m2ts", "webm")
+    private val extensions = LocalMediaPaths.MEDIA_EXTENSIONS
 
     override fun destroy() { kotlin.system.exitProcess(0) }
     @Synchronized override fun initialize(path: String) {

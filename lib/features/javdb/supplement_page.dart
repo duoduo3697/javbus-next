@@ -4,8 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/content_widgets.dart';
-import '../profile/profile_widgets.dart';
+import '../auth/captcha_field.dart';
 import '../auth/login_decoration.dart';
+import '../profile/profile_widgets.dart';
 import 'javdb_models.dart';
 import 'supplement_state.dart';
 
@@ -57,7 +58,8 @@ class _SupplementPageState extends ConsumerState<SupplementPage> {
   }
 
   Future<void> login() async {
-    if (challenge == null ||
+    if (imageFailed ||
+        challenge == null ||
         submitting ||
         loading ||
         !form.currentState!.validate()) {
@@ -256,83 +258,15 @@ class _SupplementPageState extends ConsumerState<SupplementPage> {
                             v == null || v.isEmpty ? '请输入密码' : null,
                       ),
                       const SizedBox(height: 20),
-                      LayoutBuilder(
-                        builder: (context, bounds) {
-                          final image = Semantics(
-                            label: '验证码图片，点击刷新',
-                            button: true,
-                            child: InkWell(
-                              onTap: loading || submitting ? null : load,
-                              child: SizedBox(
-                                width: 128,
-                                height: 56,
-                                child: loading
-                                    ? const Center(
-                                        child: SizedBox.square(
-                                          dimension: 22,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                      )
-                                    : challenge == null || imageFailed
-                                    ? const Center(child: Text('点击重试'))
-                                    : Image.memory(
-                                        challenge!.image,
-                                        fit: BoxFit.contain,
-                                        gaplessPlayback: true,
-                                        errorBuilder: (_, _, _) {
-                                          WidgetsBinding.instance
-                                              .addPostFrameCallback((_) {
-                                                if (mounted && !imageFailed) {
-                                                  setState(
-                                                    () => imageFailed = true,
-                                                  );
-                                                }
-                                              });
-                                          return const Center(
-                                            child: Text('点击重试'),
-                                          );
-                                        },
-                                      ),
-                              ),
-                            ),
-                          );
-                          final input = TextFormField(
-                            controller: answer,
-                            enabled: !submitting,
-                            textInputAction: TextInputAction.done,
-                            onFieldSubmitted: (_) => login(),
-                            decoration: decoration('验证码'),
-                            validator: (v) =>
-                                v == null || v.trim().isEmpty ? '请输入验证码' : null,
-                          );
-                          return bounds.maxWidth < 330 ||
-                                  MediaQuery.textScalerOf(context).scale(14) >
-                                      18
-                              ? Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    input,
-                                    const SizedBox(height: 12),
-                                    image,
-                                  ],
-                                )
-                              : Row(
-                                  children: [
-                                    Expanded(child: input),
-                                    const SizedBox(width: 12),
-                                    image,
-                                  ],
-                                );
-                        },
-                      ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: loading || submitting ? null : load,
-                          child: const Text('看不清，换一张'),
-                        ),
+                      CaptchaField(
+                        captcha: answer,
+                        image: challenge?.image,
+                        loading: loading,
+                        submitting: submitting,
+                        captchaFailed: imageFailed,
+                        reload: load,
+                        submit: login,
+                        imageFailed: () => setState(() => imageFailed = true),
                       ),
                       if (error case final message?)
                         Padding(

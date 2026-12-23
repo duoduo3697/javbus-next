@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/site_links.dart';
 import '../../shared/widgets/content_tag.dart';
+import '../../shared/widgets/pull_refresh.dart';
 import 'profile_widgets.dart';
 import 'settings_components.dart';
 
@@ -55,7 +56,7 @@ class _SiteLinksPageState extends ConsumerState<SiteLinksPage> {
       maxWidth: 680,
       child: ListenableBuilder(
         listenable: links,
-        builder: (context, _) => RefreshIndicator(
+        builder: (context, _) => PullRefresh(
           onRefresh: () => run(() async {
             await links.refresh();
           }),
@@ -78,7 +79,7 @@ class _SiteLinksPageState extends ConsumerState<SiteLinksPage> {
               if (busy)
                 const Padding(
                   padding: EdgeInsets.only(top: 16),
-                  child: LinearProgressIndicator(),
+                  child: ListProgress.linear(),
                 ),
               if (error != null)
                 Padding(

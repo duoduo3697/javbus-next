@@ -2,9 +2,10 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/movie_sources.dart';
-import '../../shared/widgets/content_widgets.dart';
-import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/pull_refresh.dart';
+import '../../shared/widgets/scroll_to_top.dart';
 import 'movie_search_controller.dart';
 
 class MovieSearchResults extends StatelessWidget {
@@ -30,7 +31,7 @@ class MovieSearchResults extends StatelessWidget {
               failedPage: search.failedPagination,
               loading: search.loading,
               onRetry: search.retryPagination,
-              child: RefreshIndicator(
+              child: PullRefresh(
                 onRefresh: search.pullRefresh,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (n) {
@@ -70,9 +71,7 @@ class MovieSearchResults extends StatelessWidget {
                                   child: SizedBox(
                                     width: 22,
                                     height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
+                                    child: ListProgress(strokeWidth: 2),
                                   ),
                                 ),
                               if (!search.loading &&

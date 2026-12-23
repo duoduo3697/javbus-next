@@ -1,11 +1,11 @@
 import '../../shared/widgets/app_feedback.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
+import 'movie_works_app_bar.dart';
 import '../../shared/state/app_state.dart';
 import 'genre_picker.dart';
 import '../../shared/widgets/filter_panel.dart';
@@ -22,6 +22,14 @@ class GenreMoviesPage extends ConsumerStatefulWidget {
   const GenreMoviesPage({super.key, required this.filter, this.title});
   final String filter;
   final String? title;
+
+  // FC2 detail links usually omit the zone. Older links may include it.
+  static int? worksZone(List<String> parts) => switch (parts) {
+    ['javdb', 'maker' || 'series', _, '0'] => 0,
+    ['javdb', 'maker', _] || ['javdb', 'maker', _, '3'] => 3,
+    _ => null,
+  };
+
   @override
   ConsumerState<GenreMoviesPage> createState() => _GenreMoviesPageState();
 }
@@ -50,17 +58,15 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
     ticket = null;
     try {
       final parts = widget.filter.split(':');
-      if (parts.length == 4 &&
-          parts[0] == 'javdb' &&
-          parts[3] == '0' &&
-          const ['maker', 'series'].contains(parts[1])) {
+      final zone = GenreMoviesPage.worksZone(parts);
+      if (zone != null) {
         final entity = BrowseEntity.parse({
           'kind': parts[1],
           'id': parts[2],
           'name': widget.title ?? '作品',
         });
-        selection = GenreSelection(scope: 'db:0', tags: const {});
-        dbFilter = BrowseFilter(zone: 0, entity: entity);
+        selection = GenreSelection(scope: 'db:$zone', tags: const {});
+        dbFilter = BrowseFilter(zone: zone, entity: entity);
       } else {
         selection = GenreSelection.entry(widget.filter, widget.title);
         if (selection!.isDb) {
@@ -167,30 +173,9 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
             ticket == sessionTicket() &&
             (!s.isDb || ref.read(supplementSessionProvider)?.available == true);
         return Scaffold(
-          appBar: AppBar(
-            leading: SizedBox.square(
-              dimension: 48,
-              child: BackButton(
-                onPressed: () {
-                  if (context.canPop()) {
-                    context.pop();
-                  } else {
-                    context.go('/');
-                  }
-                },
-              ),
-            ),
-            actions: [
-              if (s != null)
-                SizedBox.square(
-                  dimension: 48,
-                  child: IconButton(
-                    tooltip: '筛选影片',
-                    onPressed: edit,
-                    icon: const Icon(FLucideIcons.slidersHorizontal),
-                  ),
-                ),
-            ],
+          appBar: movieWorksAppBar(
+            context,
+            onFilter: s == null ? null : edit,
             title: Text(
               dbFilter?.entity?.name ??
                   '分类影片${s == null ? '' : ' · ${s.source}'}',

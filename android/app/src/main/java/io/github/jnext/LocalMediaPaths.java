@@ -5,6 +5,12 @@ import java.io.IOException;
 
 /** Canonical paths are checked again in the privileged process for every operation. */
 public final class LocalMediaPaths {
+    public static final java.util.Set<String> MEDIA_EXTENSIONS = java.util.Collections.unmodifiableSet(
+        new java.util.HashSet<>(java.util.Arrays.asList(
+            "mp4", "mkv", "avi", "mov", "m4v", "wmv", "ts", "m2ts", "webm",
+            "jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif"
+        ))
+    );
     private final File storage;
 
     public LocalMediaPaths(String storage) throws IOException {

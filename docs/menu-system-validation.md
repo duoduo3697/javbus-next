@@ -1,5 +1,22 @@
 # 通用菜单验证
 
+## 30 类面板（2026-12-23）
+
+按用途统计，覆盖 10 类筛选、17 类操作菜单、写回复、帖子链接和收藏记录。以下摘录来自 [UI 规范](ui-guidelines.md)。设备证据来自 Android 17 API 37 模拟器，普通入口 0.1.110+111 的 arm64-v8a 调试构建。安装前、覆盖安装后和恢复普通包后均刷新账号详情并只读进入编辑资料。仅现场查看画面，未保存账号截图。
+
+| 规范原文及行号 | 实现 | 自动化证据 | 设备观察与边界 |
+| --- | --- | --- | --- |
+| 9、13「兼容作品页已有的范围选择和本地影片使用同款短面板，点击立即生效」 | [FilterPanel](../lib/shared/widgets/filter_panel.dart) | [筛选契约](../test/filter_presentation_contract_test.dart) | 手机「本地」显示有码、FC2、未匹配影片、图片，检查关闭。选择生效由自动化覆盖 |
+| 11、21、23「只保留一个滚动内容区和一组重置／应用」「默认没有摘要、占位高度和“全部影片”横栏」 | [筛选](../lib/shared/widgets/filter_panel.dart)与[摘要](../lib/shared/widgets/filter_summary.dart) | [生产页筛选契约](../test/filter_presentation_contract_test.dart)、[论坛](../test/forum_list_filters_test.dart) | 手机论坛讨论筛选只有一组操作。模拟平板横屏 FC2 筛选居中，资源和排序并排，分类搜索单独一行。软键盘弹出后搜索框和底部操作可见。默认占位及重置语义由自动化覆盖 |
+| 384「关闭按钮触点 48dp」「允许拖动的面板显示 36×4dp 短条」 | [AppPanelHeader 与 AppPanelFooter](../lib/shared/widgets/app_panel.dart) | [菜单](../test/app_menu_test.dart)、[筛选](../test/filter_presentation_contract_test.dart) | 手机浅色发帖板块、本地、讨论筛选均显示短条，关闭区域 126×126px（420dpi）。写回复没有短条 |
+| 386「操作菜单行高至少 52dp」「操作菜单仍靠近触发位置」 | [操作菜单](../lib/shared/widgets/app_menu.dart) | [长标题、滚动、选择与关闭](../test/app_menu_test.dart) | 手机发帖板块行高 136 至 137px。模拟平板发帖菜单宽 720px（320dpi），旋转后仍靠近入口。未逐个打开 17 类菜单 |
+| 388「关闭与系统返回都走原草稿流程」「两者间距不超过 16dp」 | [写回复](../lib/features/forum/forum_editor.dart) | [编辑与草稿](../test/forum_write_flow_test.dart) | 手机真实帖子进入写回复，键盘上方显示图片和发布操作，关闭回到原帖。未输入、未发布。输入与发布间距按原测试上限收紧 |
+| 388「保留复制、打开、收藏及取消确认行为」 | [帖子链接](../lib/features/forum/post_magnet_sheet.dart)、[收藏记录](../lib/features/profile/favorites_page.dart) | [链接](../test/download_links_ui_test.dart)、[收藏](../test/discovery_ui_test.dart) | 手机查看「已加载链接 · 0」并关闭。非空链接和合并收藏记录仅自动化覆盖，未操作真实收藏 |
+
+手机 1080×2400、420dpi，浅色竖屏 1.0 倍字体、深色竖屏及深色横屏放大字体。模拟平板 1600×2560、320dpi，深色横竖屏 1.3 倍字体。未覆盖全部布局和主题组合、实体设备及 iOS。格式检查、静态分析、92 项定向测试通过，全量 1210 项通过，3 项跳过。已保留数据恢复原包并核对版本、签名与 SHA-256，恢复显示设置。
+
+## 早期记录
+
 2026-12-06，源码版本 `0.1.24+25`。按维护者确认的原型，沿用现有 Forui 主题、红色强调和导航，统一现有菜单；不新增业务或依赖。
 
 ## 实现与交互

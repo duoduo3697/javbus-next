@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +16,6 @@ import 'package:jnext/features/profile/my_content_repository.dart';
 import 'package:jnext/features/profile/javbus_my_content_repository.dart';
 import 'package:jnext/shared/data/forum_models.dart';
 import 'package:jnext/shared/state/app_state.dart';
-import 'package:jnext/shared/widgets/content_widgets.dart';
 
 import 'support.dart';
 import 'my_content_test.dart';
@@ -25,6 +25,7 @@ Future<void> mount(
   MyContentFixture f,
   MemoryStore store,
   Size size, {
+  MyContentRepository? repository,
   String route = '/me/content',
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -41,7 +42,7 @@ Future<void> mount(
         localStoreProvider.overrideWithValue(store),
         authRepositoryProvider.overrideWithValue(f.auth),
         myContentRepositoryProvider.overrideWithValue(
-          JavbusMyContentRepository(f.auth),
+          repository ?? JavbusMyContentRepository(f.auth),
         ),
         forumReadRepositoryProvider.overrideWithValue(forum),
         catalogProvider.overrideWithValue(
@@ -54,7 +55,45 @@ Future<void> mount(
   await tester.pumpAndSettle();
 }
 
+class DelayedContent implements MyContentRepository {
+  final pending = Completer<MyContentPageData>();
+  int requests = 0;
+  @override
+  Future<MyContentPageData> fetch(MyContentKind kind, {Uri? next}) async {
+    if (++requests == 1) return const MyContentPageData([]);
+    return pending.future;
+  }
+}
+
 void main() {
+  testWidgets(
+    'pulling an empty personal list displays only the refresh progress',
+    (tester) async {
+      final f = MyContentFixture();
+      await f.initialize();
+      addTearDown(f.close);
+      final repository = DelayedContent();
+      await mount(
+        tester,
+        f,
+        MemoryStore(),
+        const Size(390, 844),
+        repository: repository,
+      );
+      expect(find.text('还没有主题'), findsOneWidget);
+      await tester.drag(find.byType(ListView).last, const Offset(0, 520));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(repository.requests, 2);
+      expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      repository.pending.complete(const MyContentPageData([]));
+      await tester.pumpAndSettle();
+      expect(find.text('还没有主题'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'empty personal content is visible above navigation on a short screen',
     (tester) async {
@@ -77,21 +116,21 @@ void main() {
         await f.initialize();
         addTearDown(f.close);
         await mount(tester, f, MemoryStore(), size, route: '/me');
-        final films = find.widgetWithText(Tab, '影片');
+        final films = find.widgetWithText(Tab, '本地');
         await tester.tap(films);
         await tester.pumpAndSettle();
-        expect(find.text('已匹配 · 0 部影片'), findsOneWidget);
-        expect(find.text('未匹配'), findsNothing);
+        expect(find.text('已匹配影片 · 0 部影片'), findsOneWidget);
+        expect(find.text('未匹配影片'), findsNothing);
         await tester.tap(films);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('未匹配'));
+        await tester.tap(find.text('未匹配影片'));
         await tester.pumpAndSettle();
-        expect(find.text('未匹配 · 0 个文件'), findsOneWidget);
+        expect(find.text('未匹配影片 · 0 个文件'), findsOneWidget);
         await tester.tap(find.widgetWithText(Tab, '回复'));
         await tester.pumpAndSettle();
         await tester.tap(films);
         await tester.pumpAndSettle();
-        expect(find.text('未匹配 · 0 个文件'), findsOneWidget);
+        expect(find.text('未匹配影片 · 0 个文件'), findsOneWidget);
         await tester.tap(find.text('目录管理'));
         await tester.pumpAndSettle();
         expect(find.byTooltip('添加目录'), findsOneWidget);
@@ -166,11 +205,28 @@ void main() {
         final store = MemoryStore();
         await mount(tester, f, store, size);
         expect(find.text('虚构原帖 101'), findsOneWidget);
-        expect(find.byType(PostTile), findsOneWidget);
+        expect(
+          find
+              .ancestor(
+                of: find.text('虚构原帖 101'),
+                matching: find.byType(InkWell),
+              )
+              .first,
+          findsOneWidget,
+        );
         expect(find.text('网站建议'), findsOneWidget);
         expect(find.text('2026-01-01 10:00'), findsOneWidget);
         expect(
-          tester.getSize(find.byType(PostTile)).width,
+          tester
+              .getSize(
+                find
+                    .ancestor(
+                      of: find.text('虚构原帖 101'),
+                      matching: find.byType(InkWell),
+                    )
+                    .first,
+              )
+              .width,
           lessThanOrEqualTo(760),
         );
         await tester.tap(find.text('回复'));

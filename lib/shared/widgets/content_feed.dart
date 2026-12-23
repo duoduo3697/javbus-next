@@ -150,7 +150,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
             failedPage: feed.failedPagination,
             loading: feed.loading,
             onRetry: feed.retry,
-            child: RefreshIndicator(
+            child: PullRefresh(
               onRefresh: () async {
                 await Future.wait([
                   feed.error != null ? feed.retry() : feed.refresh(),
@@ -212,9 +212,7 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
                               ? const SizedBox(
                                   width: 22,
                                   height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
+                                  child: ListProgress(strokeWidth: 2),
                                 )
                               : feed.error != null
                               ? const SizedBox.shrink()

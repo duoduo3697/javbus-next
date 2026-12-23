@@ -5,10 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/filter_panel.dart';
 import '../../shared/widgets/filter_summary.dart';
-import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/movie_cards.dart';
+import '../../shared/widgets/pull_refresh.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import 'actor_browse.dart';
 import 'supplement_catalog.dart';
@@ -327,7 +328,7 @@ class _ActorBrowsePanelState extends ConsumerState<ActorBrowsePanel> {
         error: controller.error,
         revision: controller.revision,
         child: ScrollToTop(
-          child: RefreshIndicator(
+          child: PullRefresh(
             onRefresh: controller.refresh,
             child: CustomScrollView(
               key: PageStorageKey('actors-${widget.mode.name}'),
@@ -350,9 +351,7 @@ class _ActorBrowsePanelState extends ConsumerState<ActorBrowsePanel> {
                   const SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.all(32),
-                      child: Center(
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
+                      child: Center(child: ListProgress(strokeWidth: 2)),
                     ),
                   )
                 else if (controller.error == null &&

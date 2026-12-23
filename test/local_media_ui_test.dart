@@ -89,33 +89,33 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('影片'));
+      await tester.tap(find.text('本地'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('影片'));
+      await tester.tap(find.text('本地'));
       await tester.pumpAndSettle();
       expect(filter.source, MovieSource.regular);
       expect(find.text('动漫'), findsNothing);
-      for (final label in ['有码', 'FC2', '未匹配']) {
+      for (final label in ['有码', 'FC2', '未匹配影片']) {
         expect(find.text(label), findsOneWidget);
       }
-      expect(find.text('已匹配'), findsNothing);
+      expect(find.text('已匹配影片'), findsNothing);
       await tester.tap(find.text('FC2'));
       await tester.pumpAndSettle();
       expect(filter.source, MovieSource.fc2);
       await tester.tap(find.text('其他'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('影片'));
+      await tester.tap(find.text('本地'));
       await tester.pumpAndSettle();
       expect(filter.source, MovieSource.fc2);
       expect(prefs.getString('localFilms.scope'), 'fc2');
       expanded = false;
       expect(filter.source, isNull);
-      await tester.tap(find.text('影片'));
+      await tester.tap(find.text('本地'));
       await tester.pumpAndSettle();
-      expect(find.text('已匹配'), findsOneWidget);
-      expect(find.text('未匹配'), findsOneWidget);
+      expect(find.text('已匹配影片'), findsOneWidget);
+      expect(find.text('未匹配影片'), findsOneWidget);
       expect(find.text('FC2'), findsNothing);
-      await tester.tap(find.text('未匹配'));
+      await tester.tap(find.text('未匹配影片'));
       await tester.pumpAndSettle();
       expect(filter.pending, isTrue);
       expanded = true;
@@ -215,7 +215,7 @@ void main() {
           expect(find.text('部分影片分类待确认，扫描匹配后更新'), findsOneWidget);
           await mount(MovieSource.fc2, expanded: false);
           // Scrolling viewport may build only a subset; total remains all four.
-          expect(find.text('已匹配 · 3 部影片'), findsOneWidget);
+          expect(find.text('已匹配影片 · 3 部影片'), findsOneWidget);
           expect(
             media.videos.where((v) => v.bindings.isNotEmpty),
             hasLength(4),
@@ -385,7 +385,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(MovieCard), findsOneWidget);
-          expect(find.text('未匹配 · 1 个文件'), findsOneWidget);
+          expect(find.text('未匹配影片 · 1 个文件'), findsOneWidget);
           expect(
             tester.getSize(find.byType(CustomScrollView).first).width,
             size.width,
@@ -561,7 +561,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(MovieCard), findsOneWidget);
-    expect(find.text('已匹配 · 1 部影片'), findsOneWidget);
+    expect(find.text('已匹配影片 · 1 部影片'), findsOneWidget);
     expect(find.text(movie.title), findsOneWidget);
     await tester.tap(find.text(movie.title));
     await tester.pumpAndSettle();

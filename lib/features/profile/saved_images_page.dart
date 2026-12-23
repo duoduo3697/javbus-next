@@ -9,6 +9,7 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/card_affordances.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/pull_refresh.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_images.dart';
 import '../forum/forum_time.dart';
@@ -70,7 +71,7 @@ class SavedImagesPage extends ConsumerWidget {
     final owner = ref.watch(profileProvider).asData?.value.owner;
     if (owner == null) return const Center(child: CircularProgressIndicator());
     final saved = ref.watch(savedImagesProvider(owner));
-    final groups = _imageGroups(saved.asData?.value ?? []);
+    final groups = _imageGroups(saved.value ?? []);
     Future<void> actions(List<SavedPostImage> images) async {
       final post = images.first.post;
       final selected = await chooseAppMenu<String>(
@@ -121,7 +122,7 @@ class SavedImagesPage extends ConsumerWidget {
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
-            child: RefreshIndicator(
+            child: PullRefresh(
               onRefresh: () async {
                 ref.invalidate(savedImagesProvider(owner));
                 await ref.read(savedImagesProvider(owner).future);
@@ -130,9 +131,9 @@ class SavedImagesPage extends ConsumerWidget {
                 key: PageStorageKey('saved-images-$owner'),
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
-                  if (saved.isLoading)
+                  if (saved.isLoading && !saved.hasValue)
                     const SliverFillRemaining(
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(child: ListProgress()),
                     )
                   else if (saved.hasError)
                     SliverFillRemaining(
@@ -504,7 +505,7 @@ class _SavedImageSelectionPageState
                   Expanded(
                     child: CustomScrollView(
                       slivers: [
-                        if (saved.isLoading && !saved.hasValue)
+                        if (saved.isLoading)
                           const SliverFillRemaining(
                             child: Center(child: CircularProgressIndicator()),
                           )

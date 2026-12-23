@@ -5,6 +5,8 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'captcha_field.dart';
+
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/data/catalog.dart';
 import '../profile/profile_widgets.dart';
@@ -127,12 +129,6 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
     }
   }
 
-  void imageFailed() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !captchaFailed) setState(() => captchaFailed = true);
-    });
-  }
-
   @override
   void dispose() {
     auth.cancelLogin();
@@ -154,83 +150,6 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
       const SizedBox(height: 8),
       Semantics(label: label, child: child),
     ],
-  );
-
-  Widget captchaField() => LayoutBuilder(
-    builder: (context, bounds) {
-      final imageWidth = (bounds.maxWidth * .30).clamp(72.0, 112.0);
-      final refresh = !loading && !submitting;
-      return field(
-        '验证码',
-        TextFormField(
-          key: const ValueKey('login-captcha'),
-          controller: captcha,
-          enabled: !submitting && !loading,
-          autocorrect: false,
-          enableSuggestions: false,
-          textInputAction: TextInputAction.done,
-          decoration: decoration(
-            '输入验证码',
-            suffix: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  key: const ValueKey('login-captcha-refresh'),
-                  width: imageWidth,
-                  height: 56,
-                  child: Semantics(
-                    label: loading
-                        ? '正在加载验证码'
-                        : captchaFailed
-                        ? '重试加载验证码'
-                        : '更换验证码图片',
-                    button: true,
-                    child: InkWell(
-                      onTap: refresh ? () => load(imageOnly: true) : null,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 10,
-                        ),
-                        child: loading || submitting
-                            ? const Center(
-                                child: SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                              )
-                            : captchaFailed || challenge?.image == null
-                            ? const Icon(FLucideIcons.imageOff, size: 20)
-                            : ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: Image.memory(
-                                  challenge!.image!,
-                                  fit: BoxFit.contain,
-                                  semanticLabel: '登录验证码',
-                                  errorBuilder: (_, _, _) {
-                                    imageFailed();
-                                    return const Icon(
-                                      FLucideIcons.imageOff,
-                                      size: 20,
-                                    );
-                                  },
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-            ),
-          ),
-          onFieldSubmitted: (_) => submit(),
-          validator: (v) => v?.trim().isNotEmpty == true ? null : '请输入验证码',
-        ),
-      );
-    },
   );
 
   @override
@@ -395,21 +314,18 @@ class _SiteLoginPageState extends ConsumerState<SiteLoginPage> {
                       ] else
                         const SizedBox(height: 20),
                       if (showCaptcha) ...[
-                        captchaField(),
-                        if (captchaFailed)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                '验证码加载失败，点击图片重试',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: context.theme.colors.destructive,
-                                ),
-                              ),
-                            ),
-                          ),
+                        CaptchaField(
+                          captcha: captcha,
+                          image: challenge?.image,
+                          loading: loading,
+                          submitting: submitting,
+                          captchaFailed: captchaFailed,
+                          imageFailed: () =>
+                              setState(() => captchaFailed = true),
+                          reload: () => load(imageOnly: true),
+                          submit: submit,
+                          imageLabel: '登录验证码',
+                        ),
                       ],
                       if (error != null)
                         Padding(

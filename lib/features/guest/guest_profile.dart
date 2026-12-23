@@ -399,6 +399,7 @@ class _GuestMeState extends ConsumerState<_GuestMe>
         }),
         LocalMediaPage(
           pendingOnly: films.pending,
+          pictures: films.pictures,
           source: ref.watch(supplementAvailableProvider) ? films.source : null,
           onShowPending: () => films.select(true),
         ),

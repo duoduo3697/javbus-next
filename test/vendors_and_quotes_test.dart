@@ -9,6 +9,8 @@ import 'package:jnext/features/library/movie_date_groups.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
+import 'package:jnext/shared/widgets/filter_panel.dart';
+import 'package:jnext/shared/widgets/filter_summary.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'forum_live_flow_test.dart' show mount, FixturePlatform;
@@ -169,6 +171,39 @@ void main() {
           expect(
             adapter.calls.any((r) => r.uri.path == '/$scope/SameCode'),
             isTrue,
+          );
+          final filter = find.byTooltip('筛选影片');
+          final summary = find.descendant(
+            of: find.byType(ContentFeed),
+            matching: find.byType(FilterSummary, skipOffstage: false),
+            skipOffstage: false,
+          );
+          expect(find.byType(MovieRangeSelect), findsNothing);
+          expect(tester.getSize(summary).height, 0);
+          expect(tester.getCenter(filter).dx, greaterThan(size.width / 2));
+          await tester.tap(filter);
+          await tester.pumpAndSettle();
+          expect(find.byType(FilterPanel), findsOneWidget);
+          expect(find.text('应用'), findsNothing);
+          await tester.tap(find.text('已有磁力'));
+          await tester.pumpAndSettle();
+          expect(find.byType(FilterPanel), findsNothing);
+          expect(
+            tester
+                .widget<ContentFeed>(find.byType(ContentFeed))
+                .fixedMovieRange,
+            MovieRange.magnet,
+          );
+          expect(find.text('已有磁力'), findsOneWidget);
+          expect(find.byType(MovieDateGroups), findsOneWidget);
+          await tester.tap(find.text('重置'));
+          await tester.pumpAndSettle();
+          expect(tester.getSize(summary).height, 0);
+          expect(
+            tester
+                .widget<ContentFeed>(find.byType(ContentFeed))
+                .fixedMovieRange,
+            MovieRange.all,
           );
           await tester.drag(
             find.byType(CustomScrollView).last,
