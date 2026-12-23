@@ -1,6 +1,6 @@
 # 安装与升级
 
-当前准备首个公开 APK／IPA 发行。Android 最低为 Android 7.0 / API 24，APK 面向 ARM64（`arm64-v8a`）；iOS 最低为 15.0，本机 IPA 已验证经 AltStore 安装和启动。公开附件与源的可用性以正式 Release 为准。API 24 及完整 iOS 业务仍待验证，设备边界见 [接入状态](remaining-integration-status.md)。
+APK／IPA 通过同一仓库的 Releases 分发。Android 最低为 Android 7.0 / API 24，APK 面向 ARM64（`arm64-v8a`）；iOS 最低为 15.0，本机 IPA 已验证经 AltStore 安装和启动。公开附件与源的可用性以正式 Release 为准。API 24 及完整 iOS 业务仍待验证，设备边界见 [接入状态](remaining-integration-status.md)。
 
 ## 下载入口状态
 
@@ -8,7 +8,7 @@
 
 2026-12-04 起，当前源码中的更新检查与 APK 下载统一指向源码仓库 `duoduo3697/javbus-next` 的 Releases，不再使用独立下载仓库。
 
-首个公开 Release 仍在准备。仓库可见性、匿名 `releases/latest`、附件下载和安装链路须在具体发行时现场核对；私有仓库或草稿不能计为公开可用。App 不内置 GitHub 凭据。
+正式 Release 在仓库公开后支持匿名访问；私有仓库需要读取权限，草稿不进入 `releases/latest` 更新入口。仓库可见性、匿名 API、附件下载和安装链路须在具体发行时现场核对，不能把上传成功计为匿名下载或安装通过。App 不内置 GitHub 凭据。
 
 源码和 Issues 与安装包使用同一仓库，提交 Issue 或 PR 需要登录 GitHub。已经安装的旧包仍保留其构建时的更新源；源码配置变更不会自动更新旧包。
 
@@ -19,7 +19,7 @@
 3. 在 Android 设备上打开 APK。系统询问时，仅向实际打开安装包的应用授予所需的安装权限。
 4. 按系统安装界面的提示完成安装。
 
-当前准备版本为 `0.1.115+116`，release 构建要求使用显式配置的正式签名；签名和发布步骤见 [发布指南](releasing.md)。历史 `0.1.1+2` 测试包使用测试签名，不等于仓库已有正式发布，实际可安装版本以可核对的 Release 附件为准。
+源码版本为 `0.1.115+116`，实际附件以 Release 为准。release 构建要求使用显式配置的正式签名；签名和发布步骤见 [发布指南](releasing.md)。历史 `0.1.1+2` 测试包使用测试签名，实际可安装版本以可核对的 Release 附件为准。
 
 首个正式签名使用 RSA 4096 / SHA256withRSA，公开证书的 SHA-256 指纹为：
 

@@ -62,7 +62,7 @@ Android APK 必须使用 `android/app/build.gradle.kts` 中的 `packaging.jniLib
 
 ## iOS 本机 IPA 与 AltStore
 
-当前已验证本机测试包经 AltStore 重签名安装和启动，尚未公开发布官方 IPA 或 AltStore 更新源。源码 Bundle Identifier 保持 `io.github.jnext`；AltStore 安装时可能附加用户团队标识，不把个人标识写回工程。
+本机测试包已验证经 AltStore 重签名安装和启动，官方 IPA 和更新源的公开可用性以同一仓库的正式 Release 为准。源码 Bundle Identifier 保持 `io.github.jnext`；AltStore 安装时可能附加用户团队标识，不把个人标识写回工程。
 
 1. 在 macOS 使用固定 Flutter SDK、完整 Xcode 与 CocoaPods，运行 `flutter pub get --enforce-lockfile` 和 `flutter build ios --release --no-codesign --no-pub`。核对输出的 `Runner.app` 为 iPhoneOS ARM64，最低 iOS 15.0。
 2. 将待交付 App 放到仓库外独占临时目录的 `Payload/Runner.app`。对其中每个 `Frameworks/*.framework` 先执行 `codesign --force --sign - --timestamp=none <framework>`，再对外层 App 执行同一命令。最后用 `codesign --verify --deep --strict <app>` 校验。ad-hoc 签名用于让重签名工具正确读取二进制；安装时仍需 AltStore 使用用户 Apple ID 生成有效设备签名和描述文件。
