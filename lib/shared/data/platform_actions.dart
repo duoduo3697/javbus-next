@@ -12,6 +12,16 @@ final platformActionsProvider = Provider<PlatformActions>(
 class PlatformActions {
   const PlatformActions();
   static const _channel = MethodChannel('io.github.jnext/actions');
+  Future<bool> hasColorEmojiFont() async {
+    try {
+      return await _channel.invokeMethod<bool>('hasColorEmojiFont') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<void> finishLaunch() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {

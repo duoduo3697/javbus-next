@@ -53,6 +53,9 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
   bool background = false, locked = false, loading = false, ready = false;
   String? error;
   bool playbackFailed = false;
+  final _audioWarnings = StreamController<void>.broadcast();
+  Stream<void> get audioWarnings => _audioWarnings.stream;
+  bool _audioWarningSent = false;
   LocalVideo? _retryFile;
   List<LocalVideo>? _retryFiles;
   double initialBrightness = .5;
@@ -145,7 +148,15 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
       }),
     );
     _subscriptions.add(
-      value.stream.error.listen((_) {
+      value.stream.error.listen((event) {
+        // mpv can keep decoding video even when no audio output is available.
+        if (event == 'Could not open/initialize audio device -> no sound.') {
+          if (!_audioWarningSent && !playbackFailed && !_disposed) {
+            _audioWarningSent = true;
+            _audioWarnings.add(null);
+          }
+          return;
+        }
         if (loading) return;
         playbackFailed = true;
         error = '播放失败，文件可能无法解码；可重试，或返回检查文件和目录授权';
@@ -252,6 +263,7 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
       index = target;
       _lastSave = null;
       initialBrightness = await platform.brightness();
+      _audioWarningSent = false;
       await player!.open(
         Media(access.uri, start: position),
         play: !_hidden || background,
@@ -414,6 +426,7 @@ class LocalPlaybackSession extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _disposed = true;
+    unawaited(_audioWarnings.close());
     unawaited(_pending.then((_) => _stop()));
     super.dispose();
   }

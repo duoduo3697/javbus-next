@@ -14,6 +14,8 @@ import 'local_player_gestures_test.dart'
 import 'support.dart' show MemoryStore;
 
 class SessionPlayer extends GesturePlayer {
+  void reportError(String message) => errorController.add(message);
+
   bool disposed = false;
   int pauses = 0;
   final opened = <Media>[];
@@ -234,6 +236,32 @@ void main() {
     expect(session.current!.id, other.id);
     expect(session.error, isNull);
   });
+  test(
+    'audio output loss warns once per file without hiding playback failures',
+    () async {
+      var warnings = 0;
+      final subscription = session.audioWarnings.listen((_) => warnings++);
+      addTearDown(subscription.cancel);
+      const audioError = 'Could not open/initialize audio device -> no sound.';
+      await session.start(video, [video, other]);
+      final player = players.single;
+      player.reportError(audioError);
+      player.reportError(audioError);
+      await Future<void>.delayed(Duration.zero);
+      expect(warnings, 1);
+      expect(session.playbackFailed, isFalse);
+      expect(session.error, isNull);
+      expect(player.state.playing, isTrue);
+      await session.next();
+      player.reportError(audioError);
+      await Future<void>.delayed(Duration.zero);
+      expect(warnings, 2);
+      player.reportError('Failed to initialize video decoder');
+      await Future<void>.delayed(Duration.zero);
+      expect(session.playbackFailed, isTrue);
+      expect(session.error, contains('播放失败'));
+    },
+  );
   test(
     'stop during an open eventually releases all leases and decoder',
     () async {

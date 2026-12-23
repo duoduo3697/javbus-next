@@ -42,3 +42,8 @@ flutter:
     - assets/guest/posters/
     - assets/licenses/shizuku-api-LICENSE.txt
     - assets/licenses/javdb-cli-LICENSE.txt
+    - assets/licenses/NotoEmoji-OFL.txt
+  fonts:
+    - family: JNextEmoji
+      fonts:
+        - asset: assets/fonts/NotoEmoji.ttf

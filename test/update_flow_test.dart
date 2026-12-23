@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -115,6 +116,36 @@ void main() {
     await controller.install();
     expect(platform.installs, 1);
   });
+  test(
+    'iOS reports a newer release without preparing an Android download',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final adapter = FixtureAdapter(
+        (_) => body(
+          jsonEncode({'tag_name': 'v0.2.0', 'assets': []}),
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          platformActionsProvider.overrideWithValue(UpdatePlatform('/unused')),
+          updateHttpFactoryProvider.overrideWithValue(
+            () => Dio()..httpClientAdapter = adapter,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(appUpdateProvider.notifier).check();
+      final state = container.read(appUpdateProvider);
+      expect(state.checked, isTrue);
+      expect(state.release, isNull);
+      expect(state.message, contains('v0.2.0'));
+      expect(adapter.calls.length, 1);
+    },
+  );
   test('an already installed release never offers a redundant APK', () async {
     final adapter = FixtureAdapter(
       (_) => body(

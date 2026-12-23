@@ -2,12 +2,21 @@ import Flutter
 import UIKit
 import UniformTypeIdentifiers
 import AVFoundation
-import Photos
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let localMedia = LocalMediaDocuments()
+  private let actions = PlatformActions()
   private let backupDocuments = BackupDocuments()
+
+  private var presenter: UIViewController? {
+    let active = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }.first { $0.isKeyWindow }
+    var host = (active ?? window)?.rootViewController
+    while let next = host?.presentedViewController { host = next }
+    return host
+  }
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -18,64 +27,25 @@ import Photos
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "JNextCache") {
-      FlutterMethodChannel(name: "io.github.jnext/backup", binaryMessenger: registrar.messenger()).setMethodCallHandler { [weak self] call, result in
-        guard let self = self else { result(FlutterMethodNotImplemented); return }
-        let window = self.window ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.first { $0.isKeyWindow }
-        self.backupDocuments.handle(call, result: result, presenter: window?.rootViewController)
+    guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "JNextActions") else { return }
+    FlutterMethodChannel(name: "io.github.jnext/backup", binaryMessenger: registrar.messenger())
+      .setMethodCallHandler { [weak self] call, result in
+        guard let self else { result(FlutterMethodNotImplemented); return }
+        self.backupDocuments.handle(call, result: result, presenter: self.presenter)
       }
-      let mediaChannel = FlutterMethodChannel(name: "io.github.jnext/local-media", binaryMessenger: registrar.messenger())
-      localMedia.channel = mediaChannel
-      mediaChannel.setMethodCallHandler { [weak self] call, result in
-          guard let self = self else { return }
-          let window = self.window ?? UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.first { $0.isKeyWindow }
-          self.localMedia.handle(call, result: result, presenter: window?.rootViewController)
-        }
-      FlutterMethodChannel(name: "io.github.jnext/actions", binaryMessenger: registrar.messenger())
-        .setMethodCallHandler { call, result in
-          if call.method == "imageDirectory" {
-            do { result(try BackupDocuments.images().path) } catch { result(FlutterError(code: "directory_failed", message: "无法读取收藏图片目录", details: nil)) }
-            return
-          }
-          if call.method == "saveImage" {
-            guard let data = call.arguments as? FlutterStandardTypedData,
-                  data.data.count <= 16 * 1024 * 1024,
-                  let image = UIImage(data: data.data) else {
-              result(FlutterError(code: "invalid_image", message: "无法读取截图", details: nil)); return
-            }
-            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-              guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { result(FlutterError(code: "photo_denied", message: "请允许保存图片到相册后重试", details: nil)) }; return
-              }
-              PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: image) }) { success, error in
-                DispatchQueue.main.async {
-                  if success { result(nil) }
-                  else { result(FlutterError(code: "save_failed", message: "截图未能保存，请检查相册权限和存储空间", details: nil)) }
-                }
-              }
-            }
-            return
-          }
-          if call.method == "cacheBytes" { result(0); return }
-          if call.method == "clearCache" { result(nil); return }
-          guard call.method == "cacheDirectory" else {
-            result(FlutterMethodNotImplemented)
-            return
-          }
-          do {
-            let root = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-              .appendingPathComponent("jnext-content", isDirectory: true)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            result(root.path)
-          } catch {
-            result(FlutterError(code: "cache_failed", message: "Cannot open cache", details: nil))
-          }
-        }
+    let mediaChannel = FlutterMethodChannel(name: "io.github.jnext/local-media", binaryMessenger: registrar.messenger())
+    localMedia.channel = mediaChannel
+    mediaChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(FlutterMethodNotImplemented); return }
+      self.localMedia.handle(call, result: result, presenter: self.presenter)
     }
+    FlutterMethodChannel(name: "io.github.jnext/actions", binaryMessenger: registrar.messenger())
+      .setMethodCallHandler { [weak self] call, result in
+        guard let self else { result(FlutterMethodNotImplemented); return }
+        self.actions.handle(call, presenter: self.presenter, result: result)
+      }
   }
 }
-
 
 /// Security-scoped bookmarks stay in native preferences; Dart retains directory IDs.
 private final class LocalMediaDocuments: NSObject, UIDocumentPickerDelegate {

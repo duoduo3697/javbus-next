@@ -42,6 +42,9 @@ import 'shared/data/catalog.dart';
 Future<void> main() {
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
+      'Noto Emoji',
+    ], await rootBundle.loadString('assets/licenses/NotoEmoji-OFL.txt'));
+    yield LicenseEntryWithLineBreaks([
       'Shizuku API 13.1.5',
     ], await rootBundle.loadString('assets/licenses/shizuku-api-LICENSE.txt'));
     yield LicenseEntryWithLineBreaks([

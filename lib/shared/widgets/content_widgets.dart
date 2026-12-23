@@ -11,6 +11,7 @@ import '../data/movie_sources.dart';
 import '../state/app_state.dart';
 import '../state/feed_controller.dart';
 import 'catalog_image.dart';
+import 'post_title_fonts.dart';
 import 'movie_cards.dart';
 import 'scroll_to_top.dart';
 import 'content_tag.dart';

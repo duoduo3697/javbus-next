@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:jnext/features/guest/guest_app.dart';
+import 'package:jnext/features/javdb/supplement_page.dart';
 import 'package:jnext/shared/state/app_state.dart';
 
 import 'support.dart';
@@ -38,6 +39,31 @@ Future<void> launchGuest(
 }
 
 void main() {
+  for (final size in [const Size(402, 874), const Size(820, 1180)]) {
+    testWidgets(
+      'guest settings open supplement and return through settings $size',
+      (tester) async {
+        await launchGuest(tester, MemoryStore(), size: size);
+        await tester.tap(find.text('我的').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('账号与设置'));
+        await tester.pumpAndSettle();
+        expect(find.text('设置'), findsOneWidget);
+        await tester.tap(find.text('补充资源'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SupplementPage), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.byType(SupplementPage), findsNothing);
+        expect(find.text('设置'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(Tab, '影册'), findsOneWidget);
+        expect(find.byTooltip('账号与设置'), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets(
     'guest My keeps its album and offers local films without site metadata',
     (tester) async {
