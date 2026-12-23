@@ -59,3 +59,15 @@ Android APK 必须使用 `android/app/build.gradle.kts` 中的 `packaging.jniLib
 不替换已发布版本的附件，修正包应提高版本并新建 Release。官方发布包应保留仓库外副本，便于恢复和核对。
 
 签名配置参考 [Flutter Android 发布指南](https://docs.flutter.dev/deployment/android) 与 [Android 应用签名说明](https://developer.android.com/studio/publish/app-signing)。
+
+## iOS 本机 IPA 与 AltStore
+
+当前已验证本机测试包经 AltStore 重签名安装和启动，尚未公开发布官方 IPA 或 AltStore 更新源。源码 Bundle Identifier 保持 `io.github.jnext`；AltStore 安装时可能附加用户团队标识，不把个人标识写回工程。
+
+1. 在 macOS 使用固定 Flutter SDK、完整 Xcode 与 CocoaPods，运行 `flutter pub get --enforce-lockfile` 和 `flutter build ios --release --no-codesign --no-pub`。核对输出的 `Runner.app` 为 iPhoneOS ARM64，最低 iOS 15.0。
+2. 将待交付 App 放到仓库外独占临时目录的 `Payload/Runner.app`。对其中每个 `Frameworks/*.framework` 先执行 `codesign --force --sign - --timestamp=none <framework>`，再对外层 App 执行同一命令。最后用 `codesign --verify --deep --strict <app>` 校验。ad-hoc 签名用于让重签名工具正确读取二进制；安装时仍需 AltStore 使用用户 Apple ID 生成有效设备签名和描述文件。
+3. 将 `Payload` 打为标准 ZIP 并使用 `.ipa` 扩展名。`Payload` 下仅保留真正的 App 目录，排除 `._*`、`__MACOSX` 与 `.DS_Store`，不把 macOS 资源叉作为普通文件打入。完全未签名的主程序或内嵌框架曾触发 AltStore 的 `ldid.cpp(1461)` 断言，因此不能省略上一步。
+4. 校验 ZIP CRC、目录结构、包名、版本及全部 Mach-O 的真机平台和架构，生成最终 IPA 的 SHA-256，保留构建提交与校验清单。用户在 AltStore 导入 IPA，并在设备上自行完成 Apple ID、开发者信任及开发者模式操作；凭据不进入源码、命令历史、日志或安装包。
+5. 安装后核对实际包名、版本及启动结果。AltStore 重签名会改变二进制和安装包，交付 IPA 的哈希不能冒充设备上重签名包的哈希。覆盖更新保留相同签名身份和应用数据；首次安装通过不等同续签或覆盖更新已验收。
+
+2026-12-22 已在 iPhone 16 Pro／iOS 27.2 上用 AltStore 2.3.4 安装普通 Release `0.1.110+111` 并启动。真机 ZIP 导出、登录后业务、音频及后台播放、备份与长期续签仍未验收。公开发行继续遵循上节的维护者确认流程，安装测试不代表已经发布。
