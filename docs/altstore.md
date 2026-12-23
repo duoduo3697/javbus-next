@@ -38,7 +38,7 @@ python3 tool/release_bundle.py source \
   --output "$JNEXT_RELEASE_DIR/altstore.json"
 ```
 
-`JNEXT_RELEASE_DIR` 必须先设为本次仓库外输出目录。命令中的版本、日期和说明须与具体发行一致。后续发行将已公开的上一份源保存到本机并用 `--previous <文件>` 传入，保留原条目；语义版本和构建号都必须递增。
+`JNEXT_RELEASE_DIR` 必须先设为本次仓库外输出目录。命令中的版本、日期和说明须与具体发行一致；日期使用 `YYYY-MM-DD` 或不带小数秒的 UTC 时间，以兼容 AltStore 的解析器。后续发行将已公开的上一份源保存到本机并用 `--previous <文件>` 传入，保留原条目；语义版本和构建号都必须递增。
 
 IPA 准备步骤使用 Apple `codesign` 为主程序与内嵌框架加 ad-hoc 签名，并校验真机 ARM64、CRC 和标准目录。设备签名由用户选择的安装渠道完成。此脚本不需要 Apple 凭据，不发布文件，不新增应用依赖。
 

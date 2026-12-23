@@ -158,6 +158,9 @@ def validate_source(source):
         require(type(version["size"]) is int and 0 < version["size"] < 2 * 1024**3,
                 "Invalid IPA size")
         require(re.fullmatch(r"[a-f0-9]{64}", version["sha256"]), "Invalid IPA SHA-256")
+        # AltStore's ISO8601DateFormatter does not enable fractional seconds.
+        require(re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?", version["date"]),
+                "Use an ISO date or a UTC timestamp without fractional seconds")
         datetime.datetime.fromisoformat(version["date"].replace("Z", "+00:00"))
     permissions = app["appPermissions"]
     require(isinstance(permissions["entitlements"], list) and

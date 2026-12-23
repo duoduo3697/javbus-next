@@ -113,6 +113,14 @@ class ReleaseBundleTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output.exists())
 
+    def test_date_matches_altstore_iso8601_formatter(self):
+        metadata = self.write_ipa()
+        for date in ["2026-01-01", "2026-01-01T12:34:56Z"]:
+            make_source(self.template, metadata, date, "Fixture")
+        for date in ["2026-01-01T12:34:56.123Z", "2026-01-01T12:34:56", "2026-02-30"]:
+            with self.subTest(date=date), self.assertRaises(ValueError):
+                make_source(self.template, metadata, date, "Fixture")
+
 
 if __name__ == "__main__":
     unittest.main()
