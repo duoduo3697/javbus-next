@@ -24,6 +24,8 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed lib test tool
       - run: flutter analyze
+      - name: Verify release source metadata
+        run: python3 -m unittest discover -s test -p '*_test.py'
       - name: Verify filter presentation contract
         run: flutter test test/filter_presentation_contract_test.dart
       - name: Verify bundled emoji fallback

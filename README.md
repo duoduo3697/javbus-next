@@ -33,7 +33,7 @@ Light, dark and system appearance, with layouts for phones and tablets. Resource
 ## Download
 
 - **Android**: Android 7.0 and later.
-- **iOS**: Planned; no installation package is available yet.
+- **iOS**: iOS 15.0 and later. Package availability and installation methods are described in the installation guide.
 
 **[Download from GitHub Releases](https://github.com/duoduo3697/javbus-next/releases)**
 

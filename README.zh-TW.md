@@ -34,7 +34,7 @@ JNext 是獨立開發的 JavBus 第三方用戶端，與 JavBus 無隸屬關係�
 ## 下載
 
 - **Android**：Android 7.0 及更新版本。
-- **iOS**：計畫支援，暫未提供安裝套件。
+- **iOS**：iOS 15.0 以上，安裝套件可用情況與安裝方式請見安裝說明。
 
 **[前往 GitHub Releases 下載](https://github.com/duoduo3697/javbus-next/releases)**
 

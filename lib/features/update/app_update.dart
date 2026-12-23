@@ -190,7 +190,7 @@ class AppUpdateController extends Notifier<UpdateState>
       if (defaultTargetPlatform == TargetPlatform.iOS) {
         state = UpdateState(
           checked: true,
-          message: '发现新版本 ${releaseMetadata['tag_name']}，暂不提供 iOS 安装包',
+          message: '发现新版本 ${releaseMetadata['tag_name']}',
         );
         return;
       }

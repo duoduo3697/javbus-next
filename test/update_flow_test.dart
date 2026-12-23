@@ -142,7 +142,7 @@ void main() {
       final state = container.read(appUpdateProvider);
       expect(state.checked, isTrue);
       expect(state.release, isNull);
-      expect(state.message, contains('v0.2.0'));
+      expect(state.message, '发现新版本 v0.2.0');
       expect(adapter.calls.length, 1);
     },
   );

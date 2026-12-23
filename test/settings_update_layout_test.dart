@@ -52,6 +52,25 @@ Future<void> mountAbout(
 
 void main() {
   tearDown(dismissAppFeedback);
+  testWidgets('iOS update result leaves the installation channel open', (
+    tester,
+  ) async {
+    await mountAbout(tester, const Size(390, 844));
+    await tester.tap(find.text('版本与更新'));
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(VersionUpdatePage)),
+    );
+    final controller =
+        container.read(appUpdateProvider.notifier) as SettingsUpdateFixture;
+    controller.show('iosAvailable');
+    await tester.pumpAndSettle();
+    expect(find.text('发现新版本 v0.1.115'), findsOneWidget);
+    expect(find.text('检查更新'), findsOneWidget);
+    expect(find.textContaining('AltStore'), findsNothing);
+    expect(find.text('下载 APK'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   for (final (size, scale) in [
     (const Size(390, 844), 1.0),
     (const Size(960, 640), 1.3),
