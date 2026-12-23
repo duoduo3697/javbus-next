@@ -121,6 +121,14 @@ class ReleaseBundleTest(unittest.TestCase):
             with self.subTest(date=date), self.assertRaises(ValueError):
                 make_source(self.template, metadata, date, "Fixture")
 
+    def test_source_identity_and_url_are_stable(self):
+        source = self.source(self.write_ipa())
+        for key, value in [("identifier", "fixture.other"), ("sourceURL", "https://example.com/fixture")]:
+            candidate = copy.deepcopy(source)
+            candidate[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate_source(candidate)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -136,6 +136,8 @@ def version_key(version):
 
 
 def validate_source(source):
+    require(source.get("identifier") == "io.github.jnext.source" and
+            source.get("sourceURL") == SOURCE_URL, "Unexpected source identity or URL")
     apps = source.get("apps", [])
     require(len(apps) == 1 and apps[0].get("bundleIdentifier") == BUNDLE_ID,
             "The source must contain only JNext")

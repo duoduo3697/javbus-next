@@ -1,5 +1,7 @@
 {
   "name": "JNext",
+  "identifier": "io.github.jnext.source",
+  "sourceURL": "https://github.com/duoduo3697/javbus-next/releases/latest/download/altstore.json",
   "subtitle": "JNext 官方更新源",
   "description": "JNext 的 iPhone 和 iPad 安装与更新源。",
   "website": "https://github.com/duoduo3697/javbus-next",
