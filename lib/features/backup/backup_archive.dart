@@ -116,7 +116,7 @@ class _OpenedBackup {
   late final Map<String, Map<String, dynamic>> index;
   final extracted = <String, String>{};
 
-  void open({String? extractTo, Set<String>? selected}) {
+  void open({String? extractTo, Set<String>? selected, Set<String>? paths}) {
     checkBackupCancelled(cancel);
     input = InputFileStream(path);
     try {
@@ -257,6 +257,11 @@ class _OpenedBackup {
                 index[mediaPath]?['sha256'] != hash) {
               throw const BackupFailure('媒体引用缺失或不匹配');
             }
+            final actual = index[mediaPath]!['sizeBytes'];
+            if (r.data['bytes'] != null && r.data['bytes'] != actual) {
+              throw const BackupFailure('媒体大小不匹配');
+            }
+            r.data['bytes'] = actual;
           }
         }
         modules[id] = records;
@@ -298,7 +303,9 @@ class _OpenedBackup {
         checkBackupCancelled(cancel);
         final file = archive.find(e.key)!;
         OutputFileStream? target;
-        if (extractTo != null && needed.contains(e.key)) {
+        if (extractTo != null &&
+            needed.contains(e.key) &&
+            (paths == null || paths.contains(e.key))) {
           final output = File('$extractTo/${e.key}');
           output.parent.createSync(recursive: true);
           target = OutputFileStream(output.path);
@@ -409,6 +416,7 @@ void _backupArchiveWorker(List<dynamic> arguments) {
       );
       reader.open(
         extractTo: task['extractTo'] as String?,
+        paths: (task['paths'] as List<String>?)?.toSet(),
         selected: (task['selected'] as List<String>?)?.toSet(),
       );
       try {
@@ -444,6 +452,35 @@ Map<String, dynamic> _writeBackup(
       throw const BackupFailure('已有备份含不支持的模块，已停止更新并保留原文件');
     }
     modules.addAll(old.bundle.modules);
+    // Mirror only selected image scopes. A read failure is never a deletion.
+    if (incoming.modules.containsKey('saved_images')) {
+      final scopes = task['imageOwners'] as List?;
+      final keep = (task['unreadableImages'] as List? ?? []).toSet();
+      modules['saved_images'] = [
+        for (final r in modules['saved_images'] ?? <BackupRecord>[])
+          if ((scopes != null && !scopes.contains(r.owner)) ||
+              keep.contains(r.identity))
+            r,
+      ];
+    }
+    if (task['contentPlan'] == true) {
+      modules.remove('pending_submissions');
+      modules.remove('online_favorites');
+      if (incoming.modules.containsKey('media_library')) {
+        final previous = modules.remove('local_media');
+        if (!incoming.partial) {
+          modules.remove('media_library');
+        } else if (previous != null) {
+          modules['media_library'] = [
+            ...previous,
+            ...?modules['media_library'],
+          ];
+        }
+      }
+      if (incoming.modules.containsKey('searches')) {
+        modules['settings']?.removeWhere((r) => searchPreference(r.id));
+      }
+    }
   }
   try {
     for (final entry in incoming.modules.entries) {
@@ -461,7 +498,14 @@ Map<String, dynamic> _writeBackup(
       updated: incoming.updated,
       revision: (old?.bundle.revision ?? 0) + 1,
       modules: modules,
-      omissions: [...?old?.bundle.omissions, ...incoming.omissions],
+      omissions: [
+        for (final item in old?.bundle.omissions ?? <String>[])
+          if (!(incoming.modules.containsKey('saved_images') &&
+              task['imageOwners'] == null &&
+              item.startsWith('图片收藏：')))
+            item,
+        ...incoming.omissions,
+      ],
     );
     final filePaths = (task['media'] as Map).cast<String, String>();
     final metadata = <String, Uint8List>{};
@@ -556,7 +600,9 @@ Map<String, dynamic> _writeBackup(
               'schemaVersion': 1,
               'path': 'data/${e.key.replaceAll('_', '-')}.json',
               'recordCount': e.value.length,
-              'mediaMode': const {'saved_images', 'local_media'}.contains(e.key)
+              'mediaMode':
+                  const {'saved_images', 'local_media'}.contains(e.key) ||
+                      e.value.any((r) => r.data['mediaPath'] != null)
                   ? 'embedded'
                   : 'none',
               'requires': [],

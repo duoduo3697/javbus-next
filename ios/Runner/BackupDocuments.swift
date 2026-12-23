@@ -35,12 +35,61 @@ final class BackupDocuments: NSObject, UIDocumentPickerDelegate {
   private func free() throws -> Int64 { (try FileManager.default.attributesOfFileSystem(forPath: root().path)[.systemFreeSize] as? NSNumber)?.int64Value ?? 0 }
   private func staged(_ path: String) throws -> URL {
     let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-    guard url.path.hasPrefix(try root().path + "/"), FileManager.default.fileExists(atPath: url.path) else { throw failure("暂存文件无效") }
+    guard url.path.hasPrefix(try root().resolvingSymlinksInPath().path + "/"), FileManager.default.fileExists(atPath: url.path) else { throw failure("暂存文件无效") }
     return url
+  }
+  private func displayFolder(_ url: URL) -> String {
+    var parts = url.pathComponents
+    if parts.last == "Downloads" {
+      parts[parts.count - 1] = "下载"
+    }
+    if let i = parts.lastIndex(of: "com~apple~CloudDocs") {
+      return (["iCloud 云盘"] + parts.dropFirst(i + 1)).joined(separator: " / ")
+    }
+    for marker in ["File Provider Storage", "Documents"] {
+      if let i = parts.lastIndex(of: marker), i + 1 < parts.count {
+        let label = "文件"
+        return ([label] + parts.dropFirst(i + 1)).joined(separator: " / ")
+      }
+    }
+    return url.lastPathComponent
+  }
+  private func savedFile(_ action: String, _ a: [String: Any]) throws -> [String: Any] {
+    let key = a["file"] as! String, plan = a["plan"] as! String
+    var entry = try owned(plan, key)
+    let folder = action == "relocate" ? a["folder"] as! String : entry["folder"]!
+    let name = entry["name"]!
+    return try access(folder) { root in
+      let url = root.appendingPathComponent(name)
+      let label = displayFolder(root)
+      let values: URLResourceValues
+      do { values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]) }
+      catch let error as CocoaError where error.code == .fileReadNoSuchFile && action == "fileStatus" {
+        return ["state":"missing","folder":label]
+      }
+      guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize else { throw failure("文件不可读取") }
+      guard (a["bytes"] as? NSNumber)?.intValue == size else {
+        if action == "fileStatus" { return ["state":"changed","folder":label] }
+        throw failure("文件已改变，请重新选择")
+      }
+      if action == "fileStatus" { return ["state":"ready","folder":label,"bytes":size] }
+      if let expected = a["digest"] as? String {
+        guard try hash(url) == expected else { throw failure("文件校验不匹配") }
+      }
+      if action == "relocate" {
+        entry["folder"] = folder
+        defaults.set(entry, forKey:"jnext-backup.output/" + key)
+      } else if action == "deleteVerified" {
+        try coordinate(root) { parent in try FileManager.default.removeItem(at:parent.appendingPathComponent(name)) }
+        defaults.removeObject(forKey:"jnext-backup.output/" + key)
+      }
+      return ["state":"ready"]
+    }
   }
   private func safeName(_ name: String) -> String {
     let clean = name.components(separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)).joined(separator: "_")
-    return String(clean.prefix(100)).isEmpty ? "JNext-backup" : String(clean.prefix(100))
+    let visible = String(clean.drop(while: { $0 == "." }).prefix(100))
+    return visible.isEmpty ? "JNext-backup" : visible
   }
   private func mediaName(_ value: String) throws -> String {
     let path = value as NSString, ext = path.pathExtension.lowercased()
@@ -131,6 +180,25 @@ final class BackupDocuments: NSObject, UIDocumentPickerDelegate {
       picker.delegate = self; picker.allowsMultipleSelection = false; presenter.present(picker, animated: true)
       return
     }
+    if call.method == "shareBackup" {
+      do {
+        guard let a = call.arguments as? [String: Any], let presenter = presenter else { throw failure("请在前台分享") }
+        let entry = try owned(a["plan"] as! String, a["file"] as! String)
+        let root = try resolve(entry["folder"]!)
+        let granted = root.startAccessingSecurityScopedResource()
+        let file = root.appendingPathComponent(entry["name"]!)
+        guard FileManager.default.isReadableFile(atPath:file.path) else {
+          if granted { root.stopAccessingSecurityScopedResource() }
+          throw failure("文件无法读取")
+        }
+        let share = UIActivityViewController(activityItems:[file],applicationActivities:nil)
+        share.popoverPresentationController?.sourceView = presenter.view
+        share.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width:1,height:1)
+        share.completionWithItemsHandler = { _,_,_,_ in if granted { root.stopAccessingSecurityScopedResource() } }
+        presenter.present(share,animated:true); result([:])
+      } catch { result(FlutterError(code:"share",message:error.localizedDescription,details:nil)) }
+      return
+    }
     if call.method == "schedule" {
       do { try BackupScheduler.shared.schedule((call.arguments as? [String: Any])?["plans"] as? [[String: Any]] ?? []); result(nil) }
       catch { result(FlutterError(code: "schedule_failed", message: "自动备份安排未保存，请重试", details: nil)) }
@@ -166,6 +234,10 @@ final class BackupDocuments: NSObject, UIDocumentPickerDelegate {
         case "readExisting":
           let entry = try self.owned(a["plan"] as! String, a["file"] as! String)
           value = try self.access(entry["folder"]!) { try self.copyInput($0.appendingPathComponent(entry["name"]!), cancel: a["cancel"] as? String) }
+        case "fileStatus":
+          do { value = try self.savedFile(call.method,a) }
+          catch { value = ["state":"denied"] }
+        case "relocate","deleteVerified": value = try self.savedFile(call.method,a)
         case "publish": value = try self.publish(a)
         case "commitPublication": try self.finishPublication(a["plan"] as! String, committed: a["file"] as? String); value = nil
         case "recoverPublications":
@@ -206,7 +278,7 @@ final class BackupDocuments: NSObject, UIDocumentPickerDelegate {
     func log() { defaults.set(journal, forKey: "jnext-backup.publication/" + plan); defaults.synchronize() }
     log()
     do {
-      return try access(folder) { url in try coordinate(url) { parent in
+      let saved: [String: Any] = try access(folder) { url in try coordinate(url) { parent in
         let temp = parent.appendingPathComponent(journal["pendingName"]!), target = parent.appendingPathComponent(name), rollback = parent.appendingPathComponent(journal["rollbackName"]!)
         guard try hash(source, copyTo: temp, cancel: a["cancel"] as? String) == hashValue, try hash(temp, cancel: a["cancel"] as? String) == hashValue else { throw failure("目标文件校验失败") }
         if old != nil { journal["phase"] = "movingPrevious"; log(); try FileManager.default.moveItem(at: target, to: rollback) }
@@ -216,6 +288,12 @@ final class BackupDocuments: NSObject, UIDocumentPickerDelegate {
         defaults.set(["plan": plan, "folder": folder, "name": name], forKey: "jnext-backup.output/" + token); defaults.synchronize()
         return ["file": token, "name": name, "bytes": (try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value ?? 0, "warning": ""]
       } }
+      // Reopen through the persisted bookmark after leaving the coordinated write.
+      try access(folder) { root in
+        let file = root.appendingPathComponent(name)
+        guard try hash(file, cancel: a["cancel"] as? String) == hashValue else { throw failure("最终文件未通过校验") }
+      }
+      return saved
     } catch { try? finishPublication(plan, committed: nil); throw error }
   }
   private func finishPublication(_ plan: String, committed: String?) throws {
@@ -224,6 +302,7 @@ final class BackupDocuments: NSObject, UIDocumentPickerDelegate {
       let target = parent.appendingPathComponent(journal["name"]!), pending = parent.appendingPathComponent(journal["pendingName"]!), rollback = parent.appendingPathComponent(journal["rollbackName"]!)
       let hasRollback = FileManager.default.fileExists(atPath: rollback.path)
       if committed == journal["token"] {
+        guard FileManager.default.fileExists(atPath: target.path) else { throw failure("未找到已保存的文件，保留上一份备份") }
         if hasRollback { try FileManager.default.removeItem(at: rollback) }
         defaults.removeObject(forKey: "jnext-backup.output/" + journal["previous"]!)
       } else {
@@ -287,7 +366,7 @@ final class BackupDocuments: NSObject, UIDocumentPickerDelegate {
         if folder {
           let id = UUID().uuidString
           self.defaults.set(try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil), forKey: "jnext-backup.bookmark/" + id)
-          result = ["token": id, "name": url.lastPathComponent]
+          result = ["token": id, "name": self.displayFolder(url)]
         } else { result = try self.copyInput(url, cancel: cancel) }
         DispatchQueue.main.async { callback(result) }
       } catch { DispatchQueue.main.async { callback(FlutterError(code: "backup_selection", message: error.localizedDescription, details: nil)) } }

@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:jnext/app/app.dart';
+import 'package:jnext/features/backup/backup_models.dart';
 import 'package:jnext/features/backup/backup_platform.dart';
 import 'package:jnext/features/backup/backup_page.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
@@ -36,6 +38,7 @@ void main() {
     bool dark = false,
     double scale = 1,
     String route = '/me/settings',
+    MemoryBackupStore? store,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -49,7 +52,7 @@ void main() {
       ProviderScope(
         overrides: [
           preferencesProvider.overrideWithValue(prefs),
-          localStoreProvider.overrideWithValue(MemoryBackupStore()),
+          localStoreProvider.overrideWithValue(store ?? MemoryBackupStore()),
           catalogProvider.overrideWithValue(TestCatalogRepository()),
           backupPlatformProvider.overrideWithValue(FileBackupPlatform(root)),
           profileProvider.overrideWith(AccountFixtureProfile.new),
@@ -63,6 +66,57 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'missing backup refreshes on resume and only forgets the selected record',
+    (tester) async {
+      final store = MemoryBackupStore();
+      final file = File('${root.path}/visible.jnext')
+        ..writeAsStringSync('test');
+      final plan = BackupPlan(
+        id: backupId(),
+        name: '示例方案',
+        owners: const ['device'],
+        modules: const ['settings'],
+        folder: 'dir',
+        lastFile: file.path,
+        files: [
+          {
+            'name': 'visible.jnext',
+            'file': file.path,
+            'at': '2026-01-01T01:00:00Z',
+            'bytes': 4,
+          },
+        ],
+      );
+      store.values['backup/plan/${plan.id}'] = jsonEncode(plan.toJson());
+      await mount(
+        tester,
+        const Size(390, 844),
+        route: '/me/backup',
+        store: store,
+      );
+      expect(find.text('visible.jnext'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      final moved = file.renameSync('${root.path}/moved.jnext');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('visible.jnext'), findsNothing);
+      await tester.tap(find.text('全部备份文件'));
+      await tester.pumpAndSettle();
+      expect(find.text('原位置未找到文件'), findsOneWidget);
+      await tester.tap(find.text('仅移除记录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('原位置未找到文件'), findsOneWidget);
+      await tester.tap(find.text('仅移除记录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('仅移除记录').last);
+      await tester.pumpAndSettle();
+      expect(find.text('暂无已登记的备份文件'), findsOneWidget);
+      expect(moved.readAsStringSync(), 'test');
+    },
+  );
   for (final size in [
     const Size(390, 844),
     const Size(844, 390),
@@ -213,6 +267,56 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final size in [
+    const Size(393, 852),
+    const Size(852, 393),
+    const Size(834, 1194),
+    const Size(1194, 834),
+  ]) {
+    testWidgets('five content choices and independent originals $size', (
+      tester,
+    ) async {
+      await mount(
+        tester,
+        size,
+        route: '/me/backup',
+        dark: size.width > size.height,
+        scale: size.height < 450 ? 1.3 : 1,
+      );
+      await tester.tap(find.text('新建方案'));
+      await tester.pumpAndSettle();
+      expect(find.text('备份范围'), findsNothing);
+      await tester.ensureVisible(find.text('备份内容'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('备份内容'));
+      await tester.pumpAndSettle();
+      expect(find.text('图片收藏'), findsOneWidget);
+      expect(find.text('站内收藏快照'), findsNothing);
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(find.text('图片原文件'), findsOneWidget);
+      expect(find.text('视频原文件'), findsOneWidget);
+      expect(
+        tester
+            .widgetList<Checkbox>(find.byType(Checkbox))
+            .where((box) => box.value == false)
+            .length,
+        2,
+      );
+      await tester.tap(find.text('图片原文件'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('确定'),
+        170,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(find.text('含图片原文件'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets(
     'backup editor keeps draft while rotating portrait-landscape-portrait and back returns to plans',
     (tester) async {

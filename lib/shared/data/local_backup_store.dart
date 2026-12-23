@@ -2,12 +2,14 @@
 /// Credentials and platform grants never live in these four collections.
 class LocalBackupSnapshot {
   const LocalBackupSnapshot({
+    this.preferBackup = false,
     this.records = const {},
     this.drafts = const {},
     this.favorites = const {},
     this.history = const {},
     this.replacements = const {},
   });
+  final bool preferBackup;
   final Map<String, String> records, drafts;
   final Map<String, Set<String>> favorites;
   final Map<String, Map<String, int>> history;

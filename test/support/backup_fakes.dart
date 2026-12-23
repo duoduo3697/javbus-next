@@ -39,6 +39,7 @@ class MemoryBackupStore extends MemoryStore implements LocalBackupStore {
             duplicates++;
           } else {
             conflicts++;
+            if (snapshot.preferBackup) target[e.key] = e.value;
           }
         } else {
           target[e.key] = e.value;
@@ -131,6 +132,21 @@ class FileBackupPlatform extends BackupPlatform {
   @override
   Future<void> closeMedia(String lease) async {
     openLeases.remove(lease);
+  }
+
+  @override
+  Future<Map<String, dynamic>> status(
+    String plan,
+    Map<String, dynamic> row,
+  ) async {
+    final f = File(row['file'] as String);
+    return {
+      'state': !f.existsSync()
+          ? 'missing'
+          : f.lengthSync() != row['bytes']
+          ? 'changed'
+          : 'ready',
+    };
   }
 
   @override

@@ -432,6 +432,14 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
                 duplicates++;
               } else {
                 conflicts++;
+                if (snapshot.preferBackup) {
+                  await db.update(
+                    table,
+                    {'data': entry.value},
+                    where: 'key = ?',
+                    whereArgs: [entry.key],
+                  );
+                }
               }
               continue;
             }

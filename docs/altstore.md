@@ -26,13 +26,14 @@ https://github.com/duoduo3697/javbus-next/releases/latest/download/altstore.json
 
 ## 生成源与发布检查
 
-按[发布指南](releasing.md)构建 Android 正式签名包和 iPhoneOS Release。设定仓库外的独占输出目录后：
+按[发布指南](releasing.md)构建 Android 正式签名包和 iPhoneOS Release。将上一正式版的 `altstore.json` 保存为仓库外独占输出目录中的 `previous-altstore.json`，再执行以下命令。
 
 ```sh
 python3 tool/release_bundle.py ios \
   --app build/ios/iphoneos/Runner.app --output "$JNEXT_RELEASE_DIR"
 python3 tool/release_bundle.py source \
-  --ipa "$JNEXT_RELEASE_DIR/jnext-0.1.115-ios-arm64.ipa" \
+  --ipa "$JNEXT_RELEASE_DIR/jnext-0.1.116-ios-arm64.ipa" \
+  --previous "$JNEXT_RELEASE_DIR/previous-altstore.json" \
   --metadata "$JNEXT_RELEASE_DIR/ios-metadata.json" \
   --date "2026-12-23T00:00:00Z" --notes "版本更新说明" \
   --output "$JNEXT_RELEASE_DIR/altstore.json"
