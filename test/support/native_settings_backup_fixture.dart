@@ -17,6 +17,8 @@ import 'package:jnext/features/forum/saved_images_repository.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
 import 'package:jnext/features/profile/site_account.dart';
 import 'package:jnext/features/profile/site_profile_provider.dart';
+import 'package:jnext/features/profile/settings_center.dart';
+import 'package:jnext/features/profile/settings_components.dart';
 import 'package:jnext/shared/data/local_backup_store.dart';
 import 'package:jnext/shared/data/local_store.dart';
 import 'package:jnext/shared/data/site_links.dart';
@@ -27,10 +29,15 @@ import 'package:jnext/shared/data/cache_snapshots.dart';
 import 'package:jnext/shared/data/forum_models.dart';
 import 'package:jnext/features/forum/forum_read_repository.dart';
 import 'package:jnext/shared/widgets/app_feedback.dart';
+import 'package:jnext/features/update/app_update.dart';
+import 'package:jnext/features/update/update_about_page.dart';
+import 'package:jnext/shared/data/platform_actions.dart';
+import 'package:jnext/features/javdb/supplement_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support.dart' show TestCatalogRepository;
+import 'settings_update_fixture.dart';
 
 export 'package:jnext/features/backup/backup_background.dart'
     show backupBackgroundMain;
@@ -106,6 +113,23 @@ Future<void> main() async {
     () async => Directory(info['imagesPath'] as String),
   );
   if (!prefs.containsKey('fixture-seeded')) {
+    await store.writeRecord(
+      'local-media/index-v1',
+      jsonEncode({
+        'directories': [
+          const MediaDirectory(
+            'content://example.invalid/one',
+            '示例目录一',
+          ).toJson(),
+          const MediaDirectory(
+            'content://example.invalid/two',
+            '示例目录二',
+          ).toJson(),
+        ],
+        'videos': [],
+        'matches': {},
+      }),
+    );
     await images.add(
       'javbus:user:123',
       const ImagePostSource(
@@ -134,6 +158,8 @@ Future<void> main() async {
       preferencesProvider.overrideWithValue(prefs),
       localStoreProvider.overrideWithValue(store),
       catalogProvider.overrideWithValue(TestCatalogRepository()),
+      supplementAvailableProvider.overrideWithValue(true),
+      appUpdateProvider.overrideWith(SettingsUpdateFixture.new),
       forumReadRepositoryProvider.overrideWithValue(forum),
       siteLinksProvider.overrideWithValue(SiteLinks(prefs, JavbusClient())),
       profileProvider.overrideWith(FixtureProfile.new),
@@ -145,6 +171,7 @@ Future<void> main() async {
           '注册时间': '2024-05-18',
           '最后访问': '2026-12-22 09:42',
           '在线时间': '128 小时',
+          '统计信息': '好友数 12 | 主题数 37 | 回帖数 284 | 精华数 3 | 分享数 9',
           '个人签名': '记录喜欢的作品，整理自己的收藏。',
           '积分': '1623',
           '里程': '1280',
@@ -165,7 +192,45 @@ Future<void> main() async {
           jsonDecode(await command.readAsString()) as Map<String, dynamic>;
       await command.delete();
       await repo.load();
-      if (op['action'] == 'clock-reset') {
+      if (op['action'] == 'system-info') {
+        final state = container.read(appInfoProvider);
+        final native = await container
+            .read(platformActionsProvider)
+            .systemInfo();
+        await File('${root.path}/qa-result.json').writeAsString(
+          jsonEncode({
+            'ok': true,
+            'nonce': op['nonce'],
+            'provider': state.toString(),
+            'native': native,
+          }),
+        );
+      } else if (op['action'] == 'metrics') {
+        BuildContext? target;
+        void visit(Element element) {
+          if (element.widget is SettingsCenter) target = element;
+          element.visitChildElements(visit);
+        }
+
+        WidgetsBinding.instance.rootElement!.visitChildElements(visit);
+        final media = MediaQuery.of(target!);
+        await File('${root.path}/qa-result.json').writeAsString(
+          jsonEncode({
+            'ok': true,
+            'nonce': op['nonce'],
+            'width': media.size.width,
+            'height': media.size.height,
+            'dpr': media.devicePixelRatio,
+            'fontScale': media.textScaler.scale(15) / 15,
+            'twoPane': SettingsMetrics.wide(target!),
+          }),
+        );
+      } else if (op['action'] == 'update-state') {
+        (container.read(appUpdateProvider.notifier) as SettingsUpdateFixture)
+            .show(op['phase'] as String);
+        await File('${root.path}/qa-result.json')
+            .writeAsString(jsonEncode({'ok': true, 'nonce': op['nonce']}));
+      } else if (op['action'] == 'clock-reset') {
         forum.pending = Completer();
         forum.siteNow = op['warm'] == true
             ? DateTime.utc(2026, 12, 2, 20)

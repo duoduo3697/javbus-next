@@ -12,6 +12,7 @@ import '../backup/backup_models.dart';
 import '../javdb/supplement_page.dart';
 import '../javdb/supplement_state.dart';
 import '../local_media/local_media_page.dart';
+import '../local_media/local_media_repository.dart';
 import '../update/update_about_page.dart';
 import '../forum/forum_images.dart';
 import 'account_pages.dart';
@@ -112,7 +113,7 @@ class _SettingsCenterState extends ConsumerState<SettingsCenter> {
         child: Row(
           children: [
             SizedBox(
-              width: 280,
+              width: SettingsMetrics.sidebarWidth,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   border: Border(
@@ -123,7 +124,7 @@ class _SettingsCenterState extends ConsumerState<SettingsCenter> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 12, 18, 12),
+                      padding: const EdgeInsets.fromLTRB(10, 20, 18, 16),
                       child: Row(
                         children: [
                           BackButton(
@@ -135,6 +136,7 @@ class _SettingsCenterState extends ConsumerState<SettingsCenter> {
                             style: TextStyle(
                               fontSize: 26,
                               fontWeight: FontWeight.w600,
+                              letterSpacing: -.6,
                             ),
                           ),
                         ],
@@ -199,15 +201,58 @@ class _SettingsDetailNavigatorState extends State<_SettingsDetailNavigator> {
   );
 }
 
-class _SettingsNavigation extends ConsumerWidget {
+class _SettingsNavigation extends ConsumerStatefulWidget {
   const _SettingsNavigation({this.selected, this.compact = false});
   final String? selected;
   final bool compact;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SettingsNavigation> createState() =>
+      _SettingsNavigationState();
+}
+
+class _SettingsNavigationState extends ConsumerState<_SettingsNavigation> {
+  final selectedKey = GlobalKey();
+  bool get compact => widget.compact;
+  String? get selected => widget.selected;
+
+  @override
+  void initState() {
+    super.initState();
+    revealSelection();
+  }
+
+  @override
+  void didUpdateWidget(_SettingsNavigation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != selected || oldWidget.compact != compact) {
+      revealSelection();
+    }
+  }
+
+  void revealSelection() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !compact) return;
+      final target = selectedKey.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(profileProvider, (previous, next) {
+      if (previous?.asData?.value.signedIn != next.asData?.value.signedIn) {
+        revealSelection();
+      }
+    });
     final person = ref.watch(profileProvider).asData?.value;
     final signedIn = person?.signedIn == true;
     final theme = ref.watch(themeProvider);
+    final tablet = MediaQuery.sizeOf(context).shortestSide >= 600;
     final cache = ref.watch(cacheBytesProvider).asData?.value;
     final connected = ref.watch(supplementAvailableProvider);
     void open(String name) {
@@ -219,14 +264,22 @@ class _SettingsNavigation extends ConsumerWidget {
     }
 
     Widget entry(String id, String title, IconData icon, {String? value}) =>
-        SettingsRow(
-          title: title,
-          icon: icon,
-          value: value,
-          selected: selected == id,
-          dense: compact,
-          onTap: () => open(id),
-        );
+        compact
+        ? SettingsNavigationRow(
+            key: selected == id ? selectedKey : null,
+            title: title,
+            icon: icon,
+            value: value,
+            selected: selected == id,
+            onTap: () => open(id),
+          )
+        : SettingsRow(
+            title: title,
+            icon: icon,
+            value: value,
+            selected: selected == id,
+            onTap: () => open(id),
+          );
     final sections = [
       (
         '账号与安全',
@@ -246,7 +299,10 @@ class _SettingsNavigation extends ConsumerWidget {
       (
         '内容与存储',
         <Widget>[
-          entry('local-media', '目录管理', FLucideIcons.folder),
+          _DirectorySettingsEntry(
+            builder: (value) =>
+                entry('local-media', '目录管理', FLucideIcons.folder, value: value),
+          ),
           entry('history', '浏览历史', FLucideIcons.history),
           entry('backup', '备份与恢复', FLucideIcons.archiveRestore),
           entry(
@@ -293,71 +349,75 @@ class _SettingsNavigation extends ConsumerWidget {
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () => open(signedIn ? 'account' : 'login'),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    if (remote != null)
-                      ForumAvatar(
-                        name: remote.name,
-                        placeholder: SettingsAvatar(
-                          size: 44,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: tablet ? 88 : 84),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      if (remote != null)
+                        ForumAvatar(
                           name: remote.name,
+                          placeholder: SettingsAvatar(
+                            size: 44,
+                            name: remote.name,
+                          ),
+                          url: remote.avatar,
+                          referer:
+                              'https://www.javbus.com/forum/home.php?mod=space&uid=${remote.uid}&do=profile',
+                          size: 44,
+                        )
+                      else
+                        SettingsAvatar(
+                          name: signedIn ? person!.name : 'J',
+                          size: 44,
                         ),
-                        url: remote.avatar,
-                        referer:
-                            'https://www.javbus.com/forum/home.php?mod=space&uid=${remote.uid}&do=profile',
-                        size: 44,
-                      )
-                    else
-                      SettingsAvatar(
-                        name: signedIn ? person!.name : 'J',
-                        size: 44,
-                      ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            signedIn ? person!.name : '访客',
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w600,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              signedIn ? person!.name : '访客',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            signedIn ? '个人信息' : '登录',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: context.theme.colors.mutedForeground,
+                            const SizedBox(height: 3),
+                            Text(
+                              signedIn ? '个人信息' : '登录',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: context.theme.colors.mutedForeground,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    Icon(
-                      FLucideIcons.chevronRight,
-                      size: 15,
-                      color: context.theme.colors.mutedForeground,
-                    ),
-                  ],
+                      Icon(
+                        FLucideIcons.chevronRight,
+                        size: 15,
+                        color: context.theme.colors.mutedForeground,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           );
     final auth = ref.watch(authRepositoryProvider);
     return SettingsBody(
+      eager: compact,
       padding: EdgeInsets.fromLTRB(
         compact ? 18 : SettingsMetrics.inset(context),
         compact ? 0 : 12,
         compact ? 18 : SettingsMetrics.inset(context),
-        28,
+        compact ? 18 : 28,
       ),
       children: [
         profile,
-        const SizedBox(height: 28),
+        SizedBox(height: compact ? 24 : (tablet ? 28 : 25)),
         for (final (title, children) in sections)
           if (compact) ...[
             Padding(
@@ -366,6 +426,8 @@ class _SettingsNavigation extends ConsumerWidget {
                 title,
                 style: TextStyle(
                   fontSize: 11,
+                  height: 1.5,
+                  fontWeight: FontWeight.w500,
                   color: context.theme.colors.mutedForeground,
                 ),
               ),
@@ -376,6 +438,11 @@ class _SettingsNavigation extends ConsumerWidget {
             SettingsGroup(title: title, children: children),
         if (signedIn || auth?.user != null)
           TextButton(
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              textStyle: const TextStyle(fontSize: 13, height: 1.5),
+            ),
             onPressed: () async {
               final owner = person?.owner;
               if (!await confirm(
@@ -532,6 +599,24 @@ class _SettingsAppearancePageState
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DirectorySettingsEntry extends ConsumerWidget {
+  const _DirectorySettingsEntry({required this.builder});
+  final Widget Function(String? value) builder;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repository = ref.watch(localMediaProvider);
+    return FutureBuilder<void>(
+      future: repository.load(),
+      builder: (context, _) => ListenableBuilder(
+        listenable: repository,
+        builder: (context, _) => builder(
+          repository.loaded ? '${repository.directories.length} 个目录' : null,
+        ),
       ),
     );
   }
