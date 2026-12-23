@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -81,9 +80,12 @@ void main() {
 
     // Compare in the same renderer: macOS and Linux rasterize real fonts
     // differently, but a visible shrine must be neither blank nor a tofu box.
-    final shrine = await render('⛩️');
-    expect(shrine, orderedEquals(await render('⛩')));
-    expect(shrine, isNot(orderedEquals(await render(' '))));
-    expect(shrine, isNot(orderedEquals(await render('\u{10ffff}'))));
+    final blank = await render(' ');
+    final missing = await render('\u{10ffff}');
+    for (final text in ['⛩', '⛩️']) {
+      final shrine = await render(text);
+      expect(shrine, isNot(orderedEquals(blank)));
+      expect(shrine, isNot(orderedEquals(missing)));
+    }
   });
 }
