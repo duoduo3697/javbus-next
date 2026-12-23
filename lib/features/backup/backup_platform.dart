@@ -65,6 +65,17 @@ class BackupPlatform {
     'sha256': hash,
     'cancel': cancel,
   });
+  Future<Map<String, dynamic>> status(
+    String plan,
+    Map<String, dynamic> row,
+  ) async {
+    try {
+      return await call('fileStatus', {'plan': plan, ...row});
+    } catch (_) {
+      return {'state': 'unknown'};
+    }
+  }
+
   Future<void> removeOwned(String plan, String token) =>
       channel.invokeMethod('removeOwned', {'plan': plan, 'file': token});
   Future<void> recoverPublications(Map<String, String?> latest) =>

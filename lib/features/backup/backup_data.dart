@@ -174,8 +174,36 @@ Map<String, dynamic> backupMakerFollows(Object? value) {
   return data;
 }
 
+BackupRecord? makerPreferences(String owner, Object? value) {
+  final source = backupMakerFollows(value);
+  final entries = <String, dynamic>{};
+  for (final e in backupMap(source['entries']).entries) {
+    final v = backupMap(e.value);
+    if ((v['alias'] ?? '') != '' || (v['prefixes'] as List? ?? []).isNotEmpty) {
+      entries[e.key] = {
+        'name': v['name'],
+        'alias': v['alias'] ?? '',
+        'prefixes': v['prefixes'] ?? [],
+        'followed': false,
+      };
+    }
+  }
+  return entries.isEmpty
+      ? null
+      : BackupRecord(owner, 'makers', 'options', {
+          'value': {'entries': entries},
+        });
+}
+
 class BackupCapture {
-  const BackupCapture(this.bundle, this.media, this.leases, this.bytes);
+  const BackupCapture(
+    this.bundle,
+    this.media,
+    this.leases,
+    this.bytes, [
+    this.unreadable = const [],
+  ]);
+  final List<String> unreadable;
   final BackupBundle bundle;
   final Map<String, String> media;
   final List<String> leases;
@@ -219,8 +247,13 @@ class BackupData {
     final index = snapshot.records['local-media/index-v1'];
     if (index != null) {
       final j = backupMap(jsonDecode(index));
-      for (final key in ['matches', 'filmGroups']) {
+      for (final key in ['matches', 'filmGroups', 'imageGroups']) {
         result.addAll((j[key] as Map? ?? {}).keys.whereType<String>());
+      }
+      for (final raw in (j['videos'] as List? ?? [])) {
+        result.addAll(
+          ((raw as Map)['bindings'] as Map? ?? {}).keys.cast<String>(),
+        );
       }
     }
     return result.where(validBackupOwner).toSet();
@@ -234,15 +267,30 @@ class BackupData {
     String? cancel,
   }) async {
     final snapshot = await storage.backupSnapshot(),
-        scopes = plan.owners.toSet();
+        scopes = plan.allOwners ? owners(snapshot) : plan.owners.toSet();
+    final unreadable = <String>[];
+    final keys = plan.allOwners
+        ? [
+            for (final key in plan.modules)
+              if (key == 'local_media')
+                'media_library'
+              else if (backupChoices.containsKey(key))
+                key,
+            if (plan.modules.contains('reading_history')) ...[
+              'guest_library',
+              'searches',
+            ],
+            if (plan.modules.contains('settings')) 'maker_options',
+          ]
+        : plan.modules;
     if (scopes.isEmpty || scopes.any((v) => !validBackupOwner(v))) {
       throw const BackupFailure('请选择明确的账号或访客范围');
     }
     final modules = <String, List<BackupRecord>>{
-      for (final id in plan.modules)
+      for (final id in keys)
         if (backupModules.containsKey(id)) id: [],
     };
-    if (modules.length != plan.modules.length || modules.isEmpty) {
+    if (modules.length != keys.length || modules.isEmpty) {
       throw const BackupFailure('请选择支持的备份内容');
     }
     final media = <String, String>{},
@@ -325,6 +373,7 @@ class BackupData {
               final payload = {...image.toJson()}..remove('file');
               payload['collected'] = image.collected.toUtc().toIso8601String();
               payload.addAll({
+                'bytes': await file.length(),
                 'fileId': attached.hash,
                 'mediaPath': attached.path,
               });
@@ -341,6 +390,17 @@ class BackupData {
               if (!skipMissing) {
                 throw const BackupFailure('部分收藏图片原文件不可读取；可取消或明确跳过后生成不完整备份');
               }
+              final missing = SavedPostImage.fromJson(
+                backupMap(jsonDecode(row.value)),
+              );
+              unreadable.add(
+                BackupRecord(
+                  owner,
+                  jsonEncode([missing.post.id, missing.url]),
+                  'image',
+                  {},
+                ).identity,
+              );
               omissions.add('图片收藏：1 个原文件不可读取');
             }
           }
@@ -371,6 +431,19 @@ class BackupData {
                 entry.key.substring(start.length),
                 prefix,
                 {'value': entry.value},
+              );
+            }
+          }
+          if (modules.containsKey('maker_options') &&
+              entry.key == 'maker-follows/$owner') {
+            final options = makerPreferences(owner, jsonDecode(entry.value));
+            if (options != null) {
+              add(
+                'maker_options',
+                owner,
+                options.id,
+                options.kind,
+                options.data,
               );
             }
           }
@@ -458,7 +531,9 @@ class BackupData {
           }
         }
       }
-      if (modules.containsKey('local_media')) {
+      if (modules.containsKey('local_media') ||
+          modules.containsKey('media_library')) {
+        final groupKey = plan.allOwners ? 'media_library' : 'local_media';
         if (!scopes.contains('device')) {
           throw const BackupFailure('本地影片包含设备级原文件与播放进度，请选择“本机”范围');
         }
@@ -467,58 +542,80 @@ class BackupData {
             ? <String, dynamic>{}
             : backupMap(jsonDecode(raw));
         final exported = <String, String>{};
-        final candidates = (index['videos'] as List? ?? [])
-            .map((j) => LocalVideo.fromJson(backupMap(j)))
-            .where(
-              (v) =>
-                  plan.selectedVideos.isEmpty ||
-                  plan.selectedVideos.contains(v.id),
-            )
-            .toList();
+        final candidates =
+            [
+                  for (final v in index['videos'] as List? ?? [])
+                    LocalVideo.fromJson(backupMap(v)),
+                  if (plan.allOwners)
+                    for (final v in index['images'] as List? ?? [])
+                      LocalVideo.fromJson(backupMap(v)),
+                ]
+                .where(
+                  (v) =>
+                      v.isImage ||
+                      plan.selectedVideos.isEmpty ||
+                      plan.selectedVideos.contains(v.id),
+                )
+                .toList();
         for (final (i, video) in candidates.indexed) {
           try {
             check();
-            final open = await platform.openMedia(
-              video.directory,
-              video.file,
-              cancel: cancel,
-            );
-            leases.add(open['lease'] as String);
-            final attached = await attach(
-              File(open['path'] as String),
-              'videos',
-              video.name.split('.').last.toLowerCase(),
-            );
-            final id =
-                snapshot.records['backup-media-id/${video.id}'] ??
-                backupIdentity(['video', video.id]);
-            exported[video.id] = id;
-            add('local_media', 'device', id, 'video', {
+            final embed = video.isImage
+                ? plan.includePictures
+                : plan.includeVideos;
+            final payload = <String, dynamic>{
               'name': video.name,
               'parent': video.parent,
-              'bytes': await File(open['path'] as String).length(),
+              'bytes': video.bytes,
               'modified': video.modified,
-              'fileId': attached.hash,
-              'mediaPath': attached.path,
               'bindings': {
                 for (final e in video.bindings.entries)
                   if (scopes.contains(e.key)) e.key: e.value,
               },
-            });
+            };
+            if (embed) {
+              final open = await platform.openMedia(
+                video.directory,
+                video.file,
+                cancel: cancel,
+              );
+              leases.add(open['lease'] as String);
+              final file = File(open['path'] as String);
+              final attached = await attach(
+                file,
+                video.isImage ? 'images' : 'videos',
+                video.name.split('.').last.toLowerCase(),
+              );
+              payload.addAll({
+                'bytes': await file.length(),
+                'fileId': attached.hash,
+                'mediaPath': attached.path,
+              });
+            }
+            final id =
+                snapshot.records['backup-media-id/${video.id}'] ??
+                backupIdentity(['video', video.id]);
+            exported[video.id] = id;
+            add(
+              groupKey,
+              'device',
+              id,
+              video.isImage ? 'picture' : 'video',
+              payload,
+            );
+            if (video.isImage) continue;
             final position =
                 int.tryParse(
                   snapshot.records['local-media/progress/${video.id}'] ?? '',
                 ) ??
                 0;
-            add('local_media', 'device', id, 'progress', {
-              'positionMs': position,
-            });
+            add(groupKey, 'device', id, 'progress', {'positionMs': position});
             progress((i + 1) / candidates.length, '正在读取视频原文件');
           } catch (error) {
             check();
             if (!skipMissing) {
               throw BackupFailure(
-                '${error is BackupFailure ? '${error.message}；' : ''}部分所选视频不可读取，请恢复目录授权，或明确跳过后生成不完整备份',
+                '${error is BackupFailure ? '${error.message}；' : ''}部分本地媒体不可读取，请恢复目录授权，或明确跳过后生成不完整备份',
               );
             }
             omissions.add('本地影片：1 个原文件不可读取');
@@ -526,34 +623,42 @@ class BackupData {
         }
         final matches = index['matches'] as Map? ?? {};
         for (final owner in scopes) {
-          final bindings = modules['local_media']!
+          final bindings = modules[groupKey]!
               .where((r) => r.kind == 'video')
               .map((r) => (r.data['bindings'] as Map)[owner])
               .whereType<String>()
               .toSet();
           for (final e in (matches[owner] as Map? ?? {}).entries) {
             if (bindings.contains(e.key)) {
-              add('local_media', owner, e.key as String, 'match', {
+              add(groupKey, owner, e.key as String, 'match', {
                 'value': e.value,
               });
             }
           }
-          for (final rawGroup
-              in ((index['filmGroups'] as Map? ?? {})[owner] as List? ?? [])) {
-            final group = backupMap(rawGroup),
-                oldFiles = (backupMap(rawGroup)['files'] as List)
-                    .cast<String>();
-            final files = oldFiles
-                .map((f) => exported[f])
-                .whereType<String>()
-                .toList();
-            if (files.isEmpty) continue;
-            add('local_media', owner, group['id'] as String, 'group', {
-              'name': group['name'],
-              'files': files,
-            });
-            if (files.length != oldFiles.length) {
-              omissions.add('影片组有 ${oldFiles.length - files.length} 个未导出的成员');
+          for (final groupType in [
+            'filmGroups',
+            if (plan.allOwners) 'imageGroups',
+          ]) {
+            for (final rawGroup
+                in ((index[groupType] as Map? ?? {})[owner] as List? ?? [])) {
+              final group = backupMap(rawGroup),
+                  oldFiles = (backupMap(rawGroup)['files'] as List)
+                      .cast<String>();
+              final files = oldFiles
+                  .map((f) => exported[f])
+                  .whereType<String>()
+                  .toList();
+              if (files.isEmpty) continue;
+              add(
+                groupKey,
+                owner,
+                group['id'] as String,
+                groupType == 'filmGroups' ? 'group' : 'pictureGroup',
+                {'name': group['name'], 'files': files},
+              );
+              if (files.length != oldFiles.length) {
+                omissions.add('影片组有 ${oldFiles.length - files.length} 个未导出的成员');
+              }
             }
           }
         }
@@ -561,7 +666,7 @@ class BackupData {
         if (recent != null) {
           final j = backupMap(jsonDecode(recent));
           if (exported[j['file']] case final String id) {
-            add('local_media', 'device', id, 'recent', {
+            add(groupKey, 'device', id, 'recent', {
               'positionMs': j['position'],
               'durationMs': j['duration'],
             });
@@ -597,11 +702,17 @@ class BackupData {
           }
         }
       }
-      if (scopes.contains('device') && modules.containsKey('settings')) {
+      if (scopes.contains('device') &&
+          (modules.containsKey('settings') ||
+              modules.containsKey('searches'))) {
         for (final key in preferences.getKeys().where(migratablePreference)) {
-          add('settings', 'device', key, 'preference', {
-            'value': preferences.get(key),
-          });
+          add(
+            plan.allOwners && searchPreference(key) ? 'searches' : 'settings',
+            'device',
+            key,
+            'preference',
+            {'value': preferences.get(key)},
+          );
         }
       }
       final now = DateTime.now().toUtc().toIso8601String();
@@ -616,6 +727,7 @@ class BackupData {
         media,
         leases,
         size,
+        unreadable,
       );
     } catch (_) {
       for (final lease in leases) {
@@ -639,8 +751,11 @@ class BackupData {
     BackupBundle bundle,
     Set<String> selected,
     Map<String, String> restoredImages,
-    Map<String, Map<String, dynamic>> restoredVideos,
-  ) async {
+    Map<String, Map<String, dynamic>> restoredVideos, {
+    bool preferBackup = false,
+    bool appendMembers = false,
+    Map<String, String> links = const {},
+  }) async {
     final current = await storage.backupSnapshot();
     final records = <String, String>{},
         drafts = <String, String>{},
@@ -680,14 +795,82 @@ class BackupData {
     final directories = (media['directories'] as List)
         .map((v) => Map<String, dynamic>.from(v as Map))
         .toList();
+    final pictures = (media['images'] as List? ?? [])
+        .map((v) => backupMap(v))
+        .toList();
+    final pictureIds = pictures.map((v) => LocalVideo.fromJson(v).id).toSet();
+    final byPhoto = <String, String>{
+      for (final id in pictureIds)
+        current.records['backup-media-id/$id'] ?? backupIdentity(['video', id]):
+            id,
+    };
     var mediaChanged = false, conflicts = 0, duplicates = 0;
     final validPhysicalIds = videos
         .map((v) => LocalVideo.fromJson(v).id)
         .toSet();
     videoIds.removeWhere((_, physical) => !validPhysicalIds.contains(physical));
+    for (final link in links.entries) {
+      if (!validPhysicalIds.contains(link.value) &&
+          !pictureIds.contains(link.value)) {
+        throw const BackupFailure('关联目录已改变，请重新选择');
+      }
+      (pictureIds.contains(link.value) ? byPhoto : videoIds)[link.key] =
+          link.value;
+      if (current.records['backup-media-id/${link.value}'] != link.key) {
+        replacements['backup-media-id/${link.value}'] = (
+          before: current.records['backup-media-id/${link.value}'],
+          after: link.key,
+        );
+      }
+    }
     // Physical video records must be remapped before groups/progress.
     if (selected.contains('local_media')) {
       for (final r in bundle.modules['local_media'] ?? <BackupRecord>[]) {
+        if (r.kind == 'picture') {
+          final name = backupString(r.data, 'name', max: 1000);
+          if (r.owner != 'device' ||
+              !isLocalImage(name) ||
+              !RegExp(r'^[a-f0-9]{64}$').hasMatch(r.id)) {
+            throw const BackupFailure('图片索引无效');
+          }
+          final dest = restoredVideos[r.id];
+          if (dest == null) {
+            if (!byPhoto.containsKey(r.id)) {
+              throw const BackupFailure('本地图片尚未关联');
+            }
+            continue;
+          }
+          final photo = LocalVideo(
+            directory: dest['directory'] as String,
+            file: dest['file'] as String,
+            name: name,
+            parent: dest['parent'] as String,
+            bytes: dest['bytes'] as int,
+          );
+          final old = byPhoto[r.id];
+          if (old != null) {
+            pictures.removeWhere((p) => LocalVideo.fromJson(p).id == old);
+            for (final gs in (media['imageGroups'] as Map? ?? {}).values) {
+              for (final g in gs as List) {
+                g['files'] = [
+                  for (final id in g['files'])
+                    if (id == old) photo.id else id,
+                ];
+              }
+            }
+          }
+          pictures.add(photo.toJson());
+          byPhoto[r.id] = photo.id;
+          records['backup-media-id/${photo.id}'] = r.id;
+          if (!directories.any((d) => d['token'] == photo.directory)) {
+            directories.add({
+              'token': photo.directory,
+              'name': dest['directoryName'],
+            });
+          }
+          mediaChanged = true;
+          continue;
+        }
         if (r.kind != 'video') continue;
         if (r.owner != 'device') throw const BackupFailure('影片原文件的作用域无效');
         if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(r.id) ||
@@ -718,6 +901,7 @@ class BackupData {
               keptBindings[e.key] != e.value) {
             conflicts++;
           }
+          if (preferBackup) keptBindings[e.key] = e.value as String;
           keptBindings.putIfAbsent(e.key, () => e.value as String);
         }
         if (oldIndex >= 0 && destination == null) {
@@ -892,6 +1076,39 @@ class BackupData {
             } else {
               throw const BackupFailure('收藏记录类型不受支持');
             }
+          case 'maker_options':
+            if (!r.owner.startsWith('javbus:user:') ||
+                r.kind != 'options' ||
+                r.id != 'makers') {
+              throw const BackupFailure('制作商设置归属无效');
+            }
+            final key = 'maker-follows/${r.owner}', old = current.records[key];
+            final value = old == null
+                ? <String, dynamic>{'entries': <String, dynamic>{}}
+                : backupMakerFollows(jsonDecode(old));
+            final entries = backupMap(value['entries']);
+            for (final e in backupMap(
+              backupMakerFollows(d['value'])['entries'],
+            ).entries) {
+              final prior = backupMap(
+                entries[e.key] ?? {'name': e.value['name'], 'followed': false},
+              );
+              for (final k in ['alias', 'prefixes']) {
+                final field = prior[k];
+                if (field == null ||
+                    field == '' ||
+                    (field is List && field.isEmpty) ||
+                    preferBackup) {
+                  prior[k] = e.value[k];
+                } else if (jsonEncode(field) != jsonEncode(e.value[k])) {
+                  conflicts++;
+                }
+              }
+              entries[e.key] = prior;
+            }
+            value['entries'] = entries;
+            replacements[key] = (before: old, after: jsonEncode(value));
+          case 'searches':
           case 'settings':
             if (r.owner != 'device' ||
                 r.kind != 'preference' ||
@@ -909,7 +1126,7 @@ class BackupData {
             validateBackupPreference(r.id, v);
             prefs[r.id] = v as Object;
           case 'local_media':
-            if (r.kind == 'video') continue;
+            if (r.kind == 'video' || r.kind == 'picture') continue;
             if (r.kind == 'progress' || r.kind == 'recent') {
               if (r.owner != 'device' || videoIds[r.id] == null) {
                 throw const BackupFailure('播放记录引用无效');
@@ -956,10 +1173,12 @@ class BackupData {
                   conflicts++;
                 }
               }
+              if (preferBackup) values[r.id] = d['value'];
               values.putIfAbsent(r.id, () => d['value']);
               map[r.owner] = values;
               mediaChanged = true;
-            } else if (r.kind == 'group') {
+            } else if (r.kind == 'group' || r.kind == 'pictureGroup') {
+              final ids = r.kind == 'group' ? videoIds : byPhoto;
               if (!RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(r.id)) {
                 throw const BackupFailure('影片组标识无效');
               }
@@ -969,21 +1188,44 @@ class BackupData {
                 throw const BackupFailure('影片组归属无效');
               }
               final files = (d['files'] as List).cast<String>();
-              if (files.any((id) => videoIds[id] == null)) {
+              if (files.any((id) => ids[id] == null)) {
                 throw const BackupFailure('影片组引用无效');
               }
-              final map = media['filmGroups'] as Map;
+              final map = media.putIfAbsent(
+                r.kind == 'group' ? 'filmGroups' : 'imageGroups',
+                () => <String, dynamic>{},
+              ) as Map;
               final groups = List<dynamic>.from(map[r.owner] as List? ?? []);
               final previous = groups
                   .where((g) => (g as Map)['id'] == r.id)
                   .firstOrNull;
-              if (previous != null) {
+              if (preferBackup) {
+                groups.removeWhere((g) => g['id'] == r.id);
+                final members = files.map((id) => ids[id]!).toSet();
+                for (final g in groups) {
+                  g['files'] = (g['files'] as List)
+                      .where((id) => !members.contains(id))
+                      .toList();
+                }
+              }
+              if (previous != null && !preferBackup) {
                 final candidate = {
                   'id': r.id,
                   'name': backupString(d, 'name', max: 40),
-                  'files': files.map((id) => videoIds[id]!).toList(),
+                  'files': files.map((id) => ids[id]!).toList(),
                 };
-                if (jsonEncode(previous) == jsonEncode(candidate)) {
+                if (appendMembers && previous['name'] == candidate['name']) {
+                  final used = groups
+                      .expand((g) => (g['files'] as List))
+                      .toSet();
+                  previous['files'] = [
+                    ...previous['files'] as List,
+                    ...(candidate['files'] as List).where(
+                      (id) => !used.contains(id),
+                    ),
+                  ];
+                  mediaChanged = true;
+                } else if (jsonEncode(previous) == jsonEncode(candidate)) {
                   duplicates++;
                 } else {
                   conflicts++;
@@ -993,7 +1235,7 @@ class BackupData {
                     .expand((g) => (g as Map)['files'] as List)
                     .toSet();
                 final included = files
-                    .map((id) => videoIds[id]!)
+                    .map((id) => ids[id]!)
                     .where((id) => !taken.contains(id))
                     .toList();
                 if (included.isNotEmpty) {
@@ -1017,6 +1259,7 @@ class BackupData {
     if (mediaChanged) {
       media['directories'] = directories;
       media['videos'] = videos;
+      media['images'] = pictures;
       replacements['local-media/index-v1'] = (
         before: mediaRaw,
         after: jsonEncode(media),

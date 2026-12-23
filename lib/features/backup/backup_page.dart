@@ -12,7 +12,7 @@ import '../../shared/state/local_data_revision.dart';
 import '../../shared/data/site_links.dart';
 import '../../shared/widgets/movie_cards.dart';
 import '../library/maker_follows.dart';
-import '../javdb/supplement_favorites.dart';
+
 import '../forum/saved_images_repository.dart';
 import '../local_media/local_media_repository.dart';
 import '../profile/profile_repository.dart';
@@ -20,6 +20,8 @@ import '../profile/profile_widgets.dart';
 import '../profile/settings_components.dart';
 import 'backup_models.dart';
 import 'backup_repository.dart';
+part 'backup_management.dart';
+part 'backup_restore.dart';
 
 Future<T?> _backupRoute<T>(BuildContext context, Widget page) =>
     Navigator.of(context).push<T>(
@@ -51,17 +53,45 @@ class BackupPage extends ConsumerStatefulWidget {
 
 class _BackupPageState extends ConsumerState<BackupPage> {
   late final repository = ref.read(backupRepositoryProvider);
+  List<BackupFile> outputs = [];
+  int temporary = 0;
+  Map<String, BackupBundle> pending = {};
   bool loading = true;
   String? error;
+  late final AppLifecycleListener lifecycle;
+  int generation = 0;
+  @override
+  void dispose() {
+    lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<void> refreshFiles() async {
+    if (loading ||
+        repository.busy ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final request = ++generation;
+    final files = await repository.files();
+    if (mounted && request == generation) setState(() => outputs = files);
+  }
+
   @override
   void initState() {
     super.initState();
+    lifecycle = AppLifecycleListener(onResume: () => unawaited(refreshFiles()));
     unawaited(load());
   }
 
   Future<void> load() async {
+    generation++;
     try {
       await repository.initializeForeground();
+      outputs = await repository.files();
+      pending = await repository.pendingMedia();
+      temporary = repository.busy ? 0 : await repository.temporaryBytes();
+      error = null;
     } catch (_) {
       error = '备份方案读取失败';
     }
@@ -69,7 +99,6 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   }
 
   Future<void> edit([BackupPlan? plan]) async {
-    final person = ref.read(profileProvider).asData?.value;
     await _backupRoute(
       context,
       BackupPlanEditor(
@@ -78,11 +107,9 @@ class _BackupPageState extends ConsumerState<BackupPage> {
             BackupPlan(
               id: backupId(),
               name: '',
-              owners: [
-                'device',
-                'cinema:guest',
-                if (person?.signedIn == true) person!.owner,
-              ],
+              owners: const ['device'],
+              allOwners: true,
+              includeVideos: false,
               modules: const ['saved_images'],
             ),
       ),
@@ -90,28 +117,19 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (mounted) await load();
   }
 
-  Future<void> import() async {
-    try {
-      final future = repository.inspect();
-      await _backupRoute(
-        context,
-        _BackupProgress(
-          repository: repository,
-          task: future,
-          restoring: true,
-          inspecting: true,
-        ),
-      );
-      final bundle = await future;
-      if (bundle == null || !mounted) return;
-      try {
-        await _backupRoute(context, BackupRestorePage(bundle: bundle));
-      } finally {
-        await repository.discard(bundle);
-      }
-    } catch (e) {
-      if (mounted) inform(context, e is BackupFailure ? e.message : '备份读取未完成');
-    }
+  Future<void> browse(BackupFile? file) async {
+    final chosen = await _backupRoute<BackupFile>(
+      context,
+      _FileBrowser(repository, file),
+    );
+    if (!mounted) return;
+    await load();
+    if (mounted && chosen != null) await import(chosen);
+  }
+
+  Future<void> import([BackupFile? file]) async {
+    await _importBackup(context, repository, file);
+    if (mounted) await load();
   }
 
   @override
@@ -138,25 +156,10 @@ class _BackupPageState extends ConsumerState<BackupPage> {
             )
           : SettingsBody(
               children: [
-                SettingsGroup(
-                  children: [
-                    SettingsRow(
-                      title: '从备份恢复',
-                      value: '.jnext 文件',
-                      icon: FLucideIcons.folderOpen,
-                      onTap: repository.busy ? null : import,
-                    ),
-                  ],
-                ),
                 const _ImportedPendingEntry(),
                 SettingsGroup(
                   title: '备份方案',
                   children: [
-                    if (repository.plans.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 20),
-                        child: Text('暂无备份方案', style: TextStyle(fontSize: 14)),
-                      ),
                     for (final p in repository.plans)
                       SettingsRow(
                         title: p.name,
@@ -165,11 +168,95 @@ class _BackupPageState extends ConsumerState<BackupPage> {
                         value: backupSchedule(p),
                         onTap: repository.busy ? null : () => edit(p),
                       ),
+                    SettingsRow(
+                      title: '新建方案',
+                      icon: FLucideIcons.plus,
+                      onTap: repository.busy ? null : edit,
+                    ),
                   ],
                 ),
-                FButton(
-                  onPress: repository.busy ? null : edit,
-                  child: const Text('新建方案'),
+                SettingsGroup(
+                  title: '备份文件',
+                  children: [
+                    if (outputs.where((f) => f.available).firstOrNull
+                        case final BackupFile file)
+                      _fileRow(file, () => browse(file)),
+                    SettingsRow(
+                      title: '全部备份文件',
+                      icon: FLucideIcons.files,
+                      value:
+                          '${outputs.length} 份${outputs.any((f) => !f.available) ? ' · ${outputs.where((f) => !f.available).length} 份待处理' : ''}',
+                      onTap: () => browse(null),
+                    ),
+                    SettingsRow(
+                      title: '从文件导入',
+                      icon: FLucideIcons.folderOpen,
+                      onTap: repository.busy ? null : () => import(),
+                    ),
+                    for (final bundle in pending.values)
+                      SettingsRow(
+                        title: '继续关联原文件',
+                        value: '${assetsOf(bundle).length} 条',
+                        onTap: () async {
+                          try {
+                            final links = await repository.resolveMedia(bundle);
+                            if (!context.mounted) return;
+                            final result = await _backupRoute<MediaLinks>(
+                              context,
+                              _LinkMedia(bundle, links),
+                            );
+                            if (result != null && result.matched.isNotEmpty) {
+                              await repository.linkPending(bundle, result);
+                              if (!mounted) return;
+                              ref.invalidate(localMediaProvider);
+                              await load();
+                            }
+                          } catch (_) {
+                            if (context.mounted) {
+                              inform(context, '关联未完成，请刷新后重试');
+                            }
+                          }
+                        },
+                      ),
+                  ],
+                ),
+                SettingsGroup(
+                  title: '存储管理',
+                  children: [
+                    SettingsField(
+                      '可读取的备份',
+                      backupBytes(
+                        outputs
+                            .where((f) => f.available)
+                            .fold<int>(0, (sum, f) => sum + f.bytes),
+                      ),
+                    ),
+                    SettingsRow(
+                      title: '临时文件',
+                      value: backupBytes(temporary),
+                      trailing: TextButton(
+                        onPressed: temporary == 0 || repository.busy
+                            ? null
+                            : () async {
+                                if (!await confirm(
+                                  context,
+                                  '清理临时文件？',
+                                  '只清理中断任务留下的副本，预计释放 ${backupBytes(temporary)}。备份和原文件会保留。',
+                                  action: '清理',
+                                )) {
+                                  return;
+                                }
+                                try {
+                                  await repository.temporaryBytes(clean: true);
+                                  if (mounted) await load();
+                                } catch (_) {
+                                  if (context.mounted) inform(context, '清理未完成');
+                                }
+                              },
+                        child: const Text('清理'),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -185,14 +272,19 @@ class BackupPlanEditor extends ConsumerStatefulWidget {
 }
 
 class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
-  late BackupPlan plan = widget.plan;
+  late BackupPlan plan = widget.plan.change({
+    'modules': widget.plan.modules
+        .map(categoryOf)
+        .where(backupChoices.containsKey)
+        .toSet()
+        .toList(),
+  });
   late final name = TextEditingController(text: plan.name);
   late final repository = ref.read(backupRepositoryProvider);
   bool saving = false;
   bool get valid =>
       name.text.trim().isNotEmpty &&
       plan.folder.isNotEmpty &&
-      plan.owners.isNotEmpty &&
       plan.modules.isNotEmpty;
   @override
   void initState() {
@@ -215,7 +307,20 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
     if (saving) return false;
     setState(() => saving = true);
     try {
-      plan = plan.change({'name': name.text.trim()});
+      if (!plan.allOwners &&
+          !await confirm(
+            context,
+            '更新旧版备份方案？',
+            '此后将包含本机、访客和所有账号的所选内容。站内收藏与待核对记录不再导出。',
+            action: '更新方案',
+          )) {
+        return false;
+      }
+      plan = plan.change({
+        'name': name.text.trim(),
+        'allOwners': true,
+        'owners': ['device'],
+      });
       await repository.savePlan(plan);
       plan = repository.plans.firstWhere((p) => p.id == plan.id);
       if (mounted && close) Navigator.pop(context);
@@ -231,47 +336,50 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
   }
 
   Future<void> run() async {
-    if (!await save(close: false) || !mounted) return;
-    final snapshot = await repository.data.storage.backupSnapshot();
-    var bytes = 0;
-    if (plan.modules.contains('local_media') &&
-        snapshot.records['local-media/index-v1'] != null) {
-      final index = backupMap(
-        jsonDecode(snapshot.records['local-media/index-v1']!),
-      );
-      for (final j in index['videos'] as List) {
-        final video = LocalVideo.fromJson(backupMap(j));
-        if (plan.selectedVideos.isEmpty ||
-            plan.selectedVideos.contains(video.id)) {
-          bytes += video.bytes;
-        }
+    if (saving) return;
+    setState(() => saving = true);
+    try {
+      final estimate = await repository.estimate(plan);
+      final bytes = estimate.bytes(plan);
+      final free = (await repository.platform.workspace())['freeBytes'] as int;
+      final old = plan.update && plan.files.isNotEmpty
+          ? plan.files.last['bytes'] as int
+          : 0;
+      if (!mounted) return;
+      if (await _backupRoute<bool>(
+                context,
+                _ConfirmExport(
+                  plan.change({'name': name.text.trim()}),
+                  bytes,
+                  old,
+                  free,
+                ),
+              ) !=
+              true ||
+          !mounted) {
+        return;
       }
-    }
-    final old = plan.update && plan.files.isNotEmpty
-        ? plan.files.last['bytes'] as int? ?? 0
-        : 0;
-    final estimated = bytes * 3 + old * 2;
-    if (!mounted ||
-        !await confirm(
-          context,
-          '开始备份？',
-          '将所选范围保存为一个未加密的 .jnext 文件，图片与视频包含原文件。${estimated > 0 ? '临时与输出空间保守估计约 ${backupBytes(estimated)}，还需计入收藏图片和元数据。' : ''}Android 需临时暂存视频以读取系统授权目录，任务结束会清除暂存。不移动原文件。',
-          action: '开始备份',
-        )) {
+    } catch (_) {
+      if (mounted) inform(context, '无法读取备份内容，请检查目录');
       return;
+    } finally {
+      if (mounted) setState(() => saving = false);
     }
-    if (!mounted) return;
+    if (!mounted || !await save(close: false) || !mounted) return;
     await execute(false);
   }
 
   Future<void> execute(bool skip) async {
     try {
       final task = repository.export(plan, skipMissing: skip);
-      await _backupRoute(
+      final choice = await _backupRoute<BackupFile>(
         context,
         _BackupProgress(repository: repository, task: task),
       );
       await task;
+      if (mounted && choice != null) {
+        await _importBackup(context, repository, choice);
+      }
       if (!mounted) return;
       final updated = repository.plans
           .where((p) => p.id == plan.id)
@@ -295,44 +403,17 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
     }
   }
 
-  Future<void> scopes() async {
-    try {
-      final snapshot = await repository.data.storage.backupSnapshot();
-      final values = repository.data.owners(snapshot).toList()..sort();
-      if (!mounted) return;
-      final selected = await _backupRoute<Set<String>>(
-        context,
-        _BackupChoices(
-          title: '备份范围',
-          choices: {for (final id in values) id: backupOwnerLabel(id)},
-          selected: plan.owners.toSet(),
-        ),
-      );
-      if (mounted && selected != null) {
-        setState(() => plan = plan.change({'owners': selected.toList()}));
-      }
-    } catch (_) {
-      if (mounted) inform(context, '本机范围读取失败，请重试');
-    }
-  }
-
   Future<void> modules() async {
-    final result = await _backupRoute<Set<String>>(
-      context,
-      _BackupChoices(
-        title: '备份内容',
-        choices: backupModules,
-        selected: plan.modules.toSet(),
-        subtitles: const {
-          'saved_images': '原图与 GIF',
-          'local_media': '视频原文件、分组与播放进度',
-          'pending_submissions': '只恢复待核对记录，不重新提交',
-          'online_favorites': '只恢复本机快照，不改站内收藏',
-        },
-      ),
-    );
-    if (mounted && result != null) {
-      setState(() => plan = plan.change({'modules': result.toList()}));
+    try {
+      final estimate = await repository.estimate(plan);
+      if (!mounted) return;
+      final result = await _backupRoute<BackupPlan>(
+        context,
+        _ContentPicker(plan, estimate),
+      );
+      if (mounted && result != null) setState(() => plan = result);
+    } catch (_) {
+      if (mounted) inform(context, '无法读取本机内容');
     }
   }
 
@@ -410,18 +491,14 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
           title: '内容',
           children: [
             SettingsRow(
-              title: '备份范围',
-              value: '${plan.owners.length} 项',
-              subtitle: plan.owners.map(backupOwnerLabel).join('、'),
-              onTap: saving ? null : scopes,
-            ),
-            SettingsRow(
               title: '备份内容',
               value: '${plan.modules.length} 项',
-              subtitle: plan.modules.map((id) => backupModules[id]).join('、'),
+              subtitle: plan.modules.contains('local_media')
+                  ? _mediaSummary(plan)
+                  : plan.modules.map((e) => backupChoices[e]).join('、'),
               onTap: saving ? null : modules,
             ),
-            if (plan.modules.contains('local_media'))
+            if (plan.modules.contains('local_media') && plan.includeVideos)
               SettingsRow(
                 title: '视频选择',
                 value: plan.selectedVideos.isEmpty
@@ -431,7 +508,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
               ),
             SettingsRow(
               title: '目标目录',
-              value: plan.folderName.isEmpty ? '选择目录' : plan.folderName,
+              subtitle: plan.folderName.isEmpty ? '选择目录' : plan.folderName,
               icon: FLucideIcons.folderOpen,
               onTap: saving
                   ? null
@@ -515,7 +592,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
             ],
           )
         else
-          const _BackupNote('未选模块与账号保持不变，App 中删除的内容仍留在备份中。'),
+          const _BackupNote('更新图片收藏会移除已取消的图片。新建备份可保留不同时间的版本。'),
         if (plan.status != null)
           SettingsGroup(
             title: '最近执行',
@@ -532,7 +609,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
                 ),
             ],
           ),
-        if (existing) ...[
+        ...[
           FButton(
             onPress: saving || repository.busy || !valid ? null : run,
             child: const Text('立即备份'),
@@ -540,7 +617,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
           const SizedBox(height: 12),
         ],
         FButton(
-          variant: existing ? FButtonVariant.outline : FButtonVariant.primary,
+          variant: FButtonVariant.outline,
           onPress: saving || !valid ? null : save,
           child: Text(saving ? '正在保存…' : '保存方案'),
         ),
@@ -551,16 +628,22 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
               onPressed: saving
                   ? null
                   : () async {
-                      if (!await confirm(
-                        context,
-                        '删除此备份方案？',
-                        '自动安排同时关闭，已经生成的备份文件保留。',
-                        action: '删除方案',
-                      )) {
-                        return;
-                      }
                       try {
+                        final files = (await repository.files())
+                            .where((f) => f.plan.id == plan.id && f.available)
+                            .toList();
+                        if (!context.mounted) return;
+                        final remove = await _backupRoute<bool>(
+                          context,
+                          _DeletePlan(plan, files),
+                        );
+                        if (remove == null) return;
                         await repository.removePlan(plan);
+                        if (remove) {
+                          for (final f in files) {
+                            await repository.deleteFile(f);
+                          }
+                        }
                         if (context.mounted) Navigator.pop(context);
                       } catch (_) {
                         if (context.mounted) inform(context, '方案删除未完成');
@@ -810,164 +893,6 @@ class _BackupSchedulePageState extends State<_BackupSchedulePage> {
   );
 }
 
-class BackupRestorePage extends ConsumerStatefulWidget {
-  const BackupRestorePage({super.key, required this.bundle});
-  final BackupBundle bundle;
-  @override
-  ConsumerState<BackupRestorePage> createState() => _BackupRestorePageState();
-}
-
-class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
-  late final selected = widget.bundle.modules.keys.toSet();
-  Map<String, dynamic>? folder;
-  @override
-  Widget build(BuildContext context) => PageFrame(
-    title: '恢复备份',
-    maxWidth: SettingsMetrics.detailWidth,
-    child: SettingsBody(
-      children: [
-        SettingsGroup(
-          children: [
-            SettingsField(
-              '数据归属',
-              widget.bundle.owners.map(backupOwnerLabel).join('、'),
-            ),
-            SettingsField(
-              '备份时间',
-              DateTime.parse(widget.bundle.updated)
-                  .toLocal()
-                  .toString()
-                  .split('.')
-                  .first,
-            ),
-          ],
-        ),
-        if (widget.bundle.partial)
-          SettingsGroup(
-            title: '不完整备份',
-            children: [
-              for (final omission in widget.bundle.omissions)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(omission, style: const TextStyle(fontSize: 13)),
-                ),
-            ],
-          ),
-        if (widget.bundle.unsupported.isNotEmpty)
-          _BackupNote(
-            '当前版本不支持：${widget.bundle.unsupported.join('、')}。只会恢复下方明确选择的独立模块。',
-          ),
-        SettingsGroup(
-          title: '恢复内容',
-          children: [
-            for (final e in widget.bundle.modules.entries)
-              SettingsRow(
-                title: backupModules[e.key]!,
-                subtitle: '${e.value.length} 条记录',
-                trailing: Checkbox(
-                  value: selected.contains(e.key),
-                  onChanged: (_) => setState(() {
-                    if (!selected.remove(e.key)) selected.add(e.key);
-                  }),
-                ),
-                onTap: () => setState(() {
-                  if (!selected.remove(e.key)) selected.add(e.key);
-                }),
-              ),
-          ],
-        ),
-        if (selected.contains('local_media'))
-          SettingsGroup(
-            children: [
-              SettingsRow(
-                title: '视频恢复目录',
-                value: folder?['name'] as String? ?? '选择目录',
-                icon: FLucideIcons.folderOpen,
-                onTap: () async {
-                  try {
-                    final value = await ref
-                        .read(backupRepositoryProvider)
-                        .platform
-                        .pickFolder();
-                    if (mounted && value != null) {
-                      setState(() => folder = value);
-                    }
-                  } catch (_) {
-                    if (context.mounted) inform(context, '目录选择未完成');
-                  }
-                },
-              ),
-            ],
-          ),
-        const _BackupNote(
-          '合并恢复：重复项跳过，冲突保留本机内容。图片恢复到应用专属目录，视频在所选位置新建独立目录。站内收藏快照只恢复到本机，登录与目录授权不会从备份恢复。',
-        ),
-        FButton(
-          onPress:
-              selected.isEmpty ||
-                  (selected.contains('local_media') && folder == null)
-              ? null
-              : () async {
-                  if (widget.bundle.unsupported.isNotEmpty &&
-                      !await confirm(
-                        context,
-                        '只恢复支持的内容？',
-                        '不支持的模块保留在原备份中，本次不会恢复。',
-                        action: '恢复所选内容',
-                      )) {
-                    return;
-                  }
-                  if (!context.mounted) return;
-                  final repository = ref.read(backupRepositoryProvider);
-                  try {
-                    final task = repository.restore(
-                      widget.bundle,
-                      selected,
-                      videoFolder: folder?['token'] as String?,
-                    );
-                    await _backupRoute(
-                      context,
-                      _BackupProgress(
-                        repository: repository,
-                        task: task,
-                        restoring: true,
-                      ),
-                    );
-                    await task;
-                    ref.invalidate(savedImagesRepositoryProvider);
-                    ref.invalidate(savedImagesProvider);
-                    ref.invalidate(localMediaProvider);
-                    ref.invalidate(browsingProvider);
-                    ref.invalidate(importedBackupPendingProvider);
-                    if (selected.contains('online_favorites')) {
-                      ref.invalidate(favoritesProvider);
-                      ref.invalidate(supplementSavedProvider);
-                      ref.invalidate(supplementActorsProvider);
-                      ref.invalidate(makerFollowsProvider);
-                    }
-                    if (selected.contains('settings')) {
-                      ref.invalidate(themeProvider);
-                      ref.invalidate(movieCardSizeProvider);
-                      ref.invalidate(movieRangeProvider);
-                      ref.invalidate(historyProvider);
-                      ref.invalidate(fc2HistoryProvider);
-                      ref.read(siteLinksProvider).reloadLocal();
-                    }
-                    ref.read(localDataRevisionProvider.notifier).changed();
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (e) {
-                    if (context.mounted) {
-                      inform(context, e is BackupFailure ? e.message : '恢复未完成');
-                    }
-                  }
-                },
-          child: const Text('开始恢复'),
-        ),
-      ],
-    ),
-  );
-}
-
 class _ImportedPendingEntry extends ConsumerWidget {
   const _ImportedPendingEntry();
   @override
@@ -1175,12 +1100,22 @@ class _BackupProgressState extends State<_BackupProgress> {
                                 ('added', '新增记录'),
                                 ('restoredFiles', '恢复原文件'),
                                 ('duplicates', '重复跳过'),
-                                ('conflicts', '冲突保留本机'),
+                                (
+                                  'conflicts',
+                                  a.result!['preferBackup'] == true
+                                      ? '冲突采用备份'
+                                      : '冲突保留本机',
+                                ),
+                                if ((a.result!['repaired'] ?? 0) > 0)
+                                  ('repaired', '修复或替换原图'),
+                                if ((a.result!['unlinked'] ?? 0) > 0)
+                                  ('unlinked', '待关联媒体'),
                                 ('restoredPreferences', '偏好已恢复'),
                                 ('preferenceFailures', '偏好未恢复'),
                               ]
                             : [
                                 ('name', '文件'),
+                                ('folderName', '保存位置'),
                                 ('count', '记录'),
                                 ('bytes', '大小'),
                               ])
@@ -1193,6 +1128,25 @@ class _BackupProgressState extends State<_BackupProgress> {
                         ),
                   ],
                 ),
+                if (!widget.restoring && a.result!['file'] != null)
+                  TextButton(
+                    onPressed: () async {
+                      final files = await widget.repository.files();
+                      if (!context.mounted) return;
+                      final file = files
+                          .where(
+                            (f) => f.token == a.result!['file'] && f.available,
+                          )
+                          .firstOrNull;
+                      final choice = await _backupRoute<BackupFile>(
+                        context,
+                        _FileBrowser(widget.repository, file),
+                      );
+                      if (!context.mounted) return;
+                      Navigator.pop(context, choice);
+                    },
+                    child: const Text('查看备份文件'),
+                  ),
                 for (final value in (a.result!['omissions'] as List? ?? []))
                   _BackupNote(value.toString()),
                 for (final value in (a.result!['warnings'] as List? ?? []))
@@ -1215,4 +1169,34 @@ class _BackupProgressState extends State<_BackupProgress> {
       );
     },
   );
+}
+
+Future<void> _importBackup(
+  BuildContext context,
+  BackupRepository repository,
+  BackupFile? file,
+) async {
+  try {
+    final future = repository.inspect(plan: file?.plan, token: file?.token);
+    await _backupRoute(
+      context,
+      _BackupProgress(
+        repository: repository,
+        task: future,
+        restoring: true,
+        inspecting: true,
+      ),
+    );
+    final bundle = await future;
+    if (bundle == null || !context.mounted) return;
+    try {
+      await _backupRoute(context, BackupRestorePage(bundle: bundle));
+    } finally {
+      await repository.discard(bundle);
+    }
+  } catch (e) {
+    if (context.mounted) {
+      inform(context, e is BackupFailure ? e.message : '备份读取未完成');
+    }
+  }
 }

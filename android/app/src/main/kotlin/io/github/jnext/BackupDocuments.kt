@@ -48,6 +48,20 @@ class BackupDocuments(private val context: Context, private val worker: Executor
             catch (_: Exception) { pending = null; result.error("picker_failed", "无法打开系统文件选择器", null) }
             return
         }
+        if (call.method == "shareBackup") {
+            try {
+                val a = call.arguments as Map<*, *>
+                val uri = owned(a["plan"] as String, a["file"] as String)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                checkNotNull(host).startActivity(Intent.createChooser(share, "分享备份"))
+                result.success(emptyMap<String, Any>())
+            } catch (_: Exception) { result.error("share","无法分享备份文件",null) }
+            return
+        }
         if (call.method == "schedule") {
             try { BackupJobService.schedule(context, (call.arguments as Map<*, *>)["plans"] as List<*>); result.success(null) }
             catch (_: Exception) { result.error("schedule_failed", "自动备份安排未保存，请重试", null) }
@@ -86,6 +100,31 @@ class BackupDocuments(private val context: Context, private val worker: Executor
                     "readExisting" -> {
                         val uri = owned(a["plan"] as String, a["file"] as String)
                         copyInput(uri, (a["cancel"] as? String)?.let { File(it) })
+                    }
+                    "fileStatus" -> {
+                        val uri = owned(a["plan"] as String,a["file"] as String)
+                        try {
+                            resolver.query(uri,arrayOf(OpenableColumns.SIZE,OpenableColumns.DISPLAY_NAME),null,null,null)?.use { cursor ->
+                                if (!cursor.moveToFirst()) mapOf("state" to "missing")
+                                else if (cursor.getString(1) != a["name"] || (!cursor.isNull(0) && cursor.getLong(0) != (a["bytes"] as Number).toLong())) mapOf("state" to "changed")
+                                else mapOf("state" to "ready","folder" to folderName(uri))
+                            } ?: mapOf("state" to "unknown")
+                        } catch (_: SecurityException) { mapOf("state" to "denied") }
+                    }
+                    "relocate", "deleteVerified" -> {
+                        val token = a["file"] as String
+                        val original = owned(a["plan"] as String,token)
+                        val uri = if (call.method=="relocate") checkNotNull(child(authorizedTree(a["folder"] as String),a["name"] as String)) else original
+                        resolver.query(uri,arrayOf(OpenableColumns.SIZE,OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                            check(it.moveToFirst() && it.getString(1)==a["name"] && it.getLong(0)==(a["bytes"] as Number).toLong())
+                        } ?: error("文件不可读")
+                        if(a["digest"]!=null) check(resolver.openInputStream(uri)?.use { hash(it) } == a["digest"])
+                        if(call.method=="relocate") check(prefs.edit().putString("recovered/$token",uri.toString()).commit())
+                        else {
+                            check(DocumentsContract.deleteDocument(resolver,uri))
+                            check(prefs.edit().remove("output/$token").remove("uri/$token").remove("recovered/$token").commit())
+                        }
+                        emptyMap<String,Any>()
                     }
                     "publish" -> publish(a)
                     "commitPublication" -> { finishPublication(a["plan"] as String, a["file"] as String); null }
@@ -143,6 +182,7 @@ class BackupDocuments(private val context: Context, private val worker: Executor
         require(uri.scheme == "content" && uri.authority == tree.authority && DocumentsContract.isChildDocument(resolver, document(tree), uri))
         return resolver.openFileDescriptor(uri, "r") ?: error("文件不可读")
     }
+    private fun folderName(tree: Uri): String = DocumentsContract.getTreeDocumentId(tree).replace("primary:", "内部存储 / ").replace("/", " / ").trim()
     private fun documentExists(uri: Uri): Boolean = resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
     private fun document(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
     private fun authorizedTree(value: String, writable: Boolean = true): Uri {
@@ -225,6 +265,7 @@ class BackupDocuments(private val context: Context, private val worker: Executor
             j.put("phase", "completing"); log()
             val completed = DocumentsContract.renameDocument(resolver, temp, name) ?: error("提供器不支持安全完成")
             j.put("completed", completed.toString()).put("phase", "completed"); log()
+            check(resolver.openInputStream(completed)?.use { hash(it,cancel=cancel) } == expected)
             check(prefs.edit().putString("output/$token", plan).putString("uri/$token", completed.toString()).commit())
             // Previous remains recoverable until Dart commits the new pointer
             // in SQLite. Recovery uses that pointer after a crash.
@@ -250,7 +291,8 @@ class BackupDocuments(private val context: Context, private val worker: Executor
         val completing = j.getString("phase") in setOf("completing", "completed")
         val completed = if (completing) child(tree, j.getString("name")) else null
         val token = j.optString("token", j.optString("completed"))
-        if (committed != null && token == committed && completed != null) {
+        if (committed != null && token == committed) {
+            checkNotNull(completed) { "未找到已保存的文件，保留上一份备份" }
             rollback?.let { check(DocumentsContract.deleteDocument(resolver, it)) }
             val previous = j.optString("previousToken")
             if (previous.isNotEmpty() && previous != token) check(prefs.edit().remove("output/$previous").remove("uri/$previous").remove("recovered/$previous").commit())
@@ -291,7 +333,7 @@ class BackupDocuments(private val context: Context, private val worker: Executor
                     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     val tree = authorizedTree(uri.toString())
                     val name = resolver.query(document(tree), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "备份目录"
-                    mapOf("token" to tree.toString(), "name" to name)
+                    mapOf("token" to tree.toString(), "name" to if(tree.authority=="com.android.externalstorage.documents") folderName(tree) else name)
                 } else copyInput(uri, cancel)
                 main.post { request.second.success(value) }
             } catch (_: Exception) { main.post { request.second.error("backup_selection", "无法读取文件或保存目录授权，请检查本机空间后重试", null) } }

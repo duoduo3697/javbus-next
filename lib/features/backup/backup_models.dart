@@ -3,7 +3,31 @@ import 'dart:math';
 
 const backupFormat = 'io.github.jnext.backup';
 const backupFormatVersion = 1;
+const backupChoices = {
+  'saved_images': '图片收藏',
+  'local_media': '本地媒体',
+  'reading_history': '历史记录',
+  'drafts': '草稿',
+  'settings': '个性化设置',
+};
+const backupDescriptions = {
+  'saved_images': '论坛收藏的原图和 GIF',
+  'local_media': '分组、影片匹配和播放进度',
+  'reading_history': '浏览、搜索、阅读进度及访客观影记录',
+  'drafts': '已保存的发帖和回复草稿',
+  'settings': '外观、筛选偏好、制作商别名和番号前缀',
+};
+String categoryOf(String key) => switch (key) {
+  'guest_library' || 'searches' => 'reading_history',
+  'maker_options' => 'settings',
+  'media_library' => 'local_media',
+  _ => key,
+};
+bool searchPreference(String key) => key.startsWith('history.');
 const backupModules = {
+  'media_library': '本地媒体',
+  'maker_options': '制作商设置',
+  'searches': '搜索历史',
   'saved_images': '图片收藏',
   'local_media': '本地影片',
   'guest_library': '观影记录',
@@ -96,9 +120,22 @@ class BackupBundle {
   final List<String> omissions, unsupported;
   final String? sourcePath;
   bool get partial => omissions.isNotEmpty;
+  BackupBundle withModules(Map<String, List<BackupRecord>> values) =>
+      BackupBundle(
+        id: id,
+        created: created,
+        updated: updated,
+        revision: revision,
+        modules: values,
+        omissions: omissions,
+        unsupported: unsupported,
+        sourcePath: sourcePath,
+      );
   Set<String> get owners => {
     ...modules.values.expand((r) => r.map((v) => v.owner)),
-    for (final r in modules['local_media'] ?? <BackupRecord>[])
+    for (final r in (modules['local_media'] ?? <BackupRecord>[]).followedBy(
+      modules['media_library'] ?? [],
+    ))
       if (r.kind == 'video' && r.data['bindings'] is Map)
         ...(r.data['bindings'] as Map).keys.cast<String>(),
   };
@@ -113,6 +150,9 @@ class BackupPlan {
     required this.modules,
     this.folder = '',
     this.folderName = '',
+    this.allOwners = false,
+    this.includePictures = false,
+    this.includeVideos = true,
     this.update = true,
     this.automatic = false,
     this.frequency = 'daily',
@@ -131,6 +171,7 @@ class BackupPlan {
   });
   final String id, name, folder, folderName, frequency;
   final List<String> owners, modules, selectedVideos;
+  final bool allOwners, includePictures, includeVideos;
   final bool update, automatic, charging;
   final int weekday, day, hour, minute, keep;
   final String? lastFile, lastRun, status, scheduledAt;
@@ -166,6 +207,9 @@ class BackupPlan {
     'modules': modules,
     'folder': folder,
     'folderName': folderName,
+    'allOwners': allOwners,
+    'includePictures': includePictures,
+    'includeVideos': includeVideos,
     'update': update,
     'automatic': automatic,
     'frequency': frequency,
@@ -191,6 +235,9 @@ class BackupPlan {
       modules: (j['modules'] as List).cast<String>(),
       folder: j['folder'] as String? ?? '',
       folderName: j['folderName'] as String? ?? '',
+      allOwners: j['allOwners'] == true,
+      includePictures: j['includePictures'] == true,
+      includeVideos: j['includeVideos'] != false,
       update: j['update'] as bool? ?? true,
       automatic: j['automatic'] as bool? ?? false,
       frequency: j['frequency'] as String? ?? 'daily',

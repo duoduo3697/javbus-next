@@ -14,6 +14,8 @@ import 'backup_archive.dart';
 import 'backup_data.dart';
 import 'backup_models.dart';
 import 'backup_platform.dart';
+part 'backup_files.dart';
+part 'backup_preview.dart';
 
 final backupRepositoryProvider = Provider((ref) {
   final repository = BackupRepository(
@@ -57,7 +59,8 @@ class BackupRepository extends ChangeNotifier {
   final BackupPlatform platform;
   BackupActivity activity = const BackupActivity();
   List<BackupPlan> plans = [];
-  String? _cancel, _selected;
+  List<BackupPlan> retired = [];
+  String? _cancel, _selected, selectedName;
   Directory? _task;
   bool _disposed = false;
   bool automaticSupported = false;
@@ -74,6 +77,10 @@ class BackupRepository extends ChangeNotifier {
   Future<void> load() async {
     final rows = await data.store.records('backup/plan/');
     plans = rows.values.map((v) => BackupPlan.fromJson(jsonDecode(v))).toList();
+    retired = (await data.store.records('backup/detached/')).values
+        .map((v) => BackupPlan.fromJson(jsonDecode(v)))
+        .where((p) => !plans.any((a) => a.id == p.id))
+        .toList();
     plans.sort((a, b) => a.name.compareTo(b.name));
     final info = await platform.workspace();
     automaticSupported = info['automatic'] == true;
@@ -121,7 +128,7 @@ class BackupRepository extends ChangeNotifier {
         plan.modules.isEmpty ||
         plan.owners.isEmpty ||
         plan.folder.isEmpty) {
-      throw const BackupFailure('请填写名称、范围、内容与目标目录');
+      throw const BackupFailure('请填写方案名称、选择备份内容与目标目录');
     }
     if (plan.owners.any((v) => !validBackupOwner(v)) ||
         plan.modules.any((v) => !backupModules.containsKey(v))) {
@@ -215,6 +222,14 @@ class BackupRepository extends ChangeNotifier {
     if (busy) throw const BackupFailure('请等待当前任务完成');
     final key = 'backup/plan/${plan.id}';
     final previous = await data.store.readRecord(key);
+    if (previous == null) return;
+    final saved = BackupPlan.fromJson(jsonDecode(previous));
+    if (saved.files.isNotEmpty) {
+      await data.store.writeRecord(
+        'backup/detached/${plan.id}',
+        jsonEncode(saved.change({'automatic': false}).toJson()),
+      );
+    }
     await data.store.writeRecord(key, null);
     try {
       await load();
@@ -298,6 +313,11 @@ class BackupRepository extends ChangeNotifier {
         final committed =
             await data.store.readRecord('backup/restore-commit/${j['id']}') !=
             null;
+        await _resolveReplacements(
+          (j['replaced'] as List? ?? []).cast<String>(),
+          j['id'] as String,
+          committed,
+        );
         if (!committed) {
           await _rollbackImages((j['images'] as List).cast<String>());
         }
@@ -340,6 +360,31 @@ class BackupRepository extends ChangeNotifier {
     }
   }
 
+  Future<void> _resolveReplacements(
+    List<String> names,
+    String task,
+    bool committed,
+  ) async {
+    if (names.isEmpty) return;
+    final root = (await data.images.directory()).path;
+    for (final path in names) {
+      if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(task) ||
+          !path.startsWith('$root/') ||
+          !RegExp(r'^[A-Za-z0-9_-]+/[a-f0-9]{32}\.(png|jpg|gif|webp|bmp)$')
+              .hasMatch(path.substring(root.length + 1))) {
+        throw const BackupFailure('图片恢复路径无效');
+      }
+      final old = File('$path.previous-$task');
+      if (await old.exists()) {
+        if (committed) {
+          await old.delete();
+        } else {
+          await old.rename(path);
+        }
+      }
+    }
+  }
+
   Future<void> _rollbackImages(List<String> names) async {
     final root = (await data.images.directory()).absolute.path;
     for (final name in names) {
@@ -373,11 +418,24 @@ class BackupRepository extends ChangeNotifier {
         cancel: _cancel,
       );
       _check();
+      if (plan.allOwners &&
+          capture.bundle.count == 0 &&
+          !(plan.update &&
+              plan.lastFile != null &&
+              plan.modules.contains('saved_images'))) {
+        throw const BackupFailure('没有可备份的内容');
+      }
       var oldBytes = 0;
       if (plan.update && plan.lastFile != null) {
         _progress(0, '正在读取上一份备份');
         final saved = await platform.readExisting(plan, cancel: _cancel);
         existing = saved['path'] as String;
+        final expected = plan.files
+            .where((f) => f['file'] == plan.lastFile)
+            .firstOrNull?['digest'];
+        if (expected != null && await _digest(File(existing)) != expected) {
+          throw const BackupFailure('原备份文件已变化，已停止覆盖，请核对文件或新建备份');
+        }
         oldBytes = saved['bytes'] as int;
       }
       final required = capture.bytes * 3 + oldBytes * 2 + 64 * 1024 * 1024;
@@ -387,6 +445,9 @@ class BackupRepository extends ChangeNotifier {
       final output = '${_task!.path}/output.jnext';
       final result = await runBackupArchive<Map<String, dynamic>>({
         'action': 'write',
+        'contentPlan': plan.allOwners,
+        'imageOwners': plan.allOwners ? null : plan.owners,
+        'unreadableImages': capture.unreadable,
         'bundle': capture.bundle,
         'media': capture.media,
         'existing': existing,
@@ -413,6 +474,13 @@ class BackupRepository extends ChangeNotifier {
         ...plan.files,
         {
           'file': published['file'],
+          'folderName': plan.folderName,
+          'folder': plan.folder,
+          'digest': digest,
+          'bundleId': bundle.id,
+          'revision': bundle.revision,
+          'count': bundle.count,
+          'partial': bundle.partial,
           'name': published['name'],
           'at': DateTime.now().toUtc().toIso8601String(),
           'bytes': published['bytes'],
@@ -481,6 +549,8 @@ class BackupRepository extends ChangeNotifier {
         warnings.add('本次备份已完成，下一次自动安排未保存，请重新打开方案检查');
       }
       final report = {
+        'file': published['file'],
+        'folderName': plan.folderName,
         'name': published['name'],
         'bytes': published['bytes'],
         'count': bundle.count,
@@ -528,9 +598,17 @@ class BackupRepository extends ChangeNotifier {
     }
   });
 
-  Future<BackupBundle?> inspect() => _exclusive((info) async {
+  Future<BackupBundle?> inspect({
+    BackupPlan? plan,
+    String? token,
+  }) => _exclusive((info) async {
     _progress(0, '请选择 .jnext 备份文件');
-    final file = await platform.pickBackup(cancel: _cancel);
+    final file = plan == null
+        ? await platform.pickBackup(cancel: _cancel)
+        : await platform.readExisting(
+            plan.change({'lastFile': token}),
+            cancel: _cancel,
+          );
     if (file == null) return null;
     try {
       _progress(0, '正在校验备份');
@@ -544,6 +622,7 @@ class BackupRepository extends ChangeNotifier {
       final kept = '${info['path']}/selected-${backupId()}.jnext';
       await File(file['path'] as String).rename(kept);
       _selected = kept;
+      selectedName = file['name'] as String?;
       _state(const BackupActivity());
       return BackupBundle(
         id: bundle.id,
@@ -578,6 +657,8 @@ class BackupRepository extends ChangeNotifier {
     BackupBundle bundle,
     Set<String> selected, {
     String? videoFolder,
+    bool preferBackup = false,
+    MediaLinks? mediaLinks,
   }) => _exclusive((info) async {
     if (selected.isEmpty ||
         selected.any((m) => !bundle.modules.containsKey(m))) {
@@ -587,7 +668,24 @@ class BackupRepository extends ChangeNotifier {
     if (source == null || !await File(source).exists()) {
       throw const BackupFailure('备份选择已失效，请重新选择');
     }
-    final required = await File(source).length() * 2 + 64 * 1024 * 1024;
+    final hasMedia = selected.any((k) => categoryOf(k) == 'local_media');
+    final links = hasMedia
+        ? mediaLinks ?? await resolveMedia(bundle)
+        : MediaLinks();
+    if (hasMedia) {
+      for (final r in assetsOf(bundle)) {
+        if (links.matched[r.id] case final String identity) {
+          final parts = jsonDecode(identity) as List;
+          if (!await platform.mediaAvailable(
+            parts.first as String,
+            parts.last as String,
+          )) {
+            throw const BackupFailure('本地文件不可读，请重新关联');
+          }
+        }
+      }
+    }
+    final required = await restoreSpace(bundle, selected, links);
     if ((info['freeBytes'] as int) < required) {
       throw BackupFailure('恢复预计需要约 ${backupBytes(required)} 的临时与文件空间，当前空间不足');
     }
@@ -598,7 +696,20 @@ class BackupRepository extends ChangeNotifier {
       'quota': (info['freeBytes'] as int) + await File(source).length(),
       'extractTo': _task!.path,
       'selected': selected.toList(),
+      'paths': <String>[
+        for (final key in selected)
+          for (final r in bundle.modules[key] ?? <BackupRecord>[])
+            if (!isAsset(r) || links.copy(r))
+              if (r.data['mediaPath'] case final String path) path,
+      ],
     }, onProgress: _progress);
+    final pending = hasMedia
+        ? _linkedBundle(bundle, links, pending: true)
+        : null;
+    if (hasMedia) {
+      bundle = _linkedBundle(bundle, links);
+      selected = {...selected, 'local_media'}..remove('media_library');
+    }
     final current = await data.storage.backupSnapshot();
     final restoredImages = <String, String>{},
         restoredVideos = <String, Map<String, dynamic>>{};
@@ -613,7 +724,7 @@ class BackupRepository extends ChangeNotifier {
       },
       {
         for (final r in bundle.modules['local_media'] ?? <BackupRecord>[])
-          if (r.kind == 'video')
+          if (isAsset(r) && links.copy(r))
             r.id: {
               'directory': 'validation',
               'file': r.id,
@@ -622,36 +733,34 @@ class BackupRepository extends ChangeNotifier {
               'bytes': r.data['bytes'],
             },
       },
+      links: links.matched,
+      preferBackup: preferBackup,
     );
-    final created = <String>[];
+    final created = <String>[], replaced = <String>[];
+    var repaired = 0, imageConflicts = 0;
     var restoredFiles = 0, duplicateFiles = 0;
     Map<String, dynamic>? group;
     var committed = false;
     final taskId = _task!.path.split('/').last.substring('task-'.length);
     final journal = File('${_task!.path}/restore-journal.json');
     Future<void> log() => journal.writeAsString(
-      jsonEncode({'id': taskId, 'images': created, 'group': group}),
+      jsonEncode({
+        'id': taskId,
+        'images': created,
+        'replaced': replaced,
+        'group': group,
+      }),
       flush: true,
     );
     await log();
     try {
       if (selected.contains('saved_images')) {
         final root = await data.images.directory();
-        for (final r in bundle.modules['saved_images'] ?? <BackupRecord>[]) {
+        final rows = bundle.modules['saved_images'] ?? <BackupRecord>[];
+        final imageIndex = _imageIndex(current, rows);
+        for (final r in rows) {
           _check();
-          final prefix = 'saved-images/${backupScope(r.owner)}/';
-          final existing = current.records.entries
-              .where((e) => e.key.startsWith(prefix))
-              .map(
-                (e) => SavedPostImage.fromJson(backupMap(jsonDecode(e.value))),
-              )
-              .where((i) => jsonEncode([i.post.id, i.url]) == r.id)
-              .firstOrNull;
-          if (existing != null &&
-              await (await data.images.file(r.owner, existing)).exists()) {
-            duplicateFiles++;
-            continue;
-          }
+          final existing = imageIndex[r.identity];
           final path = backupString(r.data, 'mediaPath', max: 300),
               hash = backupString(r.data, 'fileId', max: 64);
           final source = extracted[path];
@@ -659,65 +768,65 @@ class BackupRepository extends ChangeNotifier {
             throw const BackupFailure('图片原文件缺失');
           }
           final input = await File(source).open();
-          final extension = originalImageExtension(await input.read(64));
-          await input.close();
+          final String extension;
+          try {
+            extension = originalImageExtension(await input.read(64));
+          } finally {
+            await input.close();
+          }
           if (!path.endsWith('.$extension')) {
             throw const BackupFailure('图片格式校验失败');
           }
-          final name =
-              existing?.file ??
-              '${backupIdentity([r.owner, r.id]).substring(0, 32)}.$extension';
+          final name = existing?.file ?? _imageName(r);
           if (!name.endsWith('.$extension')) {
-            throw const BackupFailure('已有图片记录的格式不同，未覆盖；请先处理失效的收藏');
+            throw const BackupFailure('已有图片格式不同，未覆盖');
           }
           final target = File('${root.path}/${backupScope(r.owner)}/$name');
           if (await target.exists()) {
-            if ((await sha256.bind(target.openRead()).first).toString() !=
-                hash) {
-              throw const BackupFailure('恢复位置存在不同文件，未覆盖');
+            if (await _digest(target) == hash) {
+              if (existing != null) duplicateFiles++;
+              if (existing == null) restoredImages[r.identity] = name;
+              continue;
             }
+            if (existing == null) throw const BackupFailure('恢复位置存在不同文件，未覆盖');
+            if (!await _brokenImage(target, extension)) {
+              imageConflicts++;
+              if (!preferBackup) continue;
+            }
+            replaced.add(target.path);
+            await log();
+            await target.rename('${target.path}.previous-$taskId');
           } else {
             created.add(target.path);
             await log();
-            await target.parent.create(recursive: true);
-            await File(source).copy(target.path);
-            restoredFiles++;
           }
+          await target.parent.create(recursive: true);
+          await File(source).copy(target.path);
+          if (await _digest(target) != hash) {
+            throw const BackupFailure('图片写入校验失败');
+          }
+          if (existing != null) repaired++;
+          restoredFiles++;
           if (existing == null) restoredImages[r.identity] = name;
         }
       }
       if (selected.contains('local_media')) {
         for (final r in bundle.modules['local_media'] ?? <BackupRecord>[]) {
-          if (r.kind != 'video') continue;
+          if (!isAsset(r)) continue;
           _check();
-          final raw = current.records['local-media/index-v1'];
-          final old = raw == null
-              ? null
-              : (backupMap(jsonDecode(raw))['videos'] as List)
-                    .map((j) => LocalVideo.fromJson(backupMap(j)))
-                    .where(
-                      (v) =>
-                          (current.records['backup-media-id/${v.id}'] ??
-                              backupIdentity(['video', v.id])) ==
-                          r.id,
-                    )
-                    .firstOrNull;
-          if (old != null) {
-            try {
-              if (await platform.mediaAvailable(old.directory, old.file)) {
-                duplicateFiles++;
-                continue;
-              }
-            } catch (_) {
-              _check(); /* Restore a missing original into a new owned directory. */
-            }
+          if (links.matched.containsKey(r.id)) {
+            duplicateFiles++;
+            continue;
           }
           if (videoFolder == null) throw const BackupFailure('请选择视频恢复目录');
           group ??= await platform.beginRestore(videoFolder, taskId);
           await log();
           final path = backupString(r.data, 'mediaPath', max: 300),
               hash = backupString(r.data, 'fileId', max: 64);
-          if (extracted[path] == null || !path.startsWith('media/videos/')) {
+          if (extracted[path] == null ||
+              !path.startsWith(
+                r.kind == 'picture' ? 'media/images/' : 'media/videos/',
+              )) {
             throw const BackupFailure('视频原文件缺失');
           }
           final restored = await platform.restoreVideo(
@@ -742,10 +851,13 @@ class BackupRepository extends ChangeNotifier {
         selected,
         restoredImages,
         restoredVideos,
+        links: links.matched,
+        preferBackup: preferBackup,
       );
       final snapshot = prepared.snapshot;
       final merged = await data.storage.mergeBackup(
         LocalBackupSnapshot(
+          preferBackup: preferBackup,
           records: {
             ...snapshot.records,
             'backup/restore-commit/$taskId': 'complete',
@@ -753,7 +865,17 @@ class BackupRepository extends ChangeNotifier {
           drafts: snapshot.drafts,
           favorites: snapshot.favorites,
           history: snapshot.history,
-          replacements: snapshot.replacements,
+          replacements: {
+            ...snapshot.replacements,
+            if (pending != null)
+              'backup/unlinked/${backupIdentity(bundle.id)}': (
+                before: current
+                    .records['backup/unlinked/${backupIdentity(bundle.id)}'],
+                after: jsonEncode([
+                  for (final r in pending.modules['local_media']!) r.toJson(),
+                ]),
+              ),
+          },
         ),
       );
       committed = true;
@@ -762,8 +884,12 @@ class BackupRepository extends ChangeNotifier {
           restoredPreferences = 0;
       for (final e in prepared.preferences.entries) {
         if (data.preferences.containsKey(e.key)) {
+          if (jsonEncode(data.preferences.get(e.key)) == jsonEncode(e.value)) {
+            duplicateFiles++;
+            continue;
+          }
           preferenceConflicts++;
-          continue;
+          if (!preferBackup) continue;
         }
         try {
           final success = switch (e.value) {
@@ -787,14 +913,21 @@ class BackupRepository extends ChangeNotifier {
         }
       }
       if (group != null) await platform.finishRestore(group);
+      await _resolveReplacements(replaced, taskId, true);
       await journal.delete();
       await data.store.writeRecord('backup/restore-commit/$taskId', null);
       final report = {
         'added': merged.added - 1,
         'restoredFiles': restoredFiles,
+        'repaired': repaired,
+        'preferBackup': preferBackup,
+        'unlinked': pending == null ? 0 : assetsOf(pending).length,
         'duplicates': merged.duplicates + prepared.duplicates + duplicateFiles,
         'conflicts':
-            merged.conflicts + prepared.conflicts + preferenceConflicts,
+            merged.conflicts +
+            prepared.conflicts +
+            preferenceConflicts +
+            imageConflicts,
         'preferenceFailures': preferenceFailures,
         'restoredPreferences': restoredPreferences,
         'warnings': [if (restoredPreferences > 0) '部分浏览偏好将在重新进入页面或重启应用后生效'],
@@ -811,6 +944,7 @@ class BackupRepository extends ChangeNotifier {
     } catch (_) {
       if (!committed) {
         await _rollbackImages(created);
+        await _resolveReplacements(replaced, taskId, false);
         if (group != null) await platform.rollbackRestore(group);
         if (await journal.exists()) await journal.delete();
       }

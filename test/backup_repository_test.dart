@@ -55,6 +55,371 @@ void main() {
     return (await repository.inspect())!;
   }
 
+  BackupPlan content(List<String> modules) =>
+      plan(modules).change({'allOwners': true, 'includeVideos': false});
+  Future<SavedPostImage> addPicture(String owner, String post) =>
+      data.images.add(
+        owner,
+        ImagePostSource(id: 'javbus:post:$post', title: '示例', author: '示例'),
+        'https://example.invalid/shared.png',
+        base64Decode(pixel),
+      );
+  Future<BackupBundle> updateImages({bool skip = false}) async {
+    await repository.export(repository.plans.single, skipMissing: skip);
+    platform.selectedInput = repository.plans.single.lastFile;
+    return (await repository.inspect())!;
+  }
+
+  const a = 'javbus:user:100', b = 'javbus:user:200';
+  test('forget unavailable file keeps the actual file and resets only its update target', () async {
+    await exportImport(content(['settings']));
+    final f = (await repository.files()).single;
+    final file = File(f.token);
+    final path = file.path;
+    final moved = await file.rename('$path.moved');
+    final missing = (await repository.files()).single;
+    expect(missing.state, 'missing');
+    await moved.rename(path);
+    await expectLater(
+      repository.forgetFile(missing),
+      throwsA(isA<BackupFailure>()),
+    );
+    await file.rename('$path.moved');
+    await repository.forgetFile(missing);
+    expect(await moved.exists(), isTrue);
+    expect(await repository.files(), isEmpty);
+    expect(repository.plans.single.lastFile, isNull);
+    expect(repository.plans.single.lastRun, isNull);
+    await repository.export(repository.plans.single);
+    expect((await repository.files()).single.available, isTrue);
+    expect(await moved.exists(), isTrue);
+  });
+  test('forget retired changed file leaves external bytes alone', () async {
+    await exportImport(content(['settings']));
+    final f = (await repository.files()).single;
+    await repository.removePlan(repository.plans.single);
+    final file = await File(f.token).writeAsString('other content');
+    final changed = (await repository.files()).single;
+    expect(changed.state, 'changed');
+    await repository.forgetFile(changed);
+    expect(repository.retired, isEmpty);
+    expect(await file.readAsString(), 'other content');
+  });
+  test(
+    'changed output is not overwritten even if its length still matches',
+    () async {
+      final bundle = await exportImport(content(['settings']));
+      final plan = repository.plans.single;
+      final original = File(plan.lastFile!);
+      final bytes = await original.readAsBytes();
+      bytes.last ^= 1;
+      await original.writeAsBytes(bytes, flush: true);
+      await expectLater(
+        repository.export(plan),
+        throwsA(
+          isA<BackupFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('已变化'),
+          ),
+        ),
+      );
+      expect(await original.readAsBytes(), bytes);
+      expect(repository.plans.single.lastFile, plan.lastFile);
+      expect(platform.outputs, hasLength(1));
+      await repository.discard(bundle);
+    },
+  );
+
+  test(
+    'production import filters old site snapshots and pending messages',
+    () async {
+      platform.selectedInput = 'test/fixtures/backup/v1-all-modules.jnext';
+      final original = (await repository.inspect())!;
+      expect(original.modules, contains('online_favorites'));
+      expect(original.modules, contains('pending_submissions'));
+      final visible = importable(original);
+      expect(visible.modules, isNot(contains('online_favorites')));
+      expect(visible.modules, isNot(contains('pending_submissions')));
+      expect(
+        visible.modules.keys.map(categoryOf).toSet(),
+        backupChoices.keys.toSet(),
+      );
+      expect(visible.sourcePath, original.sourcePath);
+      await repository.discard(original);
+    },
+  );
+  test(
+    'preview distinguishes a broken photo from a different local original',
+    () async {
+      final image = await addPicture(a, '1');
+      final bundle = await exportImport(content(['saved_images']));
+      final file = await data.images.file(a, image);
+      Future<RestorePreview> preview() =>
+          repository.preview(bundle, {'saved_images'}, MediaLinks());
+      expect((await preview()).duplicates, 1);
+      await file.writeAsBytes([1, 2, 3]);
+      expect((await preview()).repaired, 1);
+      await repository.restore(bundle, {'saved_images'});
+      final bytes = base64Decode(pixel);
+      expect(await file.readAsBytes(), bytes);
+      await file.writeAsBytes([...bytes, 1]);
+      expect((await preview()).differences.single.title, '收藏图片');
+      await repository.restore(bundle, {'saved_images'});
+      expect(await file.length(), bytes.length + 1);
+      await repository.restore(bundle, {'saved_images'}, preferBackup: true);
+      expect(await file.readAsBytes(), bytes);
+    },
+  );
+  test(
+    'unselected pictures remain intact when updating settings alone',
+    () async {
+      final image = await addPicture(a, '1');
+      await exportImport(content(['saved_images']));
+      await data.images.remove(a, image);
+      await repository.savePlan(
+        repository.plans.single.change({
+          'modules': ['settings'],
+        }),
+      );
+      final updated = await updateImages();
+      expect(updated.modules['saved_images'], hasLength(1));
+      expect(updated.modules['settings'], isNotEmpty);
+    },
+  );
+  test(
+    'image updates mirror cancellations even when the last image is removed',
+    () async {
+      final x = await addPicture(a, '1'),
+          y = await addPicture(a, '2'),
+          z = await addPicture(b, '1');
+      final first = await exportImport(content(['saved_images']));
+      expect(first.count, 3);
+      await data.images.remove(a, x);
+      final second = await updateImages();
+      expect(second.count, 2);
+      expect(
+        second.modules['saved_images']!.map((r) => r.owner),
+        unorderedEquals([a, b]),
+      );
+      await data.images.remove(a, y);
+      await data.images.remove(b, z);
+      final last = await updateImages();
+      expect(last.count, 0);
+      expect(last.revision, 3);
+    },
+  );
+  test(
+    'identical bytes restore to independent files for each post and account',
+    () async {
+      await addPicture(a, '1');
+      await addPicture(a, '2');
+      await addPicture(b, '1');
+      final bundle = await exportImport(content(['saved_images']));
+      for (final owner in [a, b]) {
+        for (final im in await data.images.list(owner)) {
+          await data.images.remove(owner, im);
+        }
+      }
+      final restored = await repository.restore(bundle, {'saved_images'});
+      expect(restored['restoredFiles'], 3);
+      final entries = await data.images.list(a);
+      expect(entries[0].file, isNot(entries[1].file));
+      await data.images.remove(a, entries[0]);
+      for (final owner in [a, b]) {
+        final single = (await data.images.list(owner)).single;
+        expect(
+          await (await data.images.file(owner, single)).readAsBytes(),
+          base64Decode(pixel),
+        );
+      }
+    },
+  );
+  test('explicitly skipped missing image retains its old original but not cancelled siblings', () async {
+    final missing = await addPicture(a, '1'),
+        cancelled = await addPicture(a, '2');
+    await exportImport(content(['saved_images']));
+    await (await data.images.file(a, missing)).delete();
+    await data.images.remove(a, cancelled);
+    await expectLater(
+      repository.export(repository.plans.single),
+      throwsA(isA<BackupFailure>()),
+    );
+    final updated = await updateImages(skip: true);
+    expect(updated.partial, isTrue);
+    expect(updated.count, 1);
+    await repository.restore(updated, {'saved_images'});
+    expect(
+      await (await data.images.file(a, missing)).readAsBytes(),
+      base64Decode(pixel),
+    );
+  });
+  test('repair broken original and roll back replacement on failure', () async {
+    final image = await addPicture(a, '1');
+    final bundle = await exportImport(content(['saved_images']));
+    final file = await data.images.file(a, image);
+    await file.writeAsBytes([1, 2, 3]);
+    store.failMerge = true;
+    await expectLater(
+      repository.restore(bundle, {'saved_images'}),
+      throwsA(isA<BackupFailure>()),
+    );
+    expect(await file.readAsBytes(), [1, 2, 3]);
+    store.failMerge = false;
+    final report = await repository.restore(bundle, {'saved_images'});
+    expect(report['repaired'], 1);
+    expect(await file.readAsBytes(), base64Decode(pixel));
+  });
+  test('new plans isolate local aliases, guest notes and searches from website data', () async {
+    store.values['maker-follows/$a'] = jsonEncode({
+      'entries': {
+        'javbus:studio:sample': {
+          'name': '示例',
+          'followed': true,
+          'alias': '别名',
+          'prefixes': ['ABC'],
+        },
+      },
+    });
+    store.values['cinema/entry/Q1'] = jsonEncode({
+      'favorite': true,
+      'rating': 3,
+      'note': '示例',
+    });
+    await data.preferences.setStringList('history.search', ['搜索']);
+    final bundle = await exportImport(content(['settings', 'reading_history']));
+    expect(
+      bundle.modules.keys,
+      containsAll(['settings', 'searches', 'maker_options', 'guest_library']),
+    );
+    expect(bundle.modules.keys, isNot(contains('online_favorites')));
+    expect(
+      jsonEncode(bundle.modules['maker_options']!.first.data),
+      isNot(contains('"followed":true')),
+    );
+    await data.preferences.setString('theme', 'light');
+    store.values.remove('maker-follows/$a');
+    final input = importable(bundle);
+    await repository.restore(
+      input,
+      input.modules.keys.toSet(),
+      preferBackup: true,
+    );
+    expect(data.preferences.getString('theme'), 'dark');
+    expect(store.values['maker-follows/$a'], contains('别名'));
+    expect(
+      store.values['maker-follows/$a'],
+      isNot(contains('"followed":true')),
+    );
+  });
+  test('metadata-only video keeps pending progress across devices and can be linked later', () async {
+    const old = LocalVideo(
+      directory: 'old',
+      file: 'a',
+      name: 'demo.mp4',
+      parent: '测试',
+      bytes: 10,
+    );
+    const next = LocalVideo(
+      directory: 'new',
+      file: 'b',
+      name: 'demo.mp4',
+      parent: '测试',
+      bytes: 10,
+    );
+    void register(LocalVideo video) {
+      store.values['local-media/index-v1'] = jsonEncode({
+        'directories': [
+          {'token': video.directory, 'name': '测试'},
+        ],
+        'videos': [video.toJson()],
+        'matches': {},
+        'filmGroups': {},
+      });
+    }
+
+    register(old);
+    store.values['local-media/progress/${old.id}'] = '6300';
+    final bundle = await exportImport(content(['local_media']));
+    expect(assetsOf(bundle).single.data.containsKey('mediaPath'), isFalse);
+    store.values.remove('local-media/index-v1');
+    final report = await repository.restore(bundle, {'media_library'});
+    expect(report['unlinked'], 1);
+    final pending = (await repository.pendingMedia()).values.single;
+    register(next);
+    platform.sources[next.id] = (await File(
+      '${root.path}/test.mp4',
+    ).writeAsBytes(List.filled(10, 1))).path;
+    final links = await repository.resolveMedia(pending);
+    expect(links.matched.length, 1);
+    await repository.linkPending(pending, links);
+    expect(store.values['local-media/progress/${next.id}'], '6300');
+    expect(await repository.pendingMedia(), isEmpty);
+  });
+  test(
+    'local picture originals and picture groups round trip independently',
+    () async {
+      final source = await File('${root.path}/a.png')
+          .writeAsBytes(base64Decode(pixel));
+      final photo = LocalVideo(
+        directory: 'a',
+        file: 'b',
+        name: 'a.png',
+        parent: '图片',
+        bytes: await source.length(),
+      );
+      platform.sources[photo.id] = source.path;
+      store.values['local-media/index-v1'] = jsonEncode({
+        'videos': [],
+        'directories': [],
+        'images': [photo.toJson()],
+        'imageGroups': {
+          a: [
+            {
+              'id': 'g',
+              'name': '示例',
+              'files': [photo.id],
+            },
+          ],
+        },
+      });
+      final bundle = await exportImport(
+        content(['local_media']).change({'includePictures': true}),
+      );
+      store.values.remove('local-media/index-v1');
+      final report = await repository.restore(bundle, {
+        'media_library',
+      }, videoFolder: 'dir');
+      expect(report['restoredFiles'], 1);
+      final index = jsonDecode(store.values['local-media/index-v1']!);
+      final image = LocalVideo.fromJson(backupMap(index['images'].single));
+      expect(index['imageGroups'][a].single['files'], [image.id]);
+      expect(
+        await File(platform.sources[image.id]!).readAsBytes(),
+        base64Decode(pixel),
+      );
+      expect(
+        (await repository.restore(bundle, {'media_library'}))['restoredFiles'],
+        0,
+      );
+    },
+  );
+  test(
+    'deleting plan retains file ledger and cleaning staging spares live inputs',
+    () async {
+      final bundle = await exportImport(content(['settings']));
+      await repository.removePlan(repository.plans.single);
+      expect(repository.retired.single.files.length, 1);
+      final tmp = Directory(
+        '${File(bundle.sourcePath!).parent.path}/task-${backupId()}',
+      );
+      await tmp.create();
+      await File('${tmp.path}/stub').writeAsBytes([1, 2]);
+      expect(await repository.temporaryBytes(clean: true), 2);
+      expect(await File(bundle.sourcePath!).exists(), isTrue);
+    },
+  );
+
   test(
     'mode changes keep independent snapshots registered for later retention',
     () async {
