@@ -83,6 +83,29 @@ class WeeklySite extends RankingSite {
 }
 
 void main() {
+  test(
+    'same ten films reuse verified classifications and first period page',
+    () async {
+      final site = WeeklySite()..ids = List.generate(10, (i) => 'normal$i');
+      final f = await supplement(fixture: site);
+      final repo = SupplementCatalog(
+        TestCatalogRepository(),
+        f.session,
+        MemoryStore(),
+      );
+      addTearDown(repo.dispose);
+      final calls = site.adapter.calls;
+      var start = calls.length;
+      expect((await repo.fetchRecommendations(-1)).items, hasLength(10));
+      expect(calls.length - start, 12);
+      start = calls.length;
+      expect((await repo.fetchRecommendations(-1)).items, hasLength(10));
+      expect(calls.length - start, 1);
+      await repo.fetchRecommendationPeriods();
+      expect(calls.length - start, 1);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
   test('weekly uses only the issue parameter, verifies unknown types and retains site order', () async {
     final f = await supplement(fixture: WeeklySite());

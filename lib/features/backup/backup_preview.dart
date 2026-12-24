@@ -189,6 +189,8 @@ extension BackupPreparation on BackupRepository {
   }
 
   Future<MediaLinks> resolveMedia(BackupBundle bundle) async {
+    final assets = assetsOf(bundle);
+    if (assets.isEmpty) return MediaLinks();
     final current = await data.storage.backupSnapshot(), out = MediaLinks();
     final map = backupMap(
       jsonDecode(current.records['local-media/index-v1'] ?? '{}'),
@@ -204,7 +206,6 @@ extension BackupPreparation on BackupRepository {
         (byName[jsonEncode([v.name, v.bytes])] ??= []).add(v);
       }
     }
-    final assets = assetsOf(bundle);
     for (final r in assets) {
       final exact = byId[r.id];
       if (exact != null) {
@@ -263,6 +264,7 @@ extension BackupPreparation on BackupRepository {
     final rows = selected.contains('saved_images')
         ? bundle.modules['saved_images'] ?? <BackupRecord>[]
         : <BackupRecord>[];
+    final resolveImage = data.images.batchFileResolver();
     final index = _imageIndex(current, rows);
     for (final r in rows) {
       final image = index[r.identity];
@@ -270,7 +272,7 @@ extension BackupPreparation on BackupRepository {
         result.added++;
         continue;
       }
-      final f = await data.images.file(r.owner, image);
+      final f = await resolveImage(r.owner, image);
       if (!await f.exists() || await f.length() == 0) {
         result.repaired++;
         continue;

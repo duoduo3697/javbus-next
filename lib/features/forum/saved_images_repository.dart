@@ -92,21 +92,55 @@ final savedImagesProvider = FutureProvider.autoDispose
       (ref, owner) => ref.read(savedImagesRepositoryProvider).list(owner),
     );
 
+class _SavedImageIndex {
+  final byUrl = <String, SavedPostImage>{};
+  final byPost = <(String, String), SavedPostImage>{};
+  void remember(SavedPostImage image) {
+    final previous = byUrl[image.url];
+    if (previous == null || !previous.collected.isAfter(image.collected)) {
+      byUrl[image.url] = image;
+    }
+    byPost[(image.post.id, image.url)] = image;
+  }
+}
+
 class SavedImagesRepository {
   SavedImagesRepository(this.store, this.directory);
   final LocalStore store;
   final Future<Directory> Function() directory;
   Future<void> _pending = Future.value();
-  final _reuse = <String, Future<Map<String, SavedPostImage>>>{};
-  Future<Map<String, SavedPostImage>> _byUrl(String owner) async {
-    final images = await list(owner);
-    return {for (final image in images.reversed) image.url: image};
+  final _reuse = <String, Future<_SavedImageIndex>>{};
+  Future<_SavedImageIndex> _index(String owner) async {
+    final pending = _reuse[owner] ??= list(owner).then((images) {
+      final index = _SavedImageIndex();
+      for (final image in images.reversed) {
+        index.remember(image);
+      }
+      return index;
+    });
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_reuse[owner], pending)) _reuse.remove(owner);
+      rethrow;
+    }
   }
+
+  // Only reuse the platform directory within one export or preview.
+  Future<File> Function(String, SavedPostImage) batchFileResolver() {
+    Future<Directory>? pending;
+    return (owner, image) async {
+      final root = await (pending ??= directory());
+      return File('${root.path}/${_scope(owner)}/${image.file}');
+    };
+  }
+
+  Future<SavedPostImage?> find(String owner, String postId, String url) async =>
+      (await _index(owner)).byPost[(postId, url)];
 
   Future<Uint8List?> bytesForUrl(String owner, String url) async {
     try {
-      final images = await (_reuse[owner] ??= _byUrl(owner));
-      final image = images[url];
+      final image = (await _index(owner)).byUrl[url];
       if (image == null) return null;
       return await (await file(owner, image)).readAsBytes();
     } on Object {
@@ -151,11 +185,9 @@ class SavedImagesRepository {
     String url,
     Uint8List bytes,
   ) => _serial(() async {
-    _reuse.remove(owner);
     if (isRemovedForumImage(url, bytes)) throw const RemovedForumImage();
-    final existing = (await list(owner))
-        .where((i) => i.post.id == post.id && i.url == url)
-        .firstOrNull;
+    final index = await _index(owner);
+    final existing = index.byPost[(post.id, url)];
     if (existing != null && await (await file(owner, existing)).exists()) {
       return existing;
     }
@@ -185,9 +217,11 @@ class SavedImagesRepository {
       rethrow;
     }
     if (existing != null) {
+      _reuse.remove(owner);
       await store.writeRecord('${_prefix(owner)}${existing.file}', null);
+    } else {
+      index.remember(image);
     }
-    _reuse.remove(owner);
     return image;
   });
   Future<void> remove(String owner, SavedPostImage image) => _serial(() async {

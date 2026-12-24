@@ -740,6 +740,7 @@ class BackupRepository extends ChangeNotifier {
             },
       },
       links: links.matched,
+      snapshot: current,
       preferBackup: preferBackup,
     );
     final created = <String>[], replaced = <String>[];

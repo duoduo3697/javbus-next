@@ -27,7 +27,15 @@ abstract final class PostFavoriteId {
 }
 
 abstract interface class LocalStore {
-  Future<Set<String>> favorites({String owner = 'javbus:guest'});
+  Future<Set<String>> favorites({
+    String owner = 'javbus:guest',
+    ContentKind? kind,
+  });
+  Future<void> observeFavorites(
+    String owner,
+    Map<String, bool> states,
+    Map<String, CatalogItem> entities,
+  );
   Future<void> setFavorite(
     String id,
     bool value, {
@@ -307,13 +315,21 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
   }
 
   @override
-  Future<Set<String>> favorites({String owner = 'javbus:guest'}) async =>
-      (await (await _db).query(
-        'favorites',
-        columns: ['id'],
-        where: 'owner = ?',
-        whereArgs: [owner],
-      )).map((row) => row['id']! as String).toSet();
+  Future<Set<String>> favorites({
+    String owner = 'javbus:guest',
+    ContentKind? kind,
+  }) async => (await (await _db).query(
+    'favorites',
+    columns: ['id'],
+    where: kind == null ? 'owner = ?' : 'owner = ? AND id >= ? AND id < ?',
+    whereArgs: [
+      owner,
+      if (kind != null) ...[
+        "${owner.startsWith('javdb:') ? 'javdb' : 'javbus'}:${kind.name}:",
+        "${owner.startsWith('javdb:') ? 'javdb' : 'javbus'}:${kind.name};",
+      ],
+    ],
+  )).map((row) => row['id']! as String).toSet();
   @override
   Future<void> setFavorite(
     String id,
@@ -321,36 +337,74 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
     String owner = 'javbus:guest',
     CatalogItem? summary,
     String? postFavoriteId,
+  }) => _writeFavorites(
+    owner,
+    {id: value},
+    {id: ?summary},
+    postFavoriteId: postFavoriteId,
+  );
+
+  @override
+  Future<void> observeFavorites(
+    String owner,
+    Map<String, bool> states,
+    Map<String, CatalogItem> entities,
+  ) => _writeFavorites(owner, states, entities);
+
+  Future<void> _writeFavorites(
+    String owner,
+    Map<String, bool> states,
+    Map<String, CatalogItem> entities, {
+    String? postFavoriteId,
   }) async {
+    if (states.isEmpty) return;
     await (await _db).transaction((db) async {
-      if (value) {
-        await db.insert('favorites', {
-          'owner': owner,
-          'id': id,
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
-        if (postFavoriteId != null) {
-          await db.insert('feature_data', {
-            'key': PostFavoriteId.key(owner, id),
-            'data': PostFavoriteId.encode(owner, id, postFavoriteId),
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
+      final batch = db.batch();
+      final removed = <String>[];
+      for (final entry in states.entries) {
+        final id = entry.key, value = entry.value;
+        if (value) {
+          batch.insert('favorites', {
+            'owner': owner,
+            'id': id,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          if (postFavoriteId != null) {
+            batch.insert('feature_data', {
+              'key': PostFavoriteId.key(owner, id),
+              'data': PostFavoriteId.encode(owner, id, postFavoriteId),
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
+          }
+        } else {
+          batch.delete(
+            'favorites',
+            where: 'owner = ? AND id = ?',
+            whereArgs: [owner, id],
+          );
+          batch.delete(
+            'feature_data',
+            where: 'key IN (?, ?)',
+            whereArgs: [
+              'favorite-time/$owner/$id',
+              PostFavoriteId.key(owner, id),
+            ],
+          );
         }
-      } else {
-        await db.delete(
-          'favorites',
-          where: 'owner = ? AND id = ?',
-          whereArgs: [owner, id],
+
+        await _saveSummary(
+          db,
+          entities[id],
+          batch: batch,
+          favoriteOwner: value ? owner : null,
         );
-        await db.delete(
-          'feature_data',
-          where: 'key IN (?, ?)',
-          whereArgs: [
-            'favorite-time/$owner/$id',
-            PostFavoriteId.key(owner, id),
-          ],
+        if (!value) removed.add(id);
+      }
+      await batch.commit(noResult: true);
+      for (var offset = 0; offset < removed.length; offset += 500) {
+        await _removeUnused(
+          db,
+          removed.sublist(offset, (offset + 500).clamp(0, removed.length)),
         );
       }
-      await _saveSummary(db, summary, favoriteOwner: value ? owner : null);
-      if (!value) await _removeUnused(db, [id]);
     });
   }
 

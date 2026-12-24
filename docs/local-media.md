@@ -101,7 +101,7 @@ Android 右侧手势直接读取和设置 AudioManager 的 STREAM_MUSIC，按设
 
 自动回归覆盖后缀与番号解析、完整扫描／失败回滚、账号隔离、进度恢复、移除目录不改其他数据、唯一匹配与过期请求丢弃，以及手机和平板横竖屏、浅深主题与大字体下的本地列表。测试中的虚构影片和平台替身只在 `test/`。
 
-Android 模拟器上已发现上游同类图形输出问题：[media-kit #1343](https://github.com/media-kit/media-kit/issues/1343)。默认输出出现 EGL_BAD_ATTRIBUTE、进度前进但无画面；尝试上游讨论中的 mediacodec_embed 后仍出现模拟器 goldfish 解码错误，未保留该未奏效的兼容分支。该模拟器记录不作为画面播放通过的证据。随后 `0.1.65+66` 已在 OPPO Pad Mini／Android 17 真机核对公开 Flutter bee 视频的实际画面、抽帧、外挂 SRT、倍速／音轨／字幕菜单、全屏及进度恢复，并完成真实自动匹配、手动关联、同片两文件选播。该样本不能证明所有格式、音视频轨道组合或其他设备均可用；扬声器实际听感、耳机断开、多音轨和硬件性能仍未验收。详见[平板更新记录](pad-upgrade-0.1.51-to-0.1.65-validation.md)。
+Android 模拟器上已发现上游同类图形输出问题：[media-kit #1343](https://github.com/media-kit/media-kit/issues/1343)。默认输出出现 EGL_BAD_ATTRIBUTE、进度前进但无画面；尝试上游讨论中的 mediacodec_embed 后仍出现模拟器 goldfish 解码错误，未保留该未奏效的兼容分支。该模拟器记录不作为画面播放通过的证据。随后 `0.1.65+66` 已在 OPPO Pad Mini／Android 17 真机核对公开 Flutter bee 视频的实际画面、抽帧、外挂 SRT、倍速／音轨／字幕菜单、全屏及进度恢复，并完成真实自动匹配、手动关联、同片两文件选播。该样本不能证明所有格式、音视频轨道组合或其他设备均可用；扬声器实际听感、耳机断开、多音轨和硬件性能仍未验收。详见[接入状态](remaining-integration-status.md)中 2026-12-10 的 OPPO Pad Mini 版本区间验收。
 
 本轮构建、原生界面检查与未完成项以[接入状态](remaining-integration-status.md)为准。iOS 构建命令返回 Application not configured for iOS，且本机仅安装 Command Line Tools、没有完整 Xcode。Swift 语法检查不等同 iOS 构建、文件授权恢复或播放验收。
 

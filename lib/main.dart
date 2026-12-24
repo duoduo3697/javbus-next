@@ -113,7 +113,14 @@ Future<void> _startActivated(
       cache: cache,
       observePage: siteLinks.observe,
     );
-    final repo = SupplementCatalog(base, supplement, localStore, cache: cache);
+    final repo = SupplementCatalog(
+      base,
+      supplement,
+      localStore,
+      cache: cache,
+      actorRange: (fc2) =>
+          ref.read(fc2 ? fc2MovieRangeProvider : movieRangeProvider),
+    );
     ref.onDispose(repo.dispose);
     return repo;
   }

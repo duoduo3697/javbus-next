@@ -36,9 +36,9 @@ class SiteFavorites {
   final AuthRepository auth;
   final CatalogRepository catalog;
 
-  // Opening an actor and then toggling their favorite otherwise repeats a
-  // work search. Keep only the last proven page, never its token or state.
-  ({int ticket, String id, String url})? _actorPage;
+  // A hint for finding fresh controls, never a token or a selected state.
+  final _actorPages = <String, String>{};
+  int? _sourceRevision;
 
   Future<JavbusFavoriteControl> _control(CatalogItem item, int ticket) async {
     auth.check(ticket);
@@ -56,11 +56,8 @@ class SiteFavorites {
       if (item.isRemoteActress &&
           control != null &&
           JavbusParser.movieId(page.uri) != null) {
-        _actorPage = (
-          ticket: ticket,
-          id: item.id,
-          url: page.uri.resolve(page.uri.path).toString(),
-        );
+        _actorPages[item.id] = page.uri.resolve(page.uri.path).toString();
+        if (_actorPages.length > 64) _actorPages.remove(_actorPages.keys.first);
       }
       return control;
     }
@@ -69,13 +66,21 @@ class SiteFavorites {
       final control = await read(item.pageUrl);
       if (control != null) return control;
     } else if (item.isRemoteActress) {
-      final previous = _actorPage;
-      if (previous != null &&
-          previous.ticket == ticket &&
-          previous.id == item.id) {
-        _actorPage = null;
-        final control = await read(previous.url);
-        if (control != null) return control;
+      if (_sourceRevision != ticket) {
+        _actorPages.clear();
+        _sourceRevision = ticket;
+      }
+      final previous = _actorPages.remove(item.id);
+      if (previous != null) {
+        try {
+          final control = await read(previous);
+          if (control != null) return control;
+        } on CatalogFailure catch (error) {
+          if (error is CatalogAccessFailure ||
+              error.kind != CatalogFailureKind.unavailable) {
+            rethrow;
+          }
+        }
       }
       for (final url in [
         item.favoritePageUrl,

@@ -167,6 +167,7 @@ abstract final class _SupplementCatalogParser {
     Map<String, dynamic> raw, {
     Map<String, dynamic>? workMetadata,
     ContentPage? works,
+    MovieRange worksRange = MovieRange.all,
     CatalogFailure? worksError,
     int zone = 3,
   }) {
@@ -256,6 +257,7 @@ abstract final class _SupplementCatalogParser {
             ? _actorWorkOptions(workMetadata)
             : null,
         firstWorks: works,
+        worksRange: worksRange,
         worksError: worksError,
       ),
     );

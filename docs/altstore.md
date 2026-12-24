@@ -6,11 +6,7 @@ AltStore 是可选的 iOS 安装与更新渠道。应用内的 iOS 更新检查�
 
 源码、APK、IPA 和更新源统一使用 `duoduo3697/javbus-next`。`distribution/altstore-source.template.json` 保存源名称、App 信息与图标地址；`tool/release_bundle.py` 从实际 IPA 生成版本、构建号、最低系统、字节数、SHA-256 和权限说明。模板和脚本随项目版本管理，生成的 `altstore.json` 随同一 Release 的 APK、IPA 与 `SHA256SUMS.txt` 发布。
 
-正式发布后，固定导入地址为：
-
-```text
-https://github.com/duoduo3697/javbus-next/releases/latest/download/altstore.json
-```
+正式发布后，从 [GitHub 分册的 G3](third-party/github.md#外部分发) 复制固定导入地址。
 
 源中的 IPA 地址固定到具体版本标签，旧版本条目不改写。每个正式 Release 都必须带上源 JSON 和可用 IPA；只有 Android 附件的 Release 会使上述 latest 地址不可用。草稿、私有仓库和尚未公开的附件不能计为匿名下载通过。
 
@@ -45,7 +41,7 @@ IPA 准备步骤使用 Apple `codesign` 为主程序与内嵌框架加 ad-hoc �
 
 维护者审阅具体 Release 草稿、附件和校验结果后才公开发布。发布后须用无 Authorization、无站点 Cookie 的请求核对：
 
-- `releases/latest` 指向预期的正式版本，APK、IPA 和源 JSON 均能匿名下载。
+- [最新正式版本 G1](third-party/github.md#g1-最新版本) 指向预期的正式版本，APK、IPA 和源 JSON 均能匿名下载。
 - 下载后的字节数、SHA-256 与发布前一致，APK 签名、包名、ABI 和递增版本正确。
 - 源的版本／构建号、最低系统、大小、SHA-256 和隐私用途说明与该 IPA 完全一致。
 - Android App 手动检查能发现新版、前台下载并交系统保留数据更新；iOS 按选用渠道完成更新，AltStore 用户另外验证源导入和新版识别。

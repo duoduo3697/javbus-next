@@ -622,6 +622,16 @@ void main() {
     final remote = SiteFavorites(auth, repo);
     final actor = (await repo.load('javbus:actress:alpha'))!;
     expect(await remote.status(actor), isFalse);
+    // Looking up another actor must not displace the first one's source.
+    final unrelated = CatalogItem(
+      id: 'javbus:actress:unrelated',
+      kind: ContentKind.actress,
+      title: '示例',
+      subtitle: '',
+      body: '',
+      favoritePageUrl: '$javbusOrigin/DEMO-002',
+    );
+    await remote.status(unrelated);
     final before = site.calls.toSet();
     await remote.set(actor, true);
     final requests = site.calls
@@ -759,7 +769,9 @@ void main() {
       (await store.records(orderKey))[orderKey],
       'javbus:movie:DEMO-001\njavbus:movie:DEMO-002',
     );
-    final saved = await c.read(favoriteItemsProvider('javbus:user:42').future);
+    final saved = await c.read(
+      favoriteItemsProvider(('javbus:user:42', ContentKind.movie)).future,
+    );
     expect(
       saved.firstWhere((e) => e.item.id == 'javbus:movie:DEMO-001').recentOrder,
       0,

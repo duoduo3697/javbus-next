@@ -138,6 +138,22 @@ void main() {
       );
       expect(writes.last['arguments'], ['catalog-summary/$id']);
       writes.clear();
+      await store.observeFavorites(
+        owner,
+        {for (var i = 0; i < 5; i++) 'javbus:movie:$i': false, id: true},
+        {id: item},
+      );
+      final cleanups = writes.where(
+        (op) => (op['sql'] as String).contains('SELECT id FROM favorites'),
+      );
+      expect(cleanups.single['arguments'], [
+        for (var i = 0; i < 5; i++) 'catalog-summary/javbus:movie:$i',
+      ]);
+      expect(
+        writes.any((op) => (op['arguments'] as List).contains(favoriteKey)),
+        isFalse,
+      );
+      writes.clear();
       final ids = List.generate(500, (i) => 'javbus:post:$i');
       await store.removeHistories('post', ids);
       expect(writes, hasLength(3));

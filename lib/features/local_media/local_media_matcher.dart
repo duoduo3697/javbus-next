@@ -42,10 +42,13 @@ Future<void> matchLocalVideos({
     }
   }
 
+  // Each checkpoint serializes the full library. Aim for eight writes on
+  // fast scans, still limiting unsaved changes and slow network work.
+  final checkpointSize = ((media.videos.length + 7) ~/ 8).clamp(64, 512);
   // Bound pending work and checkpoint slow network scans without a timer.
   for (final video in media.videos) {
     if (pending.isNotEmpty &&
-        (pending.length >= 64 || elapsed.elapsed.inSeconds >= 2)) {
+        (pending.length >= checkpointSize || elapsed.elapsed.inSeconds >= 2)) {
       await flush();
     }
     if (!isCurrent()) return;

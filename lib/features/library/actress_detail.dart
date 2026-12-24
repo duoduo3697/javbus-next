@@ -45,7 +45,8 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
       widget.item.id.startsWith('javdb:actress:') &&
       widget.item.id.endsWith(':0');
   bool get fc2Works =>
-      widget.item.id.startsWith('javdb:') && widget.item.id.endsWith(':3');
+      widget.item.id.startsWith('javdb:actress:') &&
+      (widget.item.id.split(':').length == 3 || widget.item.id.endsWith(':3'));
   NotifierProvider<MovieRangeController, MovieRange> get rangeProvider =>
       fc2Works ? fc2MovieRangeProvider : movieRangeProvider;
   Object sessionTicket() {
@@ -202,6 +203,11 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
     ref.watch(supplementStatusProvider);
     ref.watch(movieRangeProvider);
     final filter = dbActor ? currentFilter() : null;
+    final useEmbeddedWorks =
+        filter == null ||
+        (filter.tags.isEmpty &&
+            filter.sort == BrowseSort.release &&
+            filter.flags.every((flag) => flag == 'm'));
     final valid =
         !dbActor ||
         (ticket == sessionTicket() &&
@@ -255,16 +261,12 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                     filter: filter?.key ?? item.id,
                   ),
                   fixedMovieRange: item.id.startsWith('javdb:')
-                      ? ref.watch(
-                          item.id.endsWith(':0')
-                              ? movieRangeProvider
-                              : fc2MovieRangeProvider,
-                        )
+                      ? ref.watch(rangeProvider)
                       : null,
-                  initialPage: filter == null || filter.conditions.isEmpty
+                  initialPage: useEmbeddedWorks
                       ? item.actressInfo?.firstWorks
                       : null,
-                  initialError: filter == null || filter.conditions.isEmpty
+                  initialError: useEmbeddedWorks
                       ? item.actressInfo?.worksError
                       : null,
                   initialMovieRange:

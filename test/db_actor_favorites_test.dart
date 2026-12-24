@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/features/javdb/javdb_models.dart';
 import 'package:jnext/features/javdb/supplement_catalog.dart';
 import 'package:jnext/features/javdb/supplement_favorites.dart';
+import 'package:jnext/features/javdb/supplement_favorite_button.dart';
 import 'package:jnext/features/javdb/supplement_state.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/state/app_state.dart';
@@ -21,6 +22,12 @@ class ActorCollectionSite extends ActorProfileSite {
   Completer<ResponseBody>? pendingWrite;
   @override
   FutureOr<ResponseBody> respond(RequestOptions r) {
+    if (r.uri.path.startsWith('/api/v1/actors/extra')) {
+      return jsonBody({
+        'actor': {...actorData(), 'id': r.uri.pathSegments.last},
+        'has_collected': false,
+      });
+    }
     if (r.uri.path == '/api/v1/actors/person/collect_actions') {
       expect(r.method, 'POST');
       expect(r.data, isA<FormData>());
@@ -67,6 +74,107 @@ class ActorCollectionSite extends ActorProfileSite {
 }
 
 void main() {
+  test(
+    'updating one of four visible actors leaves other buttons alone',
+    () async {
+      final site = ActorCollectionSite(), store = MemoryStore();
+      final f = await supplement(fixture: site);
+      final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+      addTearDown(repo.dispose);
+      final c = ProviderContainer(
+        overrides: [
+          supplementSessionProvider.overrideWithValue(f.session),
+          catalogProvider.overrideWithValue(repo),
+          localStoreProvider.overrideWithValue(store),
+        ],
+      );
+      addTearDown(c.dispose);
+      await c.read(supplementActorsProvider.future);
+      final buttons = [
+        for (final id in ['person', 'extra1', 'extra2', 'extra3'])
+          supplementFavoriteProvider('javdb:actress:$id:0'),
+      ];
+      for (final b in buttons) {
+        c.listen(b, (_, _) {});
+      }
+      await Future.wait([for (final b in buttons) c.read(b.future)]);
+      final count = site.adapter.calls.length;
+      final actor = SupplementCatalog.actor(actorData(), zone: 3);
+      for (final value in [true, false]) {
+        await c.read(supplementActorsProvider.notifier).setActor(actor, value);
+        await c.pump();
+        expect((await c.read(buttons.first.future)).selected, value);
+      }
+      final calls = site.adapter.calls.skip(count);
+      expect(calls.map((r) => r.method), [
+        'GET',
+        'POST',
+        'GET',
+        'GET',
+        'POST',
+        'GET',
+      ]);
+      expect(calls.any((r) => r.uri.path.contains('extra')), isFalse);
+    },
+  );
+
+  test('implicit FC2 detail loads only the selected works range', () async {
+    final site = ActorCollectionSite();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+      actorRange: (fc2) => fc2 ? MovieRange.magnet : MovieRange.all,
+    );
+    addTearDown(repo.dispose);
+    final count = site.adapter.calls.length;
+    final item = await repo.refreshDetail('javdb:actress:person');
+    final calls = site.adapter.calls.skip(count);
+    expect(calls.map((r) => r.uri.path), [
+      '/api/v1/actors/person',
+      '/api/v1/movies/tags',
+    ]);
+    expect(calls.last.uri.queryParameters['filter_by'], '3:a:person:m::');
+    expect(item!.actressInfo!.worksRange, MovieRange.magnet);
+    expect(item.actressInfo!.firstWorks, isNotNull);
+  });
+
+  test(
+    'confirmed movie sync invalidates a visible stale review only on success',
+    () async {
+      final f = await supplement(), store = MemoryStore();
+      final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+      addTearDown(repo.dispose);
+      final c = ProviderContainer(
+        overrides: [
+          supplementSessionProvider.overrideWithValue(f.session),
+          catalogProvider.overrideWithValue(repo),
+          localStoreProvider.overrideWithValue(store),
+        ],
+      );
+      addTearDown(c.dispose);
+      const id = 'javdb:movie:sample';
+      final button = supplementFavoriteProvider(id);
+      c.listen(button, (_, _) {});
+      expect((await c.read(button.future)).selected, isFalse);
+      await c.read(supplementSavedProvider.future);
+      final sync = c.read(supplementSavedProvider.notifier);
+      f.site.review = {'status': 'want_watch', 'id': '42'};
+      f.site.failSavedPage = true;
+      await expectLater(sync.refresh(), throwsA(isA<CatalogFailure>()));
+      expect((await c.read(button.future)).selected, isFalse);
+      f.site.failSavedPage = false;
+      await sync.refresh();
+      await c.pump();
+      expect((await c.read(button.future)).selected, isTrue);
+      f.site.review = null;
+      await sync.refresh();
+      await c.pump();
+      expect((await c.read(button.future)).selected, isFalse);
+    },
+  );
+
   test('fresh actor detail provides one explicit status and never replaces write verification', () async {
     final site = ActorCollectionSite()..selected = true;
     final f = await supplement(fixture: site);

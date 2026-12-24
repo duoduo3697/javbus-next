@@ -53,8 +53,8 @@ Android APK 必须使用 `android/app/build.gradle.kts` 中的 `packaging.jniLib
 
 1. 在本仓库 Releases 创建草稿，标签使用 `v<version>`，目标选择对应的已合并提交。
 2. 附上最终 APK 与 `SHA256SUMS.txt`。说明功能、Android 7.0／ARM64 要求、首次激活、已知限制、历史测试签名无法直接覆盖及公开证书 SHA-256。真实已验收与尚待验证分别写明。
-3. 由维护者审阅具体草稿、附件校验与签名备份后确认公开发布。App 只读取非草稿、非预发布的 `releases/latest`；标记为预发布的测试版不会进入 App 更新入口。
-4. 发布后匿名核对 `releases/latest` 的标签、附件名、长度与 digest，匿名下载附件并与本地 SHA-256 对比；在适用设备检查下载与安装链路，明确未完成项。
+3. 由维护者审阅具体草稿、附件校验与签名备份后确认公开发布。App 只读取[最新正式版本 G1](third-party/github.md#g1-最新版本)；标记为预发布的测试版不会进入 App 更新入口。
+4. 发布后匿名核对 [G1](third-party/github.md#g1-最新版本) 的标签、附件名、长度与 digest，匿名下载附件并与本地 SHA-256 对比；在适用设备检查下载与安装链路，明确未完成项。
 
 不替换已发布版本的附件，修正包应提高版本并新建 Release。官方发布包应保留仓库外副本，便于恢复和核对。
 
@@ -74,13 +74,13 @@ Android APK 必须使用 `android/app/build.gradle.kts` 中的 `packaging.jniLib
 
 ## Android 与 iOS 联合发行
 
-准备版本 `0.1.117+118`，版本以 `pubspec.yaml` 为准。每个正式 Release 的具体版本标签中同时提供：
+准备版本 `0.1.118+119`，版本以 `pubspec.yaml` 为准。每个正式 Release 的具体版本标签中同时提供：
 
 - `jnext-<version>-android-arm64.apk`：保持现有正式证书并提高 versionCode。
 - `jnext-<version>-ios-arm64.ipa`：原始 Bundle Identifier 保持 `io.github.jnext`，由所用安装渠道完成设备签名。
 - `altstore.json`：由实际 IPA 生成，指向本次具体标签，后续保留旧版本记录。
 - `SHA256SUMS.txt`：包含以上三个附件的最终 SHA-256。
 
-源模板、生成流程及导入方法见 [AltStore 更新源](altstore.md)。固定源地址使用 `releases/latest/download/altstore.json`；每次正式发行必须一起上传源与 IPA，不能发布缺少这些附件的 Android 单平台 latest。普通 CI 仅验证配置和构建，不上传测试安装包。
+源模板、生成流程及导入方法见 [AltStore 更新源](altstore.md)。固定源地址见 [GitHub G3](third-party/github.md#外部分发)；每次正式发行必须一起上传源与 IPA，不能发布缺少这些附件的 Android 单平台 latest。普通 CI 仅验证配置和构建，不上传测试安装包。
 
 公开仓库本身不等于 Release 已发布。先上传草稿并核对版本、签名、字节数和校验值，维护者确认后再发布，然后验证匿名下载和保留数据更新。源配置只适用于选择 AltStore 的用户，应用内 iOS 更新提示保持渠道中立。
