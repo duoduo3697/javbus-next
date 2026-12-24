@@ -184,11 +184,18 @@ class ResourceSearchParser {
   }
 
   static Uri? _next(ResourceSite site, Uri current, Document doc) {
-    final key = site == ResourceSite.kitty ? 'page' : 'p';
+    final key = switch (site) {
+      ResourceSite.magnet || ResourceSite.kitty => 'page',
+      _ => 'p',
+    };
     final page = int.tryParse(current.queryParameters[key] ?? '1') ?? 1;
     for (final a in doc.querySelectorAll('a[href]')) {
       final link = current.resolve(a.attributes['href']!);
-      if (!site.accepts(link) || link.path != current.path) continue;
+      if (!site.accepts(link) ||
+          link.path != current.path ||
+          link.queryParametersAll.values.any((values) => values.length != 1)) {
+        continue;
+      }
       if (int.tryParse(link.queryParameters[key] ?? '') != page + 1) continue;
       final expected = current.queryParameters;
       if (expected.entries.any(

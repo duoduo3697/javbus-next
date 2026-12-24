@@ -271,6 +271,7 @@ class BackupData {
   }) async {
     final snapshot = await storage.backupSnapshot(),
         scopes = plan.allOwners ? owners(snapshot) : plan.owners.toSet();
+    final resolveImage = images.batchFileResolver();
     final unreadable = <String>[];
     final keys = plan.allOwners
         ? [
@@ -358,7 +359,7 @@ class BackupData {
               if (row.key != '$prefix${image.file}') {
                 throw const BackupFailure('图片索引无效');
               }
-              final file = await images.file(owner, image);
+              final file = await resolveImage(owner, image);
               final raw = await file.open();
               try {
                 if (originalImageExtension(await raw.read(64)) !=
@@ -758,8 +759,9 @@ class BackupData {
     bool preferBackup = false,
     bool appendMembers = false,
     Map<String, String> links = const {},
+    LocalBackupSnapshot? snapshot,
   }) async {
-    final current = await storage.backupSnapshot();
+    final current = snapshot ?? await storage.backupSnapshot();
     final records = <String, String>{},
         drafts = <String, String>{},
         favorites = <String, Set<String>>{},

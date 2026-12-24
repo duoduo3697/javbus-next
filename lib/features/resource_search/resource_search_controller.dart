@@ -116,6 +116,25 @@ class ResourceSearchController extends ChangeNotifier {
     await Future.wait(failed.map(_advance));
   }
 
+  Future<({String? magnet, String? identity, Object? error})> _resolve(
+    ResourceCandidate item,
+    Uri referer,
+  ) async {
+    try {
+      final magnet = await repository.resolve(item, referer, _cancel);
+      final identity = magnetIdentity(magnet);
+      if (identity == null) {
+        throw const CatalogFailure(
+          '资源磁力标识无效',
+          kind: CatalogFailureKind.malformed,
+        );
+      }
+      return (magnet: magnet, identity: identity, error: null);
+    } catch (error) {
+      return (magnet: null, identity: null, error: error);
+    }
+  }
+
   Future<void> _advance(ResourceLane lane) async {
     if (_disposed || lane.busy) return;
     lane.busy = true;
@@ -126,65 +145,71 @@ class ResourceSearchController extends ChangeNotifier {
     try {
       while (!_disposed && !lane.suspect) {
         while (lane.pending.isNotEmpty && !_disposed) {
-          final candidate = lane.pending.first;
-          if (lane.resolved.contains(candidate.item.id)) {
-            lane.pending.removeAt(0);
-            continue;
+          // Only two detail requests per source at once. Drain both before
+          // scheduling more, and publish results in the original site order.
+          final batch = <({ResourceCandidate item, ResourceMatch match})>[];
+          while (lane.pending.isNotEmpty && batch.length < 2) {
+            final candidate = lane.pending.first;
+            if (lane.resolved.contains(candidate.item.id) ||
+                batch.any((e) => e.item.id == candidate.item.id)) {
+              lane.pending.removeAt(0);
+              continue;
+            }
+            if (candidate.item.magnet == null) {
+              if (detailBudget == 0) break;
+              detailBudget--;
+            }
+            batch.add(lane.pending.removeAt(0));
           }
-          if (candidate.item.magnet == null && detailBudget-- <= 0) return;
-          String magnet;
-          String? identity;
-          try {
-            magnet = await repository.resolve(
-              candidate.item,
-              lane.current!,
-              _cancel,
-            );
-            if (_disposed) return;
-            identity = magnetIdentity(magnet);
-            if (identity == null) {
-              throw const CatalogFailure(
-                '资源磁力标识无效',
-                kind: CatalogFailureKind.malformed,
+          if (batch.isEmpty) {
+            if (lane.pending.isNotEmpty) return;
+            break;
+          }
+          final results = await Future.wait([
+            for (final c in batch) _resolve(c.item, lane.current!),
+          ]);
+          if (_disposed) return;
+          var stop = false;
+          for (final (index, candidate) in batch.indexed) {
+            final result = results[index];
+            if (result.error case final error?) {
+              lane.error = error;
+              lane.failedDetails.add(candidate);
+              if (error is CatalogFailure &&
+                  const [
+                    CatalogFailureKind.rateLimited,
+                    CatalogFailureKind.verification,
+                    CatalogFailureKind.denied,
+                  ].contains(error.kind)) {
+                stop = true;
+              }
+              continue;
+            }
+            final magnet = result.magnet!;
+            final identity = result.identity!;
+            final existing = _results[identity];
+            if (existing == null) {
+              _results[identity] = AggregatedResource(
+                candidate.item.resource(magnet),
+                candidate.match,
+                candidate.item,
               );
+            } else {
+              if (!existing.records.any(
+                (r) =>
+                    r.site == candidate.item.site && r.id == candidate.item.id,
+              )) {
+                existing.records.add(candidate.item);
+              }
+              if (candidate.match.index < existing.match.index) {
+                existing.match = candidate.match;
+              }
             }
-          } catch (error) {
-            if (_disposed) return;
-            lane.error = error;
-            lane.failedDetails.add(candidate);
-            lane.pending.removeAt(0);
-            _emit();
-            if (error is CatalogFailure &&
-                [
-                  CatalogFailureKind.rateLimited,
-                  CatalogFailureKind.verification,
-                  CatalogFailureKind.denied,
-                ].contains(error.kind)) {
-              return;
-            }
-            continue;
+            resolvedAny = true;
+            lane.resolved.add(candidate.item.id);
           }
-          final existing = _results[identity];
-          if (existing == null) {
-            _results[identity] = AggregatedResource(
-              candidate.item.resource(magnet),
-              candidate.match,
-              candidate.item,
-            );
-          } else {
-            if (!existing.records.any(
-              (r) => r.site == candidate.item.site && r.id == candidate.item.id,
-            )) {
-              existing.records.add(candidate.item);
-            }
-            if (candidate.match.index < existing.match.index) {
-              existing.match = candidate.match;
-            }
-          }
-          resolvedAny = true;
-          lane.resolved.add(candidate.item.id);
-          lane.pending.removeAt(0);
           _emit();
+          if (stop) return;
         }
         if (resolvedAny ||
             lane.failedDetails.isNotEmpty ||
@@ -205,6 +230,12 @@ class ResourceSearchController extends ChangeNotifier {
         }
         final uri = lane.next ?? lane.current;
         if (uri == null) return;
+        if (lane.visitedPages.contains(uri.toString())) {
+          lane.next = null;
+          lane.queryIndex++;
+          lane.newQuery = true;
+          continue;
+        }
         final page = await repository.search(lane.site, uri, _cancel);
         if (_disposed) return;
         final fingerprint = page.items.map((i) => i.id).toSet().toList()
@@ -212,11 +243,12 @@ class ResourceSearchController extends ChangeNotifier {
         final signature = fingerprint.join('|');
         final repeated =
             signature.isNotEmpty && !lane.fingerprints.add(signature);
-        final samePage = !lane.visitedPages.add(uri.toString());
+        lane.visitedPages.add(uri.toString());
         lane.current = uri;
         lane.uncertainEmpty =
             lane.uncertainEmpty || (page.items.isEmpty && !page.explicitEmpty);
         var matches = 0;
+        final queued = <String>{};
         for (final item in page.items) {
           final match = query.match(item);
           if (match == null ||
@@ -225,7 +257,7 @@ class ResourceSearchController extends ChangeNotifier {
             continue;
           }
           matches++;
-          if (!lane.resolved.contains(item.id)) {
+          if (!lane.resolved.contains(item.id) && queued.add(item.id)) {
             lane.pending.add((item: item, match: match));
           }
         }
@@ -233,9 +265,7 @@ class ResourceSearchController extends ChangeNotifier {
         lane.suspect = repeated && matches == 0 && page.items.isNotEmpty;
         final unreliable =
             lane.site == ResourceSite.u9 || lane.site == ResourceSite.u3;
-        lane.next = repeated || samePage || (matches == 0 && unreliable)
-            ? null
-            : page.next;
+        lane.next = repeated || (matches == 0 && unreliable) ? null : page.next;
         if (lane.next == null) {
           lane.queryIndex++;
           lane.newQuery = true;

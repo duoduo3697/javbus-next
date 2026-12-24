@@ -87,7 +87,52 @@ const movie = CatalogItem(
   body: '',
 );
 
+class _CountingStore extends MemoryStore {
+  int writes = 0, characters = 0;
+  @override
+  Future<void> writeRecord(String key, String? data) {
+    if (key == 'local-media/index-v1' && data != null) {
+      writes++;
+      characters += data.length;
+    }
+    return super.writeRecord(key, data);
+  }
+}
+
 void main() {
+  test(
+    'fast scans checkpoint large repeated matches in bounded batches',
+    () async {
+      final store = _CountingStore();
+      final platform = MediaPlatformFixture()
+        ..files = [
+          for (var i = 0; i < 1024; i++)
+            LocalVideo(
+              directory: video.directory,
+              file: 'file$i',
+              name: video.name,
+              parent: video.parent,
+              bytes: video.bytes,
+            ),
+        ];
+      final media = LocalMediaRepository(store, platform);
+      await media.add(root);
+      await media.scan(root);
+      store.writes = store.characters = 0;
+      final catalog = MatchingCatalog()
+        ..page = const ContentPage([movie], null);
+      await matchLocalVideos(
+        media: media,
+        catalog: catalog,
+        owner: 'javbus:user:one',
+        isCurrent: () => true,
+      );
+      expect(catalog.requests, 1);
+      expect(media.forMovie('javbus:user:one', movie.id), hasLength(1024));
+      expect(store.characters, lessThan(1800000));
+      expect(store.writes, lessThanOrEqualTo(8));
+    },
+  );
   test('removing missing records preserves available files, roots and unrelated data', () async {
     final store = MemoryStore();
     final platform = MediaPlatformFixture()..files = [video, other];

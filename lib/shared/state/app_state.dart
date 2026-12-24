@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -106,42 +107,80 @@ class CatalogDetail extends AsyncNotifier<CatalogItem?> {
   }
 }
 
+// Keep unrelated tabs subscribed without reloading their summaries on a
+// change elsewhere. A manual sync also invalidates metadata for the same IDs.
+class _FavoriteIds {
+  _FavoriteIds(Set<String> saved, ContentKind kind)
+    : ids = [
+        for (final id in saved)
+          if (!isRemoteContentId(id) || id.startsWith('javbus:${kind.name}:'))
+            id,
+      ];
+  final List<String> ids;
+  @override
+  bool operator ==(Object other) =>
+      other is _FavoriteIds && listEquals(ids, other.ids);
+  @override
+  int get hashCode => Object.hashAll(ids);
+}
+
+final _favoriteMetadataProvider = Provider.autoDispose
+    .family<Object, (String, ContentKind)>((ref, scope) => Object());
+
 final favoriteItemsProvider =
     FutureProvider.family<
       List<({CatalogItem item, String? collectedAt, int? recentOrder})>,
-      String
-    >((ref, owner) async {
+      (String, ContentKind)
+    >((ref, scope) async {
+      final (owner, kind) = scope;
       final current = ref.watch(
         profileProvider.select((p) => p.asData?.value.owner),
       );
       if (current != owner) return [];
-      final ids = await ref.watch(favoritesProvider.future);
+      ref.watch(_favoriteMetadataProvider(scope));
+      final scoped = await ref.watch(
+        favoritesProvider.selectAsync((saved) => _FavoriteIds(saved, kind)),
+      );
       if (!ref.mounted ||
           ref.read(profileProvider).asData?.value.owner != owner) {
         return [];
       }
       final repository = ref.watch(catalogProvider);
       final store = ref.watch(localStoreProvider);
-      final items = await repository.summaries(ids);
-      final extra = await ref.watch(supplementSavedProvider.future);
-      final actors = await ref.watch(supplementActorsProvider.future);
-      final prefix = 'favorite-time/$owner/';
-      final times = items.any((item) => item.isRemotePost)
-          ? await store.records(prefix)
-          : <String, String>{};
-      final orders = await store.records('favorite-order/$owner/');
-      final recentOrder = {
-        for (final value in orders.values)
-          for (final (index, id) in value.split('\n').indexed) id: index,
+      final supplementOwner = kind == ContentKind.post
+          ? null
+          : ref.watch(supplementSessionProvider)?.owner;
+      final extra = switch (kind) {
+        ContentKind.movie => await ref.watch(supplementSavedProvider.future),
+        ContentKind.actress => await ref.watch(supplementActorsProvider.future),
+        ContentKind.post => const <CatalogItem>[],
       };
-      final localOrder = await favoriteActionOrder(store, owner);
-      final supplementOwner = ref.read(supplementSessionProvider)?.owner;
-      if (supplementOwner != null) {
-        localOrder.addAll(await favoriteActionOrder(store, supplementOwner));
+      if (!ref.mounted) return [];
+      final items = scoped.ids.isEmpty
+          ? const <CatalogItem>[]
+          : await repository.summaries(scoped.ids);
+      final prefix = 'favorite-time/$owner/';
+      final times = kind == ContentKind.post && items.isNotEmpty
+          ? await store.records('${prefix}javbus:post:')
+          : <String, String>{};
+      final order = await store.readRecord(
+        'favorite-order/$owner/${kind.name}',
+      );
+      final recentOrder = {
+        if (order != null)
+          for (final (index, id) in order.split('\n').indexed) id: index,
+      };
+      final localOrder = <String, int>{};
+      if (kind == ContentKind.movie) {
+        localOrder.addAll(await favoriteActionOrder(store, owner));
+        if (supplementOwner != null) {
+          localOrder.addAll(await favoriteActionOrder(store, supplementOwner));
+        }
       }
       if (!ref.mounted ||
           ref.read(profileProvider).asData?.value.owner != owner ||
-          ref.read(supplementSessionProvider)?.owner != supplementOwner) {
+          (kind != ContentKind.post &&
+              ref.read(supplementSessionProvider)?.owner != supplementOwner)) {
         return [];
       }
       return [
@@ -151,7 +190,7 @@ final favoriteItemsProvider =
             collectedAt: times['$prefix${item.id}'],
             recentOrder: localOrder[item.id] ?? recentOrder[item.id],
           ),
-        for (final item in [...extra, ...actors])
+        for (final item in extra)
           (item: item, collectedAt: null, recentOrder: localOrder[item.id]),
       ];
     });
@@ -287,6 +326,9 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
         saved = await store.favorites(owner: requestedOwner);
       }
       if (ref.mounted && owner == requestedOwner && auth?.revision == ticket) {
+        for (final domain in kind == null ? ContentKind.values : [kind]) {
+          ref.invalidate(_favoriteMetadataProvider((requestedOwner, domain)));
+        }
         // Merge the validated, committed list with the latest other domains.
         if (kind == null || !requestedOwner.startsWith('javbus:user:')) {
           state = AsyncData(saved);
@@ -418,17 +460,9 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
           for (final actor in info?.actresses ?? <CatalogItem>[])
             actor.id: actor,
         };
-        for (final e in states.entries) {
-          auth.check(ticket);
-          await ref
-              .read(localStoreProvider)
-              .setFavorite(
-                e.key,
-                e.value,
-                owner: requestedOwner,
-                summary: entities[e.key],
-              );
-        }
+        await ref
+            .read(localStoreProvider)
+            .observeFavorites(requestedOwner, states, entities);
         if (ref.mounted && owner == requestedOwner && auth.revision == ticket) {
           final updated = {...state.requireValue};
           for (final e in states.entries) {

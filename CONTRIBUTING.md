@@ -2,6 +2,8 @@
 
 JNext 使用 Flutter / Dart。产品边界见 [产品范围](docs/product-scope.md)，界面与业务规则见 [DESIGN.md](DESIGN.md)、[UI 规范](docs/ui-guidelines.md) 和 [开发规范](docs/development-guidelines.md)。当前实现及已知限制见 [接入状态](docs/remaining-integration-status.md)。
 
+第三方网络接入请先查阅[供应商与接口目录](docs/third-party/README.md)。新增或调整请求时，同步维护对应供应商的 URL、参数来源、返回判据和最新实站验证范围。
+
 ## 环境与运行
 
 使用 `.flutter-version` 指定的 Flutter 3.50.0 / Dart 3.14.0，以及 Android SDK 和兼容 JDK；CI 使用 Java 25。Android 最低为 API 24。iOS 构建需要 macOS 与 Xcode，目前尚未完成 iOS 验收。
@@ -50,7 +52,7 @@ flutter build apk -t lib/main.dart --release --target-platform android-arm64
 
 输出为 `build/app/outputs/flutter-apk/app-release.apk`。构建前必须按 [发布指南](docs/releasing.md) 配置仓库外的正式签名与本地 `android/key.properties`；缺失时 release 构建失败，不回退到 debug 签名。debug 构建不需要发布密钥，自行编译不等同正式发布。
 
-源码和安装包统一在 [javbus-next](https://github.com/duoduo3697/javbus-next) 管理，APK 与 SHA-256 校验文件附在该仓库的 [Releases](https://github.com/duoduo3697/javbus-next/releases)。App 匿名读取该仓库的 `releases/latest`，APK 下载地址也限定同一仓库；不内置 GitHub 令牌，不携带站点会话。
+源码和安装包统一在 [javbus-next](https://github.com/duoduo3697/javbus-next) 管理，APK 与 SHA-256 校验文件附在该仓库的 [Releases](https://github.com/duoduo3697/javbus-next/releases)。App 匿名读取[该仓库的最新正式版本 G1](docs/third-party/github.md#g1-最新版本)，APK 下载地址也限定同一仓库；不内置 GitHub 令牌，不携带站点会话。
 
 正式发布须经维护者审阅具体草稿和附件后确认，发布时核对匿名 API 和附件下载。当前可用性见 [安装说明](docs/installation.md)，完整步骤见 [发布指南](docs/releasing.md)。
 

@@ -10,19 +10,31 @@ import '../support.dart';
 
 class MemoryBackupStore extends MemoryStore implements LocalBackupStore {
   bool failMerge = false;
+  int snapshots = 0;
+  int imageReads = 0;
+  @override
+  Future<Map<String, String>> records(String prefix) {
+    if (prefix.startsWith('saved-images/')) imageReads++;
+    return super.records(prefix);
+  }
+
   final timestamps = <String, Map<String, int>>{};
   @override
-  Future<LocalBackupSnapshot> backupSnapshot() async => LocalBackupSnapshot(
-    records: {...values},
-    drafts: {...drafts},
-    favorites: {
-      'javbus:guest': {...saved},
-      for (final e in owners.entries) e.key: {...e.value},
-    },
-    history: {
-      for (final e in timestamps.entries) e.key: {...e.value},
-    },
-  );
+  Future<LocalBackupSnapshot> backupSnapshot() async {
+    snapshots++;
+    return LocalBackupSnapshot(
+      records: {...values},
+      drafts: {...drafts},
+      favorites: {
+        'javbus:guest': {...saved},
+        for (final e in owners.entries) e.key: {...e.value},
+      },
+      history: {
+        for (final e in timestamps.entries) e.key: {...e.value},
+      },
+    );
+  }
+
   @override
   Future<LocalBackupMerge> mergeBackup(LocalBackupSnapshot snapshot) async {
     if (failMerge) throw StateError('injected transaction failure');

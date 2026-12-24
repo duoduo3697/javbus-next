@@ -21,8 +21,12 @@ class SortCatalog extends TestCatalogRepository {
 
 class SortedIdStore extends MemoryStore {
   @override
-  Future<Set<String>> favorites({String owner = 'javbus:guest'}) async {
-    final ids = (await super.favorites(owner: owner)).toList()..sort();
+  Future<Set<String>> favorites({
+    String owner = 'javbus:guest',
+    ContentKind? kind,
+  }) async {
+    final ids = (await super.favorites(owner: owner, kind: kind)).toList()
+      ..sort();
     return ids.toSet();
   }
 }
@@ -97,7 +101,7 @@ void main() {
           items.last.id,
           reason: 'observing an existing favorite must not change its order',
         );
-        container.invalidate(favoriteItemsProvider('javbus:guest'));
+        container.invalidate(favoriteItemsProvider(('javbus:guest', kind)));
         await tester.pumpAndSettle();
         expect(
           order().first,

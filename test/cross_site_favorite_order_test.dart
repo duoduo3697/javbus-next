@@ -40,7 +40,9 @@ void main() {
     Future<List<String>> order() async {
       await c.read(profileProvider.future);
       final entries = [
-        ...await c.read(favoriteItemsProvider('javbus:guest').future),
+        ...await c.read(
+          favoriteItemsProvider(('javbus:guest', ContentKind.movie)).future,
+        ),
       ];
       entries.sort(
         (a, b) => (a.recentOrder ?? 0x7fffffffffffffff).compareTo(

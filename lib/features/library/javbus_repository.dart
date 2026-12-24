@@ -29,6 +29,9 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   String get _owner => client.accountOwner ?? 'public';
   (String, int) get _session => (_owner, client.sessionRevision);
   final Map<String, CatalogItem> _recent = {};
+  // A freshly parsed page without resource controls must not trigger a second
+  // immediate detail request. A manual retry or a disk snapshot may fetch it.
+  final _missingControls = Expando<bool>();
 
   @override
   Future<List<CatalogGenre>> fetchGenres() async =>
@@ -69,6 +72,10 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   @override
   Future<List<MovieResource>> fetchResources(CatalogItem movie) async {
     if (!movie.isRemoteMovie) throw const CatalogFailure('内容标识无效');
+    if (_missingControls[movie] == true) {
+      _missingControls[movie] = null;
+      throw const CatalogFailure('未能读取影片资源参数，请重试');
+    }
     var uri = movie.movieInfo?.resourcesUri;
     // Missing parameters must not prevent reading the rest of the detail.
     uri ??= (await refreshDetail(movie.id))?.movieInfo?.resourcesUri;
@@ -263,6 +270,9 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
             posterUrl: saved?.coverUrl,
             resourceTags: saved?.resourceTags ?? const [],
           );
+    if (!actress && item.movieInfo?.resourcesUri == null) {
+      _missingControls[item] = true;
+    }
     _keep(item);
     for (final actor in item.movieInfo?.actresses ?? <CatalogItem>[]) {
       _keep(actor);

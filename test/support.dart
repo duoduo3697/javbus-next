@@ -44,9 +44,28 @@ class MemoryStore implements LocalStore {
       : owners.putIfAbsent(owner, () => <String>{});
   bool failWrites = false;
   @override
-  Future<Set<String>> favorites({String owner = 'javbus:guest'}) async => {
-    ...savedFor(owner),
+  Future<Set<String>> favorites({
+    String owner = 'javbus:guest',
+    ContentKind? kind,
+  }) async => {
+    for (final id in savedFor(owner))
+      if (kind == null ||
+          id.startsWith(
+            "${owner.startsWith('javdb:') ? 'javdb' : 'javbus'}:${kind.name}:",
+          ))
+        id,
   };
+  @override
+  Future<void> observeFavorites(
+    String owner,
+    Map<String, bool> states,
+    Map<String, CatalogItem> entities,
+  ) async {
+    for (final e in states.entries) {
+      await setFavorite(e.key, e.value, owner: owner, summary: entities[e.key]);
+    }
+  }
+
   @override
   Future<void> setFavorite(
     String id,

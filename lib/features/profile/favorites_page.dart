@@ -192,7 +192,7 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     final favorites = ref.watch(favoritesProvider);
     final sync = ref.watch(loginFavoriteSyncProvider);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
-    final savedItems = ref.watch(favoriteItemsProvider(owner));
+    final savedItems = ref.watch(favoriteItemsProvider((owner, kind)));
     final entries = (savedItems.value ?? [])
         .where(
           (entry) =>
@@ -280,7 +280,7 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
           onRefresh: () async {
             if (favorites.hasError || savedItems.hasError) {
               ref.invalidate(favoritesProvider);
-              ref.invalidate(favoriteItemsProvider(owner));
+              ref.invalidate(favoriteItemsProvider((owner, kind)));
             } else {
               await refresh();
             }

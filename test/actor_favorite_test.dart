@@ -92,25 +92,27 @@ Finder get actorFavorite => find.descendant(
 );
 
 void main() {
-  testWidgets(
-    'FC2 actor edits its existing range without changing regular films',
-    (tester) async {
-      await mountBusActor(tester, id: 'javdb:actress:fixture:3');
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(ActressDetail)),
-      );
-      await tester.tap(find.byTooltip('筛选影片'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('已有磁力'));
-      await tester.tap(find.text('应用'));
-      await tester.pumpAndSettle();
-      expect(container.read(fc2MovieRangeProvider), MovieRange.magnet);
-      expect(container.read(movieRangeProvider), MovieRange.all);
-      await tester.tap(find.text('重置'));
-      await tester.pumpAndSettle();
-      expect(container.read(fc2MovieRangeProvider), MovieRange.all);
-    },
-  );
+  for (final suffix in ['', ':3']) {
+    testWidgets(
+      'FC2 actor edits its existing range without changing regular films (suffix=$suffix)',
+      (tester) async {
+        await mountBusActor(tester, id: 'javdb:actress:fixture$suffix');
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ActressDetail)),
+        );
+        await tester.tap(find.byTooltip('筛选影片'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('已有磁力'));
+        await tester.tap(find.text('应用'));
+        await tester.pumpAndSettle();
+        expect(container.read(fc2MovieRangeProvider), MovieRange.magnet);
+        expect(container.read(movieRangeProvider), MovieRange.all);
+        await tester.tap(find.text('重置'));
+        await tester.pumpAndSettle();
+        expect(container.read(fc2MovieRangeProvider), MovieRange.all);
+      },
+    );
+  }
   testWidgets(
     'DB actor keeps an in-flight collection across responsive reparenting',
     (tester) async {
@@ -133,6 +135,7 @@ void main() {
         store: store,
         location: '/item/javdb:actress:person:0',
       );
+      final offset = site.adapter.calls.length;
       site.pendingWrite = Completer<ResponseBody>();
       await tester.tap(actorFavorite);
       await tester.pump();
@@ -151,6 +154,12 @@ void main() {
       site.pendingWrite!.complete(jsonBody({}));
       await tester.pumpAndSettle();
       expect(tester.widget<FavoriteIcon>(icon).selected, isTrue);
+      final calls = site.adapter.calls
+          .skip(offset)
+          .where((r) => r.uri.path.startsWith('/api/v1/actors/person'))
+          .map((r) => r.method)
+          .toList();
+      expect(calls, ['GET', 'POST', 'GET']);
       expect(tester.takeException(), isNull);
     },
   );

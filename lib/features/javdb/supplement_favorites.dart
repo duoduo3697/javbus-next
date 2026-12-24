@@ -6,6 +6,7 @@ import '../../shared/state/app_state.dart';
 import 'javdb_models.dart';
 import 'supplement_catalog.dart';
 import 'supplement_state.dart';
+import 'supplement_favorite_status.dart';
 
 /// Shares the existing favorites screen, retaining a separate account namespace.
 final supplementSavedProvider =
@@ -46,7 +47,9 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
     final session = ref.read(supplementSessionProvider);
     if (session?.available != true || session?.owner == null) return [];
     final owner = session!.owner!, revision = session.revision;
-    final ids = await ref.read(localStoreProvider).favorites(owner: owner);
+    final ids = await ref
+        .read(localStoreProvider)
+        .favorites(owner: owner, kind: kind);
     if (!ref.mounted ||
         !session.available ||
         session.owner != owner ||
@@ -98,6 +101,7 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
             repo.session.revision != revision) {
           return;
         }
+        ref.invalidate(supplementFavoriteProvider(item.id));
         state = AsyncData([
           if (selected) item,
           for (final previous in state.requireValue)
@@ -113,7 +117,7 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
         final repo = ref.read(catalogProvider);
         if (repo is! SupplementCatalog) throw const CatalogFailure('当前内容暂不可用');
         final owner = repo.owner, revision = repo.session.revision;
-        await repo.setActorFavorite(item, selected);
+        final summary = await repo.setActorFavorite(item, selected);
         final id = javdbActorCollectionId(item.id);
         final store = ref.read(localStoreProvider);
         final key = 'favorite-order/$owner/actress';
@@ -122,12 +126,20 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
           key,
           [if (selected) id, ...order.where((value) => value != id)].join('\n'),
         );
-        final restored = await _cached();
         if (ref.mounted &&
             repo.session.available &&
             repo.owner == owner &&
             repo.session.revision == revision) {
-          state = AsyncData(restored);
+          state = AsyncData([
+            if (selected) summary,
+            for (final previous in state.requireValue)
+              if (previous.id != id) previous,
+          ]);
+          final button = supplementFavoriteProvider(id);
+          if (ref.read(button.exists)) {
+            repo.rememberActorStatus(id, selected);
+            ref.invalidate(button);
+          }
         }
       });
 
@@ -172,6 +184,19 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
             session.available &&
             session.owner == owner &&
             session.revision == revision) {
+          if (repository is SupplementCatalog) {
+            final before = state.requireValue.map((item) => item.id).toSet();
+            final after = items.map((item) => item.id).toSet();
+            final changed = {
+              ...before.difference(after),
+              ...after.difference(before),
+              if (kind == ContentKind.movie)
+                ...repository.reconcileReviews(after),
+            };
+            for (final id in changed) {
+              ref.invalidate(supplementFavoriteProvider(id));
+            }
+          }
           state = AsyncData(items);
         }
         return;

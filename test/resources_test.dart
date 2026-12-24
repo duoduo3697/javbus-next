@@ -114,6 +114,37 @@ Future<void> mount(
 }
 
 void main() {
+  test('a fresh missing resource control waits for explicit retry', () async {
+    var fixed = false;
+    final adapter = FixtureAdapter(
+      (r) => body(
+        r.uri.path == path
+            ? fixture('resources')
+            : fixed
+            ? detail()
+            : fixture('detail'),
+      ),
+    );
+    final repo = JavbusCatalogRepository(
+      MemoryStore(),
+      client: client(adapter),
+    );
+    addTearDown(repo.client.close);
+    final item = (await repo.load('javbus:movie:DEMO-001'))!;
+    final count = adapter.calls.length;
+    await expectLater(
+      repo.fetchResources(item),
+      throwsA(isA<CatalogFailure>()),
+    );
+    expect(adapter.calls, hasLength(count));
+    fixed = true;
+    expect(await repo.fetchResources(item), hasLength(2));
+    expect(adapter.calls.skip(count).map((r) => r.uri.path), [
+      '/DEMO-001',
+      path,
+    ]);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   test('resource request uses only actual censored detail variables', () {
     final uri = movie().movieInfo!.resourcesUri!;

@@ -15,6 +15,7 @@ import 'support/backup_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
+  var directoryCalls = 0;
   late MemoryBackupStore store;
   late FileBackupPlatform platform;
   late BackupData data;
@@ -29,10 +30,10 @@ void main() {
       store,
       prefs,
       platform,
-      SavedImagesRepository(
-        store,
-        () async => Directory('${root.path}/images'),
-      ),
+      SavedImagesRepository(store, () async {
+        directoryCalls++;
+        return Directory('${root.path}/images');
+      }),
     );
     repository = BackupRepository(data, platform);
     await repository.load();
@@ -147,6 +148,25 @@ void main() {
       );
       expect(visible.sourcePath, original.sourcePath);
       await repository.discard(original);
+    },
+  );
+  test(
+    'image lookup, export, preview and restore avoid repeated full reads',
+    () async {
+      for (var i = 1; i <= 10; i++) {
+        await addPicture(a, '$i');
+      }
+      final reads = store.imageReads;
+      directoryCalls = 0;
+      final bundle = await exportImport(content(['saved_images']));
+      final exportCalls = directoryCalls;
+      directoryCalls = 0;
+      store.snapshots = 0;
+      final links = await repository.resolveMedia(bundle);
+      await repository.preview(bundle, {'saved_images'}, links);
+      final previewCalls = directoryCalls;
+      await repository.restore(bundle, {'saved_images'});
+      expect([reads, exportCalls, previewCalls, store.snapshots], [1, 1, 1, 3]);
     },
   );
   test(

@@ -326,7 +326,10 @@ void main() {
     final store = MemoryStore();
     final c = await containerFor(f.auth, store);
     addTearDown(c.dispose);
-    final provider = favoriteItemsProvider('javbus:user:42');
+    final provider = favoriteItemsProvider((
+      'javbus:user:42',
+      ContentKind.post,
+    ));
     c.listen(provider, (_, _) {});
     expect(await c.read(provider.future), isEmpty);
     final ctrl = c.read(favoritesProvider.notifier);

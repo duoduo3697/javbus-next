@@ -76,6 +76,56 @@ class SearchStub extends ResourceSearchRepository {
 }
 
 void main() {
+  test('two detail reads at most, stable order, one read per ID', () async {
+    var active = 0, peak = 0;
+    final repo = SearchStub()
+      ..respond = (s, u) async => s == ResourceSite.magnet
+          ? ResourceSearchPage([
+              for (final id in ['1', '2', '1', '3', '4'])
+                candidate(s, id: id, magnet: null),
+            ])
+          : const ResourceSearchPage([], explicitEmpty: true);
+    repo.detail = (c) async {
+      active++;
+      if (active > peak) peak = active;
+      await Future<void>.delayed(Duration(milliseconds: c.id == '1' ? 15 : 1));
+      active--;
+      return 'magnet:?xt=urn:btih:${c.id.padLeft(40, '0')}';
+    };
+    final controller = ResourceSearchController(repo, film());
+    addTearDown(controller.dispose);
+    await controller.start();
+    expect(repo.resolutions, ['1', '2', '3', '4']);
+    expect(
+      controller.results.map((r) => r.records.single.id),
+      repo.resolutions,
+    );
+    expect(peak, 2);
+  });
+
+  test('magnet only accepts an adjacent same-query page link', () {
+    final site = ResourceSite.magnet;
+    final first = site.origin.resolve('/search?q=DEMO-001&sort=relevance');
+    Uri? next(String path) => ResourceSearchParser.parse(
+      site,
+      first,
+      '''<form action="/search"><input name="q"></form>
+<table class="file-list"><tr><td class="result-title"><a href="/!Ab12">DEMO-001</a></td></tr></table>
+<a href="$path">Next</a>''',
+    ).next;
+    for (final link in [
+      '$first&page=3',
+      '$first&p=2',
+      '$first&page=2&extra=1',
+      '$first&page=2&page=2',
+      'https://example.org/search?q=DEMO-001&sort=relevance&page=2',
+      '/search?q=OTHER&sort=relevance&page=2',
+    ]) {
+      expect(next(link), isNull, reason: link);
+    }
+    expect(next('$first&page=2'), Uri.parse('$first&page=2'));
+  });
+
   group('matching and bounded spelling expansion', () {
     test('normalizes separators and width but preserves leading zeros and word boundaries', () {
       final q = ResourceQuery(film());

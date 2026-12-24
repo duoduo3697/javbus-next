@@ -588,24 +588,25 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
   Future<void> menu(Offset position) async {
     if (saving) return;
     final feedback = AppFeedbackTarget(context);
-    List<SavedPostImage> saved;
+    final postId = widget.postId, url = widget.images[index].url;
+    SavedPostImage? existing;
     try {
-      saved = widget.postId == null
-          ? []
-          : await ref.read(savedImagesProvider(widget.owner).future);
+      if (postId != null) {
+        existing = await ref
+            .read(savedImagesRepositoryProvider)
+            .find(widget.owner, postId, url);
+      }
     } catch (_) {
       if (mounted) {
         feedback.show('图片收藏读取失败，请重试');
       }
       return;
     }
-    if (!mounted) return;
-    final existing = saved
-        .where(
-          (i) =>
-              i.post.id == widget.postId && i.url == widget.images[index].url,
-        )
-        .firstOrNull;
+    if (!mounted ||
+        widget.images[index].url != url ||
+        widget.postId != postId) {
+      return;
+    }
     final selected = await chooseAppMenu<String>(
       context,
       label: '图片操作',

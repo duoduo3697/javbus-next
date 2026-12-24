@@ -13,7 +13,8 @@ import 'fixture_catalog.dart';
 
 class CountingCatalog extends FixtureCatalogRepository {
   final requests = <ContentKind, int>{};
-  int genres = 0, summaryReads = 0;
+  int genres = 0;
+  final summaryReads = <List<String>>[];
   @override
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) {
     requests.update(query.kind, (n) => n + 1, ifAbsent: () => 1);
@@ -28,7 +29,7 @@ class CountingCatalog extends FixtureCatalogRepository {
 
   @override
   Future<List<CatalogItem>> summaries(Iterable<String> ids) {
-    summaryReads++;
+    summaryReads.add(ids.toList());
     return super.summaries(ids);
   }
 }
@@ -102,12 +103,33 @@ void main() {
       );
       await tester.tap(find.text('收藏').last);
       await tester.pumpAndSettle();
-      final reads = repo.summaryReads;
+      expect(repo.summaryReads, [
+        [repo.items.firstWhere((item) => item.kind == ContentKind.movie).id],
+      ]);
       for (final tab in ['演员', '帖子', '影片', '帖子', '演员', '影片']) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
       }
-      expect(repo.summaryReads, reads);
+      // Other categories are lazy; revisiting a loaded tab must not reread it.
+      expect(repo.summaryReads, [
+        for (final kind in ContentKind.values)
+          [repo.items.firstWhere((item) => item.kind == kind).id],
+      ]);
+      final c = ProviderScope.containerOf(
+        tester.element(find.byType(JNextApp)),
+      );
+      await c
+          .read(favoritesProvider.notifier)
+          .toggle(repo.items.first.id, value: false);
+      await tester.pumpAndSettle();
+      expect(repo.summaryReads, hasLength(3));
+      await c
+          .read(favoritesProvider.notifier)
+          .toggle(repo.items.first.id, item: repo.items.first, value: true);
+      await tester.pumpAndSettle();
+      expect(repo.summaryReads.skip(3), [
+        [repo.items.first.id],
+      ]);
       await tester.tap(find.text('片源库').last);
       await tester.pumpAndSettle();
       expect(repo.requests[ContentKind.movie], 1);
