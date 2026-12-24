@@ -109,7 +109,7 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage>
     load();
   }
 
-  Future<void> load() async {
+  Future<void> load({SiteForm? verified}) async {
     setState(() {
       loading = true;
       error = null;
@@ -117,7 +117,7 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage>
     });
     try {
       final repo = ref.read(siteAccountProvider)!;
-      final value = await repo.form(widget.kind, group: group);
+      final value = verified ?? await repo.form(widget.kind, group: group);
 
       if (!mounted) return;
       if (widget.task?.available(value) == false) {
@@ -167,7 +167,7 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage>
     FocusScope.of(context).unfocus();
     setState(() => saving = true);
     try {
-      await ref.read(siteAccountProvider)!.submit(f, {
+      final verified = await ref.read(siteAccountProvider)!.submit(f, {
         for (final e in inputs.entries) e.key: e.value.text,
       }, captcha: code.text);
       if (!mounted) return;
@@ -190,7 +190,7 @@ class _SiteFormPageState extends ConsumerState<SiteFormPage>
         if (mounted) Navigator.of(context).pop(true);
         return;
       }
-      await load();
+      await load(verified: verified);
     } catch (e) {
       if (mounted) {
         setState(() {

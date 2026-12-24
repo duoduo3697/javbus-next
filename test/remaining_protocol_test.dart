@@ -142,7 +142,11 @@ void main() {
       addTearDown(auth.dispose);
       final repo = SiteAccountRepository(auth),
           form = await SiteAccountRepository(auth).form('profile');
-      await repo.submit(form, {'realname': '新资料'});
+      final updated = await repo.submit(form, {'realname': '新资料'});
+      expect(
+        updated!.fields.singleWhere((f) => f.name == 'realname').value,
+        '新资料',
+      );
       expect(saved, true);
     },
   );
@@ -378,6 +382,94 @@ void main() {
       throwsA(isA<CatalogFailure>()),
     );
   });
+  for (final moved in [false, true]) {
+    test(
+      'draft uses its list page only as an ownership lookup hint moved=$moved',
+      () async {
+        final adapter = FixtureAdapter((r) {
+          final q = r.uri.queryParameters;
+          if (q['action'] == 'edit') {
+            return body(
+              postForm.replaceFirst(
+                'action=newthread',
+                'action=edit&tid=101&pid=201',
+              ),
+            );
+          }
+          if (r.uri.path == '/forum/') return body(userPage('123'));
+          return body(
+            listMarkup(
+              MyContentKind.draft,
+              tid: moved && q['page'] == '9' ? 102 : 101,
+            ),
+          );
+        });
+        final auth = await authenticated(adapter);
+        addTearDown(auth.dispose);
+        final repo = SitePostRepository(
+          SiteAccountRepository(auth),
+          MemoryStore(),
+        );
+        final f = await repo.restore('101', pageHint: 9);
+        expect(f.draftId, '101');
+        expect(f.draftPage, moved ? null : 9);
+        expect(
+          adapter.calls
+              .where((r) => r.uri.queryParameters['filter'] == 'save')
+              .map((r) => r.uri.queryParameters['page'] ?? '1'),
+          moved ? ['9', '1'] : ['9'],
+        );
+        expect(adapter.calls.where((r) => r.method == 'POST'), isEmpty);
+      },
+    );
+  }
+  test(
+    'saved draft can stay on page nine; reuse the verified entry exactly once',
+    () async {
+      final adapter = FixtureAdapter((r) {
+        final q = r.uri.queryParameters;
+        if (r.method == 'POST') return body('<div id="messagetext">已保存</div>');
+        if (q['action'] == 'edit') {
+          return body(
+            postForm
+                .replaceFirst('action=newthread', 'action=edit&tid=101&pid=201')
+                .replaceFirst('name="subject"', 'name="subject" value="示例"')
+                .replaceFirst(
+                  'name="message"></textarea>',
+                  'name="message">正文</textarea>',
+                ),
+          );
+        }
+        return body(
+          listMarkup(MyContentKind.draft, tid: q['page'] == '9' ? 101 : 102),
+        );
+      });
+      final auth = await authenticated(adapter);
+      addTearDown(auth.dispose);
+      final repo = SitePostRepository(
+        SiteAccountRepository(auth),
+        MemoryStore(),
+      );
+      final f = await repo.restore('101', pageHint: 9);
+      final before = adapter.calls.length;
+      await repo.submit(f, '示例', '正文', '1', save: true);
+      final reads = adapter.calls.skip(before);
+      expect(reads.where((r) => r.method == 'POST'), hasLength(1));
+      expect(
+        reads
+            .where((r) => r.uri.queryParameters['filter'] == 'save')
+            .map((r) => r.uri.queryParameters['page']),
+        ['9', '9'],
+      );
+      expect(
+        reads.where(
+          (r) => r.method == 'GET' && r.uri.queryParameters['action'] == 'edit',
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
   test('draft edit is possible only after finding the draft in current owners real list', () async {
     final adapter = FixtureAdapter(
       (r) => body(

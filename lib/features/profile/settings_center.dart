@@ -190,7 +190,8 @@ class _SettingsDetailNavigatorState extends State<_SettingsDetailNavigator> {
     container: true,
     explicitChildNodes: true,
     child: NavigatorPopHandler<Object?>(
-      onPopWithResult: (result) => navigator.currentState!.pop(result),
+      // Respect the active settings page’s PopScope (e.g. history selection).
+      onPopWithResult: (result) => navigator.currentState!.maybePop(result),
       child: Navigator(
         key: navigator,
         observers: [AppFeedbackObserver()],

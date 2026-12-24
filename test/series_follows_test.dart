@@ -71,7 +71,14 @@ void main() {
     await container.read(profileProvider.future);
     await container.read(makerFollowsProvider.future);
     final c = container.read(makerFollowsProvider.notifier);
+    final beforeRefresh = site.calls.toSet();
     await c.refreshAll();
+    final paths = site.calls
+        .where((r) => !beforeRefresh.contains(r))
+        .map((r) => r.uri.path);
+    expect(paths.where((p) => p == '/forum/'), hasLength(1));
+    expect(paths.where((p) => p == '/'), hasLength(1));
+    expect(paths.where((p) => p.startsWith('/member/')), hasLength(3));
     await c.rename('javbus:studio:demo', '我的片商');
     await c.rename(series.id, '我的系列');
     await c.select(series.id);

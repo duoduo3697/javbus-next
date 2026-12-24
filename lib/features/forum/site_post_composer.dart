@@ -22,11 +22,13 @@ class SitePostComposer extends ConsumerStatefulWidget {
     this.board = ForumBoard.discussion,
     this.prepared,
     this.draftId,
+    this.draftPage,
     this.localKey,
   });
   final ForumBoard board;
   final SitePostForm? prepared;
   final String? draftId, localKey;
+  final int? draftPage;
   @override
   ConsumerState<SitePostComposer> createState() => _SitePostComposerState();
 }
@@ -57,7 +59,7 @@ class _SitePostComposerState extends ConsumerState<SitePostComposer>
       final f =
           initialPrepared ??
           (widget.draftId != null
-              ? await repo.restore(widget.draftId!)
+              ? await repo.restore(widget.draftId!, pageHint: widget.draftPage)
               : await repo.prepare(widget.board));
       initialPrepared = null;
 

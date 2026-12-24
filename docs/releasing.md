@@ -74,7 +74,7 @@ Android APK 必须使用 `android/app/build.gradle.kts` 中的 `packaging.jniLib
 
 ## Android 与 iOS 联合发行
 
-准备版本 `0.1.116+117`，版本以 `pubspec.yaml` 为准。每个正式 Release 的具体版本标签中同时提供：
+准备版本 `0.1.117+118`，版本以 `pubspec.yaml` 为准。每个正式 Release 的具体版本标签中同时提供：
 
 - `jnext-<version>-android-arm64.apk`：保持现有正式证书并提高 versionCode。
 - `jnext-<version>-ios-arm64.ipa`：原始 Bundle Identifier 保持 `io.github.jnext`，由所用安装渠道完成设备签名。

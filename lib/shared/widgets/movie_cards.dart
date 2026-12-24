@@ -49,8 +49,12 @@ class MovieCardSizeController extends Notifier<MovieCardSize> {
   }
 }
 
-String movieHistoryTime(DateTime time) =>
-    '浏览于 ${time.year}-${time.month.toString().padLeft(2, '0')}-${time.day.toString().padLeft(2, '0')} ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+String movieHistoryTime(DateTime time, {bool compact = false}) {
+  final year = compact && time.year == DateTime.now().year
+      ? ''
+      : '${time.year}-';
+  return '浏览于 $year${time.month.toString().padLeft(2, '0')}-${time.day.toString().padLeft(2, '0')} ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+}
 
 bool movieTablet(BuildContext context) =>
     MediaQuery.sizeOf(context).shortestSide >= 600;
@@ -154,6 +158,7 @@ class MovieCard extends StatelessWidget {
         child: Semantics(
           explicitChildNodes: true,
           onTap: enabled ? onTap : null,
+          onLongPress: enabled ? onLongPress : null,
           label: [
             if (content.rank != null) '第 ${content.rank} 名',
             content.title,

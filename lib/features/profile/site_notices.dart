@@ -446,7 +446,7 @@ class SiteNoticeFeed extends ChangeNotifier {
     _emit();
     final previous = items;
     try {
-      await repo.account.auth.requireSession();
+      await repo.account.auth.requireForumSession();
       _check();
       _revision ??= repo.account.auth.revision;
       final failed = <String>{};

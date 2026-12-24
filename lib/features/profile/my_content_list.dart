@@ -206,7 +206,10 @@ class _MyContentListState extends ConsumerState<MyContentList>
                     if (widget.kind == MyContentKind.draft ||
                         e.editUri != null) {
                       context
-                          .push('/forum/draft/${e.item.id.split(':').last}')
+                          .push(
+                            '/forum/draft/${e.item.id.split(':').last}',
+                            extra: e.draftPage,
+                          )
                           .then((_) {
                             if (mounted) load(refresh: true);
                           });
@@ -255,80 +258,67 @@ class _ActivityRow extends StatelessWidget {
       if (activity && entry.pid == null) '原楼层暂不可定位',
     ].join(' · ');
     final small = TextStyle(color: colors.mutedForeground, fontSize: 12);
-    return Material(
-      color: colors.card,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: colors.border, width: 0.5),
+    return PostCard(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            quote ? body : entry.item.title,
+            maxLines: activity ? 3 : 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: quote ? 16 : 17,
+              height: 1.45,
+              fontWeight: quote ? FontWeight.w400 : FontWeight.w600,
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                quote ? body : entry.item.title,
-                maxLines: activity ? 3 : 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 16,
-                  height: 1.5,
-                  fontWeight: activity ? FontWeight.w400 : FontWeight.w600,
+          if (quote) ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    FLucideIcons.quote,
+                    size: 15,
+                    color: colors.mutedForeground,
+                  ),
                 ),
-              ),
-              if (quote) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.muted,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('原帖', style: small.copyWith(height: 1.75)),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          entry.item.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 14, height: 1.5),
-                        ),
-                      ),
-                    ],
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    entry.item.title,
+                    semanticsLabel: '原帖 ${entry.item.title}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: small.copyWith(fontSize: 13, height: 1.5),
                   ),
                 ),
               ],
-              if (meta.isNotEmpty || entry.time != null) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(child: Text(meta, style: small)),
-                    if (entry.time != null)
-                      Flexible(
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            entry.time!,
-                            style: small,
-                            textAlign: TextAlign.end,
-                          ),
-                        ),
+            ),
+          ],
+          if (meta.isNotEmpty || entry.time != null) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: Text(meta, style: small)),
+                if (entry.time != null)
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        entry.time!,
+                        style: small,
+                        textAlign: TextAlign.end,
                       ),
-                  ],
-                ),
+                    ),
+                  ),
               ],
-            ],
-          ),
-        ),
+            ),
+          ],
+        ],
       ),
     );
   }

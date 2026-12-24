@@ -255,9 +255,9 @@ void main() {
       await tester.pumpAndSettle();
       final before = state.scroll.offset;
       final allCalls = site.adapter.calls.length;
-      final toggling = state.toggleAuthor();
+      expect(find.text('看楼主').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('看楼主'));
       await tester.pumpAndSettle();
-      await toggling;
       expect(find.text('看全部'), findsOneWidget);
       expect(state.reader.floors.map((f) => f.floor), [1, 2]);
       expect(site.adapter.calls.last.uri.queryParameters['authorid'], '77');
@@ -266,9 +266,8 @@ void main() {
       await tester.pumpAndSettle();
       await reloading;
       expect(state.reader.floors.last.floor, isNull);
-      final returning = state.toggleAuthor();
+      await tester.tap(find.text('看全部'));
       await tester.pumpAndSettle();
-      await returning;
       expect(state.onlyAuthor, isFalse);
       expect(state.reader.floors.map((f) => f.floor), [1, 2]);
       expect(site.adapter.calls.length, allCalls + 2);

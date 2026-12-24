@@ -21,6 +21,7 @@ Future<bool> confirm(
   String title,
   String text, {
   String? action,
+  String cancel = '取消',
 }) async =>
     await showDialog<bool>(
       context: context,
@@ -30,7 +31,7 @@ Future<bool> confirm(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(cancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),

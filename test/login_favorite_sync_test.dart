@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/features/auth/auth_repository.dart';
@@ -13,17 +15,83 @@ class SyncFavorites extends SiteFavorites {
   SyncFavorites(super.auth, super.catalog);
   final kinds = <ContentKind>[];
   bool failActors = false;
+  Completer<void>? blockMovies;
+
   @override
-  Future<List<CatalogItem>> fetch(ContentKind kind) async {
+  Future<FavoriteBatch> Function(ContentKind) loginReader() => fetch;
+  @override
+  Future<FavoriteBatch> fetch(ContentKind kind) async {
     kinds.add(kind);
+    if (kind == ContentKind.movie && blockMovies != null) {
+      await blockMovies!.future;
+    }
     if (failActors && kind == ContentKind.actress) {
       throw const CatalogFailure('暂不可用');
     }
-    return [];
+    return (
+      <CatalogItem>[
+        if (blockMovies != null)
+          CatalogItem(
+            id: 'javbus:${kind.name}:123',
+            kind: kind,
+            title: '测试',
+            subtitle: '',
+            body: '',
+          ),
+      ],
+      <String, String>{},
+    );
   }
 }
 
 void main() {
+  test('independent domains finish while movie refresh waits and never lose updates', () async {
+    final auth = await authenticated(FakeSite(), MemorySession());
+    addTearDown(auth.dispose);
+    final catalog = TestCatalogRepository();
+    final remote = SyncFavorites(auth, catalog)
+      ..blockMovies = Completer<void>();
+    final c = ProviderContainer(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(auth),
+        catalogProvider.overrideWithValue(catalog),
+        localStoreProvider.overrideWithValue(MemoryStore()),
+        siteFavoritesProvider.overrideWithValue(remote),
+      ],
+    );
+    addTearDown(c.dispose);
+    await c.read(profileProvider.future);
+    await c.read(favoritesProvider.future);
+    final controller = c.read(favoritesProvider.notifier);
+    final movie = controller.refresh(kind: ContentKind.movie);
+    final queued = controller.refresh(kind: ContentKind.movie);
+    try {
+      await controller
+          .refresh(kind: ContentKind.post)
+          .timeout(const Duration(seconds: 2));
+      expect(remote.kinds, [ContentKind.movie, ContentKind.post]);
+      expect(c.read(favoritesProvider).requireValue, {'javbus:post:123'});
+    } finally {
+      remote.blockMovies!.complete();
+      await Future.wait([movie, queued]);
+    }
+    expect(c.read(favoritesProvider).requireValue, {
+      'javbus:movie:123',
+      'javbus:post:123',
+    });
+  });
+
+  test('movie and actor use the same entry page during a login pass', () async {
+    final site = FakeSite();
+    final auth = await authenticated(site, MemorySession());
+    addTearDown(auth.dispose);
+    final count = site.calls.where((r) => r.uri.path == '/').length;
+    final read = SiteFavorites(auth, TestCatalogRepository()).loginReader();
+    expect((await read(ContentKind.movie)).$1, hasLength(2));
+    expect((await read(ContentKind.actress)).$1, hasLength(1));
+    expect(site.calls.where((r) => r.uri.path == '/'), hasLength(count + 1));
+  });
+
   test('each successful login syncs all three once; verification and manual refresh stay separate', () async {
     final auth = await authenticated(FakeSite(), MemorySession());
     addTearDown(auth.dispose);

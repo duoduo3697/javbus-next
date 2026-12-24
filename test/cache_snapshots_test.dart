@@ -73,7 +73,10 @@ class SnapshotFeed extends TestCatalogRepository implements CatalogSnapshots {
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) =>
       pending.future;
   @override
-  Future<CatalogItem?> refreshDetail(String id) => load(id);
+  Future<CatalogItem?> refreshDetail(
+    String id, {
+    bool includeActorWorks = true,
+  }) => load(id);
 }
 
 class PagedSnapshots extends SnapshotForum {

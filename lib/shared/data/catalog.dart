@@ -105,6 +105,63 @@ class CatalogItem {
   bool get isRemote => isRemoteContentId(id);
 }
 
+extension PostSummary on CatalogItem {
+  bool get needsPostSummary =>
+      isRemotePost &&
+      (authorId == null ||
+          authorAvatarUrl == null ||
+          postViews == null ||
+          subtitle == board?.label);
+
+  String? get postViews => tags
+      .where((tag) => tag.startsWith('浏览 ') && tag.length > 3)
+      .firstOrNull
+      ?.substring(3);
+
+  // List, search and individual thread pages expose different subsets of the
+  // same public fields. Never substitute another author's identity or a reply.
+  CatalogItem withPostFallback(CatalogItem? previous) {
+    if (!isRemotePost || previous == null || previous.id != id) return this;
+    final sameAuthor =
+        authorId == null ||
+        previous.authorId == null ||
+        authorId == previous.authorId;
+    final avatar =
+        authorAvatarUrl ?? (sameAuthor ? previous.authorAvatarUrl : null);
+    final uid = authorId ?? (sameAuthor ? previous.authorId : null);
+    final views = postViews == null ? previous.postViews : null;
+    final byline =
+        sameAuthor &&
+            (subtitle.isEmpty || subtitle == board?.label) &&
+            previous.board == board &&
+            previous.subtitle.isNotEmpty
+        ? previous.subtitle
+        : subtitle;
+    if (avatar == authorAvatarUrl &&
+        uid == authorId &&
+        views == null &&
+        byline == subtitle) {
+      return this;
+    }
+    return CatalogItem(
+      id: id,
+      kind: kind,
+      title: title,
+      subtitle: byline,
+      body: body,
+      tags: views == null ? tags : [...tags, '浏览 $views'],
+      authorId: uid,
+      authorAvatarUrl: avatar,
+      board: board,
+      category: category,
+      pinned: pinned,
+      pageUrl: pageUrl,
+      images: images,
+      collectedAt: collectedAt,
+    );
+  }
+}
+
 class MovieImage {
   const MovieImage(this.thumbnail, this.fullSize);
   final String thumbnail, fullSize;

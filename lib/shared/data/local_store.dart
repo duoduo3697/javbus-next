@@ -5,6 +5,27 @@ import 'dart:convert';
 import 'catalog.dart';
 import 'local_backup_store.dart';
 
+// Keep the identity binding with the value so a damaged or misplaced
+// record cannot silently select another account's or thread's favorite.
+abstract final class PostFavoriteId {
+  static String key(String owner, String id) => 'post-favorite-id/$owner/$id';
+  static String encode(String owner, String id, String favid) {
+    if (!RegExp(r'^javbus:user:[1-9]\d*$').hasMatch(owner) ||
+        !RegExp(r'^javbus:post:[1-9]\d*$').hasMatch(id) ||
+        !RegExp(r'^[1-9]\d*$').hasMatch(favid)) {
+      throw ArgumentError('Invalid post favorite');
+    }
+    return '$owner/$id/$favid';
+  }
+
+  static String? decode(String owner, String id, String? data) {
+    final prefix = '$owner/$id/';
+    if (data == null || !data.startsWith(prefix)) return null;
+    final favid = data.substring(prefix.length);
+    return RegExp(r'^[1-9]\d*$').hasMatch(favid) ? favid : null;
+  }
+}
+
 abstract interface class LocalStore {
   Future<Set<String>> favorites({String owner = 'javbus:guest'});
   Future<void> setFavorite(
@@ -12,16 +33,20 @@ abstract interface class LocalStore {
     bool value, {
     String owner = 'javbus:guest',
     CatalogItem? summary,
+    String? postFavoriteId,
   });
   Future<void> replaceFavorites(
     ContentKind kind,
     List<CatalogItem> items, {
     required String owner,
+    Map<String, String> postFavoriteIds = const {},
   });
   Future<String?> readRecord(String key);
   Future<Map<String, String>> readRecords(Iterable<String> keys);
   Future<Map<String, String>> records(String prefix);
   Future<void> writeRecord(String key, String? data);
+  Future<void> writeRecords(Map<String, String?> changes);
+  Future<void> removeHistories(String kind, List<String> ids);
   Future<Map<String, String>> listDrafts(String prefix);
   Future<List<String>> history(String kind);
   Future<Map<String, DateTime>> historyTimes(String kind);
@@ -96,14 +121,13 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
 
   // With BINARY collation the next ASCII delimiter bounds the whole namespace.
   // Keep other prefixes literal, including any SQL wildcard characters.
+  static String? _prefixEnd(String prefix) => switch (prefix) {
+    _ when prefix.endsWith('/') => '${prefix.substring(0, prefix.length - 1)}0',
+    _ when prefix.endsWith(':') => '${prefix.substring(0, prefix.length - 1)};',
+    _ => null,
+  };
   Future<Map<String, String>> _prefixed(String table, String prefix) async {
-    final end = switch (prefix) {
-      _ when prefix.endsWith('/') =>
-        '${prefix.substring(0, prefix.length - 1)}0',
-      _ when prefix.endsWith(':') =>
-        '${prefix.substring(0, prefix.length - 1)};',
-      _ => null,
-    };
+    final end = _prefixEnd(prefix);
     final rows = await (await _db).query(
       table,
       where: end == null
@@ -119,6 +143,23 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
   @override
   Future<Map<String, String>> records(String prefix) =>
       _prefixed('feature_data', prefix);
+
+  @override
+  Future<void> writeRecords(Map<String, String?> changes) async {
+    if (changes.isEmpty) return;
+    final batch = (await _db).batch();
+    for (final entry in changes.entries) {
+      if (entry.value == null) {
+        batch.delete('feature_data', where: 'key = ?', whereArgs: [entry.key]);
+      } else {
+        batch.insert('feature_data', {
+          'key': entry.key,
+          'data': entry.value,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    }
+    await batch.commit(noResult: true);
+  }
 
   @override
   Future<void> writeRecord(String key, String? data) async {
@@ -169,22 +210,62 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
         'kind': kind,
         'visited': DateTime.now().microsecondsSinceEpoch,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
-      await db.rawDelete(
-        'DELETE FROM history WHERE kind = ? AND id NOT IN (SELECT id FROM history WHERE kind = ? ORDER BY visited DESC, rowid DESC LIMIT 500)',
-        [kind, kind],
+      // Only the evicted IDs can have lost their last reference.
+      final evicted = await db.rawQuery(
+        'SELECT id FROM history WHERE kind = ? ORDER BY visited DESC, rowid DESC LIMIT -1 OFFSET 500',
+        [kind],
       );
-      await _pruneSummaries(db);
+      if (evicted.isNotEmpty) {
+        await _removeRows(db, kind, [
+          for (final row in evicted) row['id']! as String,
+        ]);
+      }
     });
+  }
+
+  Future<void> _removeRows(
+    DatabaseExecutor db,
+    String kind,
+    List<String> ids,
+  ) async {
+    for (var start = 0; start < ids.length; start += 500) {
+      final batch = ids.sublist(start, (start + 500).clamp(0, ids.length));
+      final slots = List.filled(batch.length, '?').join(',');
+      await db.delete(
+        'history',
+        where: 'kind = ? AND id IN ($slots)',
+        whereArgs: [kind, ...batch],
+      );
+      if (kind == 'post') {
+        await db.delete(
+          'feature_data',
+          where: 'key IN ($slots)',
+          whereArgs: [for (final id in batch) 'forum-reading/$id'],
+        );
+      }
+      await _removeUnused(db, batch);
+    }
+  }
+
+  Future<void> _removeUnused(DatabaseExecutor db, List<String> ids) async {
+    final slots = List.filled(ids.length, '?').join(',');
+    await db.rawDelete(
+      "DELETE FROM feature_data WHERE key IN ($slots) AND substr(key, 17) NOT IN (SELECT id FROM history UNION SELECT id FROM favorites)",
+      [for (final id in ids) 'catalog-summary/$id'],
+    );
+  }
+
+  @override
+  Future<void> removeHistories(String kind, List<String> ids) async {
+    if (ids.isEmpty) return;
+    await (await _db).transaction((db) => _removeRows(db, kind, ids));
   }
 
   @override
   Future<void> removeHistory(String kind, {String? id}) async {
+    if (id != null) return removeHistories(kind, [id]);
     await (await _db).transaction((db) async {
-      await db.delete(
-        'history',
-        where: id == null ? 'kind = ?' : 'kind = ? AND id = ?',
-        whereArgs: [kind, ?id],
-      );
+      await db.delete('history', where: 'kind = ?', whereArgs: [kind]);
       await _pruneSummaries(db);
     });
   }
@@ -239,6 +320,7 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
     bool value, {
     String owner = 'javbus:guest',
     CatalogItem? summary,
+    String? postFavoriteId,
   }) async {
     await (await _db).transaction((db) async {
       if (value) {
@@ -246,6 +328,12 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
           'owner': owner,
           'id': id,
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        if (postFavoriteId != null) {
+          await db.insert('feature_data', {
+            'key': PostFavoriteId.key(owner, id),
+            'data': PostFavoriteId.encode(owner, id, postFavoriteId),
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
       } else {
         await db.delete(
           'favorites',
@@ -254,12 +342,15 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
         );
         await db.delete(
           'feature_data',
-          where: 'key = ?',
-          whereArgs: ['favorite-time/$owner/$id'],
+          where: 'key IN (?, ?)',
+          whereArgs: [
+            'favorite-time/$owner/$id',
+            PostFavoriteId.key(owner, id),
+          ],
         );
       }
       await _saveSummary(db, summary, favoriteOwner: value ? owner : null);
-      await _pruneSummaries(db);
+      if (!value) await _removeUnused(db, [id]);
     });
   }
 
@@ -268,6 +359,7 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
     ContentKind kind,
     List<CatalogItem> items, {
     required String owner,
+    Map<String, String> postFavoriteIds = const {},
   }) async {
     final supplementary = owner.startsWith('javdb:user:');
     final prefix = '${supplementary ? 'javdb' : 'javbus'}:${kind.name}:';
@@ -284,17 +376,29 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
         whereArgs: [owner, prefix.length, prefix],
       );
       final batch = db.batch();
-      final timePrefix = 'favorite-time/$owner/$prefix';
-      batch.delete(
-        'feature_data',
-        where: 'substr(key, 1, ?) = ?',
-        whereArgs: [timePrefix.length, timePrefix],
-      );
+      for (final base in [
+        'favorite-time/$owner/',
+        if (kind == ContentKind.post) PostFavoriteId.key(owner, ''),
+      ]) {
+        final start = '$base$prefix';
+        batch.delete(
+          'feature_data',
+          where: 'key >= ? AND key < ?',
+          whereArgs: [start, _prefixEnd(start)!],
+        );
+      }
       for (final item in items) {
         batch.insert('favorites', {
           'owner': owner,
           'id': item.id,
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        final favid = postFavoriteIds[item.id];
+        if (favid != null) {
+          batch.insert('feature_data', {
+            'key': PostFavoriteId.key(owner, item.id),
+            'data': PostFavoriteId.encode(owner, item.id, favid),
+          });
+        }
         await _saveSummary(db, item, batch: batch, favoriteOwner: owner);
       }
       await batch.commit(noResult: true);
@@ -341,20 +445,21 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
         'page': item.pageUrl,
         'cover': item.coverUrl,
         'board': item.board?.id,
+        if (item.isRemotePost) ...{
+          'authorId': ?item.authorId,
+          'authorAvatarUrl': ?item.authorAvatarUrl,
+          'views': ?item.postViews,
+        },
       }),
     };
+    // The favorites page has no byline. Keep a richer history summary intact.
+    final conflict = item.isRemotePost && item.subtitle == '站内帖子收藏'
+        ? ConflictAlgorithm.ignore
+        : ConflictAlgorithm.replace;
     if (batch != null) {
-      batch.insert(
-        'feature_data',
-        values,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      batch.insert('feature_data', values, conflictAlgorithm: conflict);
     } else {
-      await db.insert(
-        'feature_data',
-        values,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      await db.insert('feature_data', values, conflictAlgorithm: conflict);
     }
   }
 

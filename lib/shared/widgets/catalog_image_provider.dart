@@ -42,7 +42,11 @@ final catalogMediaLoaderProvider = Provider<CatalogMediaLoader>((ref) {
       : client.media(uri, referer: referer);
   return (uri, referer) => cache == null
       ? load(uri, referer)
-      : cache.load(publicImageKey(uri.toString()), () => load(uri, referer));
+      : cache.load(
+          publicImageKey(uri.toString()),
+          () => load(uri, referer),
+          waitForDisk: false,
+        );
 });
 
 final catalogImageProvider = FutureProvider.autoDispose

@@ -20,7 +20,9 @@ final supplementFavoriteProvider = FutureProvider.autoDispose
         return (selected: false, editable: false);
       }
       if (id.startsWith('javdb:actress:')) {
-        ref.watch(supplementActorsProvider);
+        ref.listen(supplementActorsProvider, (previous, next) {
+          if (previous?.hasValue == true && next.hasValue) ref.invalidateSelf();
+        });
         return (selected: await repo.actorSelected(id), editable: true);
       }
       final review = await repo.review(id);
@@ -95,8 +97,9 @@ class _SupplementFavoriteButtonState
                           .read(supplementActorsProvider.notifier)
                           .setActor(widget.item, !selected);
                     } else {
-                      await repo.setWanted(widget.item, !selected);
-                      if (mounted) ref.invalidate(supplementSavedProvider);
+                      await ref
+                          .read(supplementSavedProvider.notifier)
+                          .setWanted(widget.item, !selected);
                     }
                   } catch (e) {
                     if (context.mounted) {

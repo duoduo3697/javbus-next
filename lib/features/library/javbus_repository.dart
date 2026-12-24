@@ -233,7 +233,10 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   }
 
   @override
-  Future<CatalogItem?> refreshDetail(String id) async {
+  Future<CatalogItem?> refreshDetail(
+    String id, {
+    bool includeActorWorks = true,
+  }) async {
     final generation = cache?.generation;
     final owner = _owner;
     if (id.startsWith('javbus:post:') && forum != null) {
@@ -301,7 +304,8 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
     final recentItems = {for (final id in selected) id: ?find(id)};
     final missing = [
       for (final id in selected)
-        if (isRemoteContentId(id) && !recentItems.containsKey(id))
+        if (isRemoteContentId(id) &&
+            (recentItems[id]?.needsPostSummary ?? true))
           'catalog-summary/$id',
     ];
     final saved = missing.isEmpty
@@ -311,7 +315,7 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
     final result = <CatalogItem>[];
     for (final id in selected) {
       final recent = recentItems[id];
-      if (recent != null) {
+      if (recent != null && !saved.containsKey('catalog-summary/$id')) {
         result.add(recent);
         continue;
       }
@@ -334,34 +338,55 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
           final json = jsonDecode(raw) as Map<String, dynamic>;
           final uri = Uri.parse(json['page'] as String);
           if (identity(uri) == id) {
-            result.add(
-              CatalogItem(
-                id: id,
-                kind: kind,
-                title: json['title'] as String,
-                subtitle: json['subtitle'] as String,
-                releaseDate: json['releaseDate'] as String?,
-                movieCode: json['movieCode'] as String?,
-                resourceTags:
-                    (json['resourceTags'] as List?)
-                        ?.whereType<String>()
-                        .where((tag) => tag == '高清' || tag == '字幕')
-                        .toList() ??
-                    const [],
-                body: '',
+            final cached = CatalogItem(
+              id: id,
+              kind: kind,
+              title: json['title'] as String,
+              subtitle: json['subtitle'] as String,
+              releaseDate: json['releaseDate'] as String?,
+              movieCode: json['movieCode'] as String?,
+              resourceTags:
+                  (json['resourceTags'] as List?)
+                      ?.whereType<String>()
+                      .where((tag) => tag == '高清' || tag == '字幕')
+                      .toList() ??
+                  const [],
+              body: '',
 
-                pageUrl: uri.toString(),
-                coverUrl: json['cover'] as String?,
-                board: post
-                    ? JavbusForumParser.board(json['board']?.toString())
-                    : null,
-              ),
+              pageUrl: uri.toString(),
+              coverUrl: json['cover'] as String?,
+              board: post
+                  ? JavbusForumParser.board(json['board']?.toString())
+                  : null,
+              authorId:
+                  post &&
+                      RegExp(r'^[1-9]\d*$')
+                          .hasMatch(json['authorId']?.toString() ?? '')
+                  ? json['authorId'].toString()
+                  : null,
+              authorAvatarUrl: post
+                  ? JavbusForumParser.mediaUri(
+                      uri,
+                      json['authorAvatarUrl'] as String?,
+                    )?.toString()
+                  : null,
+              tags: [
+                if (post)
+                  if (JavbusForumParser.viewCount(json['views'] as String?)
+                      case final views?)
+                    '浏览 $views',
+              ],
             );
+            result.add(recent?.withPostFallback(cached) ?? cached);
             continue;
           }
         }
       } on Object {
         /* A damaged record falls back to a safe local label. */
+      }
+      if (recent != null) {
+        result.add(recent);
+        continue;
       }
       final uri = post
           ? JavbusForumParser.threadUri(id)

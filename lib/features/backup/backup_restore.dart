@@ -95,7 +95,7 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
       (k) => k == 'online_favorites' || k == 'pending_submissions',
     );
     return PageFrame(
-      title: '恢复备份',
+      title: '恢复预览',
       actions: [
         if (keys.isNotEmpty)
           TextButton(
@@ -126,6 +126,7 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
               ),
               SettingsRow(
                 title: '数据归属',
+                icon: FLucideIcons.users,
                 subtitle: bundle.owners.map(backupOwnerLabel).join('、'),
               ),
             ],
@@ -186,6 +187,7 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
                     ),
                 SettingsRow(
                   title: '关联本地媒体',
+                  icon: FLucideIcons.link,
                   value: links == null
                       ? '重新检查'
                       : '已找到 ${links!.matched.length} 条',
@@ -279,6 +281,7 @@ class _PreviewPageState extends State<_PreviewPage> {
               if (report.differences.isNotEmpty)
                 SettingsRow(
                   title: '冲突记录',
+                  icon: FLucideIcons.files,
                   value: '${report.differences.length} 条',
                   subtitle: overwrite ? '优先使用备份' : '保留本机内容',
                   onTap: () async {
@@ -458,6 +461,7 @@ class _LinkMediaState extends ConsumerState<_LinkMedia> {
               if (missing.isNotEmpty)
                 SettingsRow(
                   title: '未找到原文件',
+                  icon: FLucideIcons.search,
                   subtitle: missing
                       .take(4)
                       .map((r) => r.data['name'])
@@ -469,6 +473,7 @@ class _LinkMediaState extends ConsumerState<_LinkMedia> {
               ))
                 SettingsRow(
                   title: links.unresolved[e.key]!,
+                  icon: FLucideIcons.file,
                   subtitle: links.matched[e.key] == null
                       ? '${e.value.length} 个候选'
                       : '已匹配',
@@ -484,12 +489,14 @@ class _LinkMediaState extends ConsumerState<_LinkMedia> {
                                 for (final v in e.value)
                                   SettingsRow(
                                     title: v.name,
+                                    icon: FLucideIcons.file,
                                     subtitle: v.parent,
                                     value: backupBytes(v.bytes),
                                     onTap: () => Navigator.pop(context, v.id),
                                   ),
                                 SettingsRow(
                                   title: '取消关联',
+                                  icon: FLucideIcons.unlink,
                                   onTap: () => Navigator.pop(context, ''),
                                 ),
                               ],

@@ -163,46 +163,71 @@ class MakerFollowsController extends AsyncNotifier<MakerFollows> {
   }
 
   Future<void> refreshAll() async {
-    await Future.wait([
-      refresh(),
-      refresh(series: true),
-      refresh(publisher: true),
-    ]);
+    final read = ref.read(siteFavoritesProvider)?.vendorReader();
+    if (read == null) throw const CatalogFailure('请先登录');
+    Object? failure;
+    await _change((before) async {
+      final groups = await Future.wait([
+        for (final kind in ['studio', 'series', 'label'])
+          () async {
+            try {
+              return (kind, await read(kind));
+            } catch (e) {
+              failure ??= e;
+              return null;
+            }
+          }(),
+      ]);
+      var next = before;
+      for (final group in groups.nonNulls) {
+        next = _merge(next, group.$1, group.$2);
+      }
+      return next;
+    });
+    if (failure != null) throw failure!;
   }
 
-  Future<void> refresh({bool series = false, bool publisher = false}) =>
-      _change((before) async {
-        final prefix = publisher
-            ? 'javbus:label:'
-            : series
-            ? 'javbus:series:'
-            : 'javbus:studio:';
-        final remote = ref.read(siteFavoritesProvider);
-        if (remote == null) throw const CatalogFailure('请先登录');
-        final makers = publisher
-            ? await remote.fetchPublishers()
-            : series
-            ? await remote.fetchSeries()
-            : await remote.fetchMakers();
-        final entries = {
-          for (final e in before.entries.entries)
-            e.key: e.key.startsWith(prefix)
-                ? e.value.copy(followed: false)
-                : e.value,
-        };
-        for (final maker in makers) {
-          entries[maker.id] = (entries[maker.id] ?? MakerEntry(maker)).copy(
-            maker: maker,
-            followed: true,
-          );
-        }
-        return MakerFollows(
-          entries: entries,
-          selected: entries[before.selected]?.followed == true
-              ? before.selected
-              : null,
-        );
-      });
+  Future<void> refresh({bool series = false, bool publisher = false}) async {
+    final read = ref.read(siteFavoritesProvider)?.vendorReader();
+    if (read == null) throw const CatalogFailure('请先登录');
+    await _refresh(
+      publisher
+          ? 'label'
+          : series
+          ? 'series'
+          : 'studio',
+      read,
+    );
+  }
+
+  Future<void> _refresh(String kind, VendorReader read) =>
+      _change((before) async => _merge(before, kind, await read(kind)));
+
+  MakerFollows _merge(
+    MakerFollows before,
+    String kind,
+    List<CatalogVendor> makers,
+  ) {
+    final prefix = 'javbus:$kind:';
+    final entries = {
+      for (final e in before.entries.entries)
+        e.key: e.key.startsWith(prefix)
+            ? e.value.copy(followed: false)
+            : e.value,
+    };
+    for (final maker in makers) {
+      entries[maker.id] = (entries[maker.id] ?? MakerEntry(maker)).copy(
+        maker: maker,
+        followed: true,
+      );
+    }
+    return MakerFollows(
+      entries: entries,
+      selected: entries[before.selected]?.followed == true
+          ? before.selected
+          : null,
+    );
+  }
 
   Future<void> setFollow(CatalogVendor maker, String source, bool selected) =>
       _change((before) async {

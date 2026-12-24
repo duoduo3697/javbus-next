@@ -159,13 +159,15 @@ class JavbusForumRepository
     return _pending[uri] = request;
   }
 
-  void _keep(CatalogItem item) {
+  CatalogItem _keep(CatalogItem item) {
     _scope();
+    item = item.withPostFallback(_recent[item.id]);
     _recent.remove(item.id);
     _recent[item.id] = item;
     while (_recent.length > 128) {
       _recent.remove(_recent.keys.first);
     }
+    return item;
   }
 
   @override
@@ -331,6 +333,9 @@ class JavbusForumRepository
         timeOffset: _timeOffset,
       );
     } on CatalogAccessFailure {
+      if (owner != client.accountOwner || revision != client.sessionRevision) {
+        throw const CatalogAccessFailure('账号状态已变化');
+      }
       await cache?.removePrefix('v1/thread/$owner/$id/');
       rethrow;
     }
@@ -343,19 +348,8 @@ class JavbusForumRepository
     }
     _timeOffset = result.timeOffset;
     _readClock(result);
-    _keep(result.item);
-    if (owner == client.accountOwner && (auth == null || auth!.verified)) {
-      await cache?.writeJson(
-        _threadKey(id, result.uri),
-        CacheSnapshots.thread(result),
-        generation: generation,
-      );
-    }
-    if (owner != client.accountOwner || revision != client.sessionRevision) {
-      throw const CatalogAccessFailure('账号状态已变化');
-    }
-    return ForumThreadPage(
-      result.item,
+    final page = ForumThreadPage(
+      _keep(result.item),
       result.floors,
       next: result.next,
       uri: result.uri,
@@ -363,6 +357,17 @@ class JavbusForumRepository
       timeOffset: _timeOffset,
       authorOnly: result.authorOnly,
     );
+    if (owner == client.accountOwner && (auth == null || auth!.verified)) {
+      await cache?.writeJson(
+        _threadKey(id, result.uri),
+        CacheSnapshots.thread(page),
+        generation: generation,
+      );
+    }
+    if (owner != client.accountOwner || revision != client.sessionRevision) {
+      throw const CatalogAccessFailure('账号状态已变化');
+    }
+    return page;
   }
 
   @override

@@ -31,6 +31,8 @@ final class CacheGeneration {
   }
 }
 
+typedef _Write = ({String key, List<int> bytes, CacheGeneration? generation});
+
 class DiskCache {
   DiskCache(this.directory, {this.maxBytes = cacheGigabyte});
   final Future<Directory> Function() directory;
@@ -38,7 +40,10 @@ class DiskCache {
   final _entries = <String, String>{};
   final _sizes = <String, int>{};
   final _used = <String, DateTime>{};
-  int _indexBytes = 0;
+  int _indexBytes = 0, _fileBytes = 0;
+  bool _measured = false;
+  List<_Write>? _batch;
+  Future<void>? _batchDone;
   final _requests = <String, Future<Uint8List>>{};
   final _pins = <String, int>{};
   final _reload = <String>{};
@@ -58,7 +63,7 @@ class DiskCache {
     final name = _entries[key];
     if (name != null) {
       try {
-        await File('${(await _open()).path}/$name')
+        await File('${(await _open(measure: false)).path}/$name')
             .setLastModified(DateTime.now());
         _used[key] = DateTime.now();
       } on Object {
@@ -75,26 +80,35 @@ class DiskCache {
       _pins.remove(key);
     }
     try {
-      if (_root != null) await _trim(_root!);
+      if (_measured && _root != null) await _trim(_root!);
     } on Object {
       /* Retry trimming on the next write. */
     }
   });
 
   Future<T> _serial<T>(Future<T> Function() action) {
+    // Reads, invalidations and budget changes are ordering barriers.
+    _batch = null;
+    _batchDone = null;
     final result = _pending.then((_) => action());
     _pending = result.then((_) {}, onError: (Object _) {});
     return result;
   }
 
-  Future<Directory> _open() async {
+  Future<Directory> _open({bool measure = true}) async {
+    final root = await _openIndex();
+    if (measure && !_measured) await _measure(root);
+    return root;
+  }
+
+  Future<Directory> _openIndex() async {
     if (_root != null) return _root!;
     final root = await directory();
     await root.create(recursive: true);
     try {
-      final json = jsonDecode(
-        await File('${root.path}/index.json').readAsString(),
-      ) as Map;
+      final data = await File('${root.path}/index.json').readAsBytes();
+      final json = jsonDecode(utf8.decode(data)) as Map;
+      _indexBytes = data.length;
       for (final entry in json.entries) {
         if (entry.key is String &&
             entry.value is String &&
@@ -105,6 +119,13 @@ class DiskCache {
     } on Object {
       // An absent or damaged index is regenerable, never a business-data error.
     }
+    _root = root;
+    return root;
+  }
+
+  // Opening a single cached image must not stat the entire library. Reconcile
+  // physical sizes before the first mutation, eviction or explicit size query.
+  Future<void> _measure(Directory root) async {
     final owned = _entries.values.toSet();
     await for (final file in root.list(followLinks: false)) {
       if (file is File &&
@@ -113,19 +134,24 @@ class DiskCache {
         await file.delete();
       }
     }
-    _root = root;
+    _sizes.clear();
+    _fileBytes = 0;
+    var dirty = false;
     for (final entry in _entries.entries.toList()) {
       final stat = await File('${root.path}/${entry.value}').stat();
       if (stat.type == FileSystemEntityType.file) {
         _sizes[entry.key] = stat.size;
+        _fileBytes += stat.size;
         _used[entry.key] = stat.modified;
       } else {
         _entries.remove(entry.key);
+        _used.remove(entry.key);
+        dirty = true;
       }
     }
-    await _index(root);
+    if (dirty) await _index(root);
+    _measured = true;
     await _trim(root);
-    return root;
   }
 
   Future<void> _index(Directory root) async {
@@ -140,7 +166,7 @@ class DiskCache {
 
   Future<Uint8List?> _read(String key) async {
     try {
-      final root = await _open();
+      final root = await _open(measure: false);
       final name = _entries[key];
       if (name == null) return null;
       final file = File('${root.path}/$name');
@@ -150,7 +176,7 @@ class DiskCache {
       return bytes;
     } on Object {
       _entries.remove(key);
-      _sizes.remove(key);
+      _fileBytes -= _sizes.remove(key) ?? 0;
       _used.remove(key);
       return null;
     }
@@ -160,36 +186,76 @@ class DiskCache {
     String key,
     List<int> bytes, {
     CacheGeneration? generation,
-  }) => _serial(() async {
-    if (generation != null && !generation._allows(key, _generation)) return;
-    if (bytes.isEmpty || bytes.length > maxBytes) return;
+  }) {
+    if (bytes.isEmpty || bytes.length > maxBytes) return Future.value();
+    final change = (key: key, bytes: bytes, generation: generation);
+    final batch = _batch;
+    if (batch != null && batch.length < 32) {
+      batch.add(change);
+      return _batchDone!;
+    }
+    final next = [change];
+    final done = _serial(() async {
+      if (identical(next, _batch)) {
+        _batch = null;
+        _batchDone = null;
+      }
+      await _writeBatch(next);
+    });
+    _batch = next;
+    return _batchDone = done;
+  }
+
+  Future<void> _writeBatch(List<_Write> changes) async {
     try {
       final root = await _open();
       final random = Random.secure();
-      final name =
-          '${DateTime.now().microsecondsSinceEpoch.toRadixString(16)}${random.nextInt(1 << 32).toRadixString(16)}.bin';
-      final file = File('${root.path}/$name');
-      await file.writeAsBytes(bytes, flush: true);
-      final previous = _entries[key];
-      _entries[key] = name;
-      _sizes[key] = bytes.length;
-      _used[key] = DateTime.now();
+      final replaced = <String>[];
+      var changed = false;
+      for (final change in changes) {
+        final (:key, :bytes, :generation) = change;
+        if (generation != null && !generation._allows(key, _generation)) {
+          continue;
+        }
+        if (bytes.length > maxBytes) continue;
+        final name =
+            '${DateTime.now().microsecondsSinceEpoch.toRadixString(16)}${random.nextInt(1 << 32).toRadixString(16)}.bin';
+        await File('${root.path}/$name').writeAsBytes(bytes, flush: true);
+        if (_entries[key] case final old?) replaced.add(old);
+        _entries[key] = name;
+        _fileBytes += bytes.length - (_sizes[key] ?? 0);
+        _sizes[key] = bytes.length;
+        _used[key] = DateTime.now();
+        changed = true;
+      }
+      if (!changed) return;
       await _index(root);
-      if (previous != null) {
-        final old = File('${root.path}/$previous');
+      for (final name in replaced) {
+        final old = File('${root.path}/$name');
         if (await old.exists()) await old.delete();
       }
       await _trim(root);
     } on Object {
-      // Disk full or a system-purged directory must not prevent online reading.
-      _root = null;
-      _entries.clear();
-      _sizes.clear();
-      _used.clear();
+      // A disk failure cannot prevent online reading. Reopen the last index.
+      _reset();
     }
-  });
+  }
 
-  Future<Uint8List> load(String key, Future<Uint8List> Function() fetch) {
+  void _reset() {
+    _root = null;
+    _entries.clear();
+    _sizes.clear();
+    _used.clear();
+    _measured = false;
+    _fileBytes = 0;
+    _indexBytes = 0;
+  }
+
+  Future<Uint8List> load(
+    String key,
+    Future<Uint8List> Function() fetch, {
+    bool waitForDisk = true,
+  }) {
     final existing = _requests[key];
     if (existing != null) return existing;
     final generation = _generation;
@@ -199,7 +265,12 @@ class DiskCache {
           final saved = await read(key);
           if (saved != null) return saved;
           final bytes = await fetch();
-          await write(key, bytes, generation: generation);
+          final saving = write(key, bytes, generation: generation);
+          if (waitForDisk) {
+            await saving;
+          } else {
+            unawaited(saving);
+          }
           return bytes;
         })().whenComplete(() {
           if (identical(_requests[key], request)) _requests.remove(key);
@@ -259,7 +330,7 @@ class DiskCache {
         final name = _entries.remove(key);
         if (name == null) continue;
         removed.add(name);
-        _sizes.remove(key);
+        _fileBytes -= _sizes.remove(key) ?? 0;
         _used.remove(key);
       }
       if (removed.isEmpty) return;
@@ -294,19 +365,18 @@ class DiskCache {
   });
 
   Future<void> _trim(Directory root) async {
-    var size = _sizes.values.fold<int>(0, (sum, value) => sum + value);
-    if (size + _indexBytes <= maxBytes) return;
+    if (_fileBytes + _indexBytes <= maxBytes) return;
     final keys = _entries.keys.toList()
       ..sort((a, b) => _used[a]!.compareTo(_used[b]!));
     // Include the index in the disk budget too.
     for (final key in keys) {
-      if (size + _indexBytes <= maxBytes) break;
+      if (_fileBytes + _indexBytes <= maxBytes) break;
       if (_pins.containsKey(key)) continue;
       final file = File('${root.path}/${_entries[key]}');
       if (await file.exists()) await file.delete();
       _entries.remove(key);
       _used.remove(key);
-      size -= _sizes.remove(key) ?? 0;
+      _fileBytes -= _sizes.remove(key) ?? 0;
     }
     await _index(root);
   }
@@ -316,12 +386,9 @@ class DiskCache {
     _requests.clear();
     _reload.clear();
     return _serial(() async {
-      final root = await _open();
+      final root = await _open(measure: false);
       await root.delete(recursive: true);
-      _entries.clear();
-      _sizes.clear();
-      _used.clear();
-      _root = null;
+      _reset();
     });
   }
 }

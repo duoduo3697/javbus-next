@@ -95,7 +95,7 @@ void main() {
         );
         expect(
           tester.getTopLeft(childName).dx - textLeft,
-          ForumCommentLayout.contentInset,
+          ForumCommentLayout.replyIndent,
         );
         expect(
           tester

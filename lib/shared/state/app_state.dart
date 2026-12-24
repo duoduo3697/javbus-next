@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/catalog.dart';
+import '../data/cache_snapshots.dart';
 import '../../features/profile/profile_repository.dart';
 import '../data/local_store.dart';
 import '../data/favorite_order.dart';
@@ -64,23 +65,47 @@ class MovieRangeController extends Notifier<MovieRange> {
   }
 }
 
-final catalogDetailProvider = FutureProvider.autoDispose
-    .family<CatalogItem?, String>((ref, id) {
-      if (isSupplementCatalogId(id)) ref.watch(supplementStatusProvider);
-      if (ref.watch(authRepositoryProvider) != null) {
-        ref.watch(
-          profileProvider.select(
-            (p) => (p.asData?.value.owner, p.asData?.value.sessionValid),
-          ),
-        );
-      }
-      return ref.watch(catalogProvider).load(id);
-    }, retry: (_, _) => null);
-final catalogSummaryProvider = FutureProvider.autoDispose
-    .family<CatalogItem?, String>(
-      (ref, id) => ref.watch(catalogProvider).summary(id),
+final catalogDetailProvider = AsyncNotifierProvider.autoDispose
+    .family<CatalogDetail, CatalogItem?, String>(
+      CatalogDetail.new,
       retry: (_, _) => null,
     );
+
+class CatalogDetail extends AsyncNotifier<CatalogItem?> {
+  CatalogDetail(this.id);
+  final String id;
+  int _generation = 0;
+
+  @override
+  Future<CatalogItem?> build() {
+    _generation++;
+    if (isSupplementCatalogId(id)) ref.watch(supplementStatusProvider);
+    if (ref.watch(authRepositoryProvider) != null) {
+      ref.watch(
+        profileProvider.select(
+          (p) => (p.asData?.value.owner, p.asData?.value.sessionValid),
+        ),
+      );
+    }
+    return ref.watch(catalogProvider).load(id);
+  }
+
+  // Publish the actual response, including transient works and favorite state.
+  Future<CatalogItem?> refresh({bool includeActorWorks = true}) async {
+    final generation = ++_generation;
+    final repo = ref.read(catalogProvider);
+    final item = repo is CatalogSnapshots
+        ? await (repo as CatalogSnapshots).refreshDetail(
+            id,
+            includeActorWorks: includeActorWorks,
+          )
+        : await repo.load(id);
+    if (!ref.mounted || generation != _generation) return null;
+    if (item != null) state = AsyncData(item);
+    return item;
+  }
+}
+
 final favoriteItemsProvider =
     FutureProvider.family<
       List<({CatalogItem item, String? collectedAt, int? recentOrder})>,
@@ -176,10 +201,11 @@ final loginFavoriteSyncProvider = FutureProvider<Map<ContentKind, String>>((
   final controller = ref.read(favoritesProvider.notifier);
   await ref.read(favoritesProvider.future);
   final errors = <ContentKind, String>{};
+  final loginRead = ref.read(siteFavoritesProvider)?.loginReader();
   for (final kind in ContentKind.values) {
     if (!ref.mounted || !auth.verified || auth.revision != ticket) return {};
     try {
-      await controller.refresh(kind: kind);
+      await controller.refresh(kind: kind, loginRead: loginRead);
     } catch (error) {
       errors[kind] = error is CatalogFailure ? error.message : '收藏同步失败';
     }
@@ -188,9 +214,10 @@ final loginFavoriteSyncProvider = FutureProvider<Map<ContentKind, String>>((
 }, retry: (_, _) => null);
 
 class FavoritesController extends AsyncNotifier<Set<String>> {
-  Future<void> _pending = Future.value();
+  final _pending = <ContentKind, Future<void>>{};
   @override
   Future<Set<String>> build() async {
+    _pending.clear();
     final selected = ref.watch(
       profileProvider.select((value) => value.asData?.value.owner),
     );
@@ -202,43 +229,74 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
 
   String get owner =>
       ref.read(profileProvider).asData?.value.owner ?? 'javbus:guest';
-  // A refresh cannot overwrite a newer mutation; each operation completes in order.
-  Future<void> _serialize(Future<void> Function() action) {
-    final operation = _pending.then((_) => action());
-    _pending = operation.catchError((Object _) {});
+  // Reserve all affected kinds together. A movie detail can also update actors.
+  Future<void> _serialize(
+    Iterable<ContentKind> kinds,
+    Future<void> Function() action,
+  ) {
+    final keys = kinds.toSet();
+    final previous = {for (final kind in keys) ?_pending[kind]};
+    final operation = Future.wait(previous).then((_) => action());
+    final done = operation.catchError((Object _) {});
+    for (final kind in keys) {
+      _pending[kind] = done;
+    }
     return operation;
   }
 
-  Future<void> refresh({ContentKind? kind}) {
+  ContentKind? _kind(String id) => ContentKind.values
+      .where((kind) => id.startsWith('javbus:${kind.name}:'))
+      .firstOrNull;
+
+  Future<void> refresh({
+    ContentKind? kind,
+    Future<FavoriteBatch> Function(ContentKind)? loginRead,
+  }) {
     final requestedOwner = owner;
     final auth = ref.read(authRepositoryProvider);
     final ticket = auth?.revision;
-    return _serialize(() async {
+    return _serialize(kind == null ? ContentKind.values : [kind], () async {
+      await future;
       if (owner != requestedOwner || auth?.revision != ticket) {
         throw const CatalogFailure('账号状态已变化');
       }
       final store = ref.read(localStoreProvider);
       final remote = ref.read(siteFavoritesProvider);
+      final Set<String> saved;
       if (remote != null &&
           requestedOwner.startsWith('javbus:user:') &&
           kind != null) {
-        final items = await remote.fetch(kind);
+        final (items, postIds) = await (loginRead ?? remote.fetch)(kind);
         if (owner != requestedOwner || auth?.revision != ticket) {
           throw const CatalogFailure('账号状态已变化');
         }
-        await store.replaceFavorites(kind, items, owner: requestedOwner);
+        await store.replaceFavorites(
+          kind,
+          items,
+          owner: requestedOwner,
+          postFavoriteIds: postIds,
+        );
         await store.writeRecord(
           'favorite-order/$requestedOwner/${kind.name}',
           kind == ContentKind.post || items.isEmpty
               ? null
               : items.map((item) => item.id).join('\n'),
         );
+        saved = {for (final item in items) item.id};
+      } else {
+        saved = await store.favorites(owner: requestedOwner);
       }
-      final saved = {...await store.favorites(owner: requestedOwner)};
-      if (owner == requestedOwner && auth?.revision == ticket) {
-        state = AsyncData(saved);
-        if (kind == ContentKind.movie) {
-          await ref.read(supplementSavedProvider.notifier).refresh();
+      if (ref.mounted && owner == requestedOwner && auth?.revision == ticket) {
+        // Merge the validated, committed list with the latest other domains.
+        if (kind == null || !requestedOwner.startsWith('javbus:user:')) {
+          state = AsyncData(saved);
+        } else {
+          state = AsyncData({
+            for (final id in state.requireValue)
+              if (_kind(id) != kind) id,
+            for (final id in saved)
+              if (_kind(id) == kind) id,
+          });
         }
       }
     });
@@ -248,7 +306,8 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
     final requestedOwner = owner;
     final auth = ref.read(authRepositoryProvider);
     final ticket = auth?.revision;
-    return _serialize(() async {
+    final kind = _kind(id);
+    return _serialize(kind == null ? ContentKind.values : [kind], () async {
       if (owner != requestedOwner || auth?.revision != ticket) {
         throw StateError('Identity changed');
       }
@@ -268,6 +327,7 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
       if (owner != requestedOwner || auth?.revision != ticket) {
         throw StateError('Identity changed');
       }
+      String? postFavoriteId;
       final remote = ref.read(siteFavoritesProvider);
       if (remote != null && requestedOwner.startsWith('javbus:user:')) {
         if (!isRemoteContentId(id)) {
@@ -277,17 +337,20 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
             ? item
             : await ref.read(catalogProvider).summary(id);
         if (entity == null) throw const CatalogFailure('内容资料未能读取，请重新打开详情');
-        await remote.set(entity, selected);
+        postFavoriteId = await remote.set(entity, selected);
         if (owner != requestedOwner || auth?.revision != ticket) {
           throw const CatalogFailure('账号状态已变化');
         }
       }
       await ref
           .read(localStoreProvider)
-          .setFavorite(id, selected, owner: requestedOwner, summary: summary);
-      final kind = ContentKind.values
-          .where((kind) => id.startsWith('javbus:${kind.name}:'))
-          .firstOrNull;
+          .setFavorite(
+            id,
+            selected,
+            owner: requestedOwner,
+            summary: summary,
+            postFavoriteId: postFavoriteId,
+          );
       if (kind != null && (!selected || !current.contains(id))) {
         final store = ref.read(localStoreProvider);
         if (kind == ContentKind.movie) {
@@ -300,7 +363,10 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
         // Retain compatibility with the site's historical sequence.
         await store.writeRecord(key, recent.isEmpty ? null : recent.join('\n'));
       }
-      final updated = {...current};
+      if (!ref.mounted || owner != requestedOwner || auth?.revision != ticket) {
+        return;
+      }
+      final updated = {...state.requireValue};
       if (selected) {
         updated.add(id);
       } else {
@@ -319,47 +385,59 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
       return Future.value();
     }
     final ticket = auth!.revision;
-    return _serialize(() async {
-      auth.check(ticket);
-      final current = await future;
-      final info = item.movieInfo;
-      final states = <String, bool>{};
-      if (info?.favoriteOwner == requestedOwner &&
-          info?.favoriteRevision == auth.client.favoriteRevision &&
-          auth.client.favoriteWrites == 0) {
-        states.addAll(
-          Map.fromEntries(
-            info!.siteFavorites.entries.where((e) => isRemoteContentId(e.key)),
-          ),
-        );
-      }
-      if (item.isRemoteActress || item.isRemotePost) {
-        states[item.id] = await ref.read(siteFavoritesProvider)!.status(item);
-      }
-      if (states.isEmpty) return;
-      auth.check(ticket);
-      if (owner != requestedOwner) return;
-      final updated = {...current};
-      final entities = {
-        item.id: item,
-        for (final actor in info?.actresses ?? <CatalogItem>[]) actor.id: actor,
-      };
-      for (final e in states.entries) {
+    return _serialize(
+      [
+        item.kind,
+        for (final id in item.movieInfo?.siteFavorites.keys ?? const <String>[])
+          ?_kind(id),
+      ],
+      () async {
         auth.check(ticket);
-        await ref
-            .read(localStoreProvider)
-            .setFavorite(
-              e.key,
-              e.value,
-              owner: requestedOwner,
-              summary: entities[e.key],
-            );
-        e.value ? updated.add(e.key) : updated.remove(e.key);
-      }
-      if (owner == requestedOwner && auth.revision == ticket) {
-        state = AsyncData(updated);
-      }
-    });
+        await future;
+        final info = item.movieInfo;
+        final states = <String, bool>{};
+        if (info?.favoriteOwner == requestedOwner &&
+            info?.favoriteRevision == auth.client.favoriteRevision &&
+            auth.client.favoriteWrites == 0) {
+          states.addAll(
+            Map.fromEntries(
+              info!.siteFavorites.entries.where(
+                (e) => isRemoteContentId(e.key),
+              ),
+            ),
+          );
+        }
+        if (item.isRemoteActress || item.isRemotePost) {
+          states[item.id] = await ref.read(siteFavoritesProvider)!.status(item);
+        }
+        if (states.isEmpty) return;
+        auth.check(ticket);
+        if (owner != requestedOwner) return;
+        final entities = {
+          item.id: item,
+          for (final actor in info?.actresses ?? <CatalogItem>[])
+            actor.id: actor,
+        };
+        for (final e in states.entries) {
+          auth.check(ticket);
+          await ref
+              .read(localStoreProvider)
+              .setFavorite(
+                e.key,
+                e.value,
+                owner: requestedOwner,
+                summary: entities[e.key],
+              );
+        }
+        if (ref.mounted && owner == requestedOwner && auth.revision == ticket) {
+          final updated = {...state.requireValue};
+          for (final e in states.entries) {
+            e.value ? updated.add(e.key) : updated.remove(e.key);
+          }
+          state = AsyncData(updated);
+        }
+      },
+    );
   }
 }
 

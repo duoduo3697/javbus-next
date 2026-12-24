@@ -252,8 +252,9 @@ void main() {
         ProviderScope(
           overrides: [
             localStoreProvider.overrideWithValue(store),
-            for (final post in posts)
-              catalogSummaryProvider(post.id).overrideWith((ref) async => post),
+            historySummariesProvider('post').overrideWith(
+              (ref) async => {for (final post in posts) post.id: post},
+            ),
           ],
           child: MaterialApp.router(
             routerConfig: router,
@@ -263,18 +264,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('#36'), findsOneWidget);
+      expect(find.text('读到 36 楼'), findsOneWidget);
       expect(find.textContaining('上次读到'), findsNothing);
       final title = tester.getRect(find.text(posts.first.title));
-      final floor = tester.getRect(find.text('#36'));
-      expect(floor.left, greaterThan(title.right));
-      expect(floor.top, closeTo(title.top, 3));
+      final floor = tester.getRect(find.text('读到 36 楼'));
+      expect(floor.right, greaterThan(title.right));
+      expect(floor.top, greaterThan(title.bottom));
       expect(find.textContaining('888'), findsNothing);
-      await tester.tap(find.text('#36'));
+      await tester.tap(find.text('读到 36 楼'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('返回历史'));
       await tester.pumpAndSettle();
-      expect(find.text('#40'), findsOneWidget);
+      expect(find.text('读到 40 楼'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

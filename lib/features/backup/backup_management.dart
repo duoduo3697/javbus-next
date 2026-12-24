@@ -20,9 +20,10 @@ Widget _checkRow(
     trailing: Checkbox(value: on, onChanged: (_) => tap()),
   ),
 );
-Widget _fileRow(BackupFile f, VoidCallback tap) => SettingsRow(
+Widget _fileRow(BackupFile f, VoidCallback? tap) => SettingsRow(
   title: f.name,
-  subtitle: '${f.date}\n${f.folder} · ${backupBytes(f.bytes)}',
+  subtitle: f.folder.isEmpty ? f.date : '${f.date}\n${f.folder}',
+  value: backupBytes(f.bytes),
   icon: FLucideIcons.fileCheck2,
   onTap: tap,
 );
@@ -145,6 +146,7 @@ class _ConfirmExport extends StatelessWidget {
             SettingsField('备份方式', plan.update ? '更新已有备份' : '每次新建备份'),
             SettingsRow(
               title: '备份内容',
+              icon: FLucideIcons.files,
               subtitle: plan.modules.map((m) => backupChoices[m]).join('、'),
             ),
             if (plan.modules.contains('local_media'))
@@ -277,9 +279,12 @@ class _FileBrowserState extends State<_FileBrowser> {
     super.dispose();
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({BackupFile? changed}) async {
     final request = ++generation;
-    final updated = await widget.repo.files();
+    final updated = await widget.repo.files(
+      previous: changed == null ? null : rows,
+      changed: changed,
+    );
     if (mounted && request == generation) {
       setState(() {
         rows = updated;
@@ -290,7 +295,7 @@ class _FileBrowserState extends State<_FileBrowser> {
     }
   }
 
-  Future<void> run(Future<void> Function() action) async {
+  Future<void> run(BackupFile target, Future<void> Function() action) async {
     if (busy) return;
     setState(() => busy = true);
     try {
@@ -301,7 +306,7 @@ class _FileBrowserState extends State<_FileBrowser> {
       }
     } finally {
       if (mounted) {
-        await refresh();
+        await refresh(changed: target);
         if (mounted) setState(() => busy = false);
       }
     }
@@ -338,7 +343,7 @@ class _FileBrowserState extends State<_FileBrowser> {
                   icon: FLucideIcons.fileCheck2,
                   onTap: busy
                       ? null
-                      : () => run(() async {
+                      : () => run(f, () async {
                           verified = false;
                           final task = widget.repo.inspect(
                             plan: f.plan,
@@ -365,15 +370,10 @@ class _FileBrowserState extends State<_FileBrowser> {
               ],
             ),
             FButton(
-              onPress: busy ? null : () => Navigator.pop(context, f),
-              child: const Text('恢复备份'),
-            ),
-            const SizedBox(height: 12),
-            FButton(
               variant: FButtonVariant.outline,
               onPress: busy
                   ? null
-                  : () => run(() async {
+                  : () => run(f, () async {
                       await widget.repo.platform.call('shareBackup', {
                         'plan': f.plan.id,
                         'file': f.token,
@@ -384,7 +384,7 @@ class _FileBrowserState extends State<_FileBrowser> {
             TextButton(
               onPressed: busy
                   ? null
-                  : () => run(() async {
+                  : () => run(f, () async {
                       if (await confirm(
                         context,
                         '删除备份文件？',
@@ -424,16 +424,12 @@ class _FileBrowserState extends State<_FileBrowser> {
               children: [
                 for (final file in available)
                   _fileRow(file, () async {
-                    final restore = await _backupRoute<BackupFile>(
+                    await _backupRoute<void>(
                       context,
                       _FileBrowser(widget.repo, file),
                     );
                     if (!context.mounted) return;
-                    if (restore != null) {
-                      Navigator.pop(context, restore);
-                    } else {
-                      await refresh();
-                    }
+                    await refresh(changed: file);
                   }),
               ],
             ),
@@ -449,6 +445,7 @@ class _FileBrowserState extends State<_FileBrowser> {
                       children: [
                         SettingsRow(
                           title: file.status,
+                          icon: FLucideIcons.fileQuestionMark,
                           subtitle:
                               '${file.name}\n${file.date} · ${file.folder}',
                         ),
@@ -457,7 +454,7 @@ class _FileBrowserState extends State<_FileBrowser> {
                           variant: FButtonVariant.outline,
                           onPress: busy
                               ? null
-                              : () => run(() async {
+                              : () => run(file, () async {
                                   final folder = await widget.repo.platform
                                       .pickFolder();
                                   if (folder != null) {
@@ -471,7 +468,7 @@ class _FileBrowserState extends State<_FileBrowser> {
                         TextButton(
                           onPressed: busy
                               ? null
-                              : () => run(() async {
+                              : () => run(file, () async {
                                   if (await confirm(
                                     context,
                                     '仅移除备份记录？',

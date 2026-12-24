@@ -67,6 +67,46 @@ class ActorCollectionSite extends ActorProfileSite {
 }
 
 void main() {
+  test('fresh actor detail provides one explicit status and never replaces write verification', () async {
+    final site = ActorCollectionSite()..selected = true;
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    const id = 'javdb:actress:person:0';
+    await repo.refreshDetail(id);
+    final count = site.adapter.calls.length;
+    expect(await repo.actorSelected(id), isTrue);
+    expect(site.adapter.calls, hasLength(count));
+    site.selected = false;
+    expect(await repo.actorSelected(id), isFalse);
+    expect(site.adapter.calls, hasLength(count + 1));
+  });
+
+  test('actor metadata refresh with a separate filtered feed never fetches default works', () async {
+    final site = ActorCollectionSite();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    final count = site.adapter.calls.length;
+    final item = await repo.refreshDetail(
+      'javdb:actress:person:0',
+      includeActorWorks: false,
+    );
+    expect(item!.actressInfo!.firstWorks, isNull);
+    expect(
+      site.adapter.calls.skip(count).single.uri.path,
+      '/api/v1/actors/person',
+    );
+  });
+
   test('sync and edits serialize; logout hides but retains the original actor cache', () async {
     final site = ActorCollectionSite(), store = MemoryStore();
     final f = await supplement(fixture: site);

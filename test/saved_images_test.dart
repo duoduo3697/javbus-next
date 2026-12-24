@@ -84,6 +84,36 @@ class FailingImageStore extends MemoryStore {
 }
 
 void main() {
+  test(
+    'a whole preview group resolves the private directory only once',
+    () async {
+      var calls = 0;
+      final repo = SavedImagesRepository(MemoryStore(), () async {
+        calls++;
+        return Directory('/fixture');
+      });
+      final images = List.generate(
+        100,
+        (i) => SavedPostImage(
+          file: '$i.gif',
+          url: 'image/$i',
+          post: const ImagePostSource(id: 'p', title: '', author: ''),
+          collected: DateTime(2026),
+        ),
+      );
+      final files = await repo.files('user-a', images);
+      expect(calls, 1);
+      expect(
+        files.map((f) => f.uri.pathSegments.last),
+        images.map((i) => i.file),
+      );
+      expect(
+        (await repo.file('user-b', images.first)).path,
+        isNot(files.first.path),
+      );
+    },
+  );
+
   testWidgets(
     'collecting from a post writes the original and appears offline in its post group',
     (tester) async {

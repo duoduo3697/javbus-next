@@ -488,7 +488,7 @@ class SiteAccountRepository {
   final AuthRepository auth;
   Uri uri(String query) => Uri.parse('$javbusOrigin/forum/home.php?$query');
   Future<JavbusPage> read(Uri target) async {
-    await auth.requireSession();
+    await auth.requireForumSession();
     final ticket = auth.revision;
     final result = await auth.client.get(target);
     auth.check(ticket);
@@ -587,7 +587,7 @@ class SiteAccountRepository {
     );
   }
 
-  Future<void> submit(
+  Future<SiteForm?> submit(
     SiteForm f,
     Map<String, String> values, {
     String captcha = '',
@@ -707,7 +707,9 @@ class SiteAccountRepository {
           );
         }
       }
+      return fresh;
     }
+    return null;
   }
 
   Future<SiteTable> credits(String kind, {Uri? next}) async {

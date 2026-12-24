@@ -12,6 +12,7 @@ class ContentFeed extends ConsumerStatefulWidget {
     this.movieControls,
     this.onFirstPage,
     this.onRefresh,
+    this.refreshFirst,
     this.initialPage,
     this.initialError,
     this.emptyMessage = '暂无内容',
@@ -35,6 +36,7 @@ class ContentFeed extends ConsumerStatefulWidget {
   final Widget? movieControls;
   final ValueChanged<List<CatalogItem>>? onFirstPage;
   final Future<void> Function()? onRefresh;
+  final Future<ContentPage?> Function(MovieRange)? refreshFirst;
   final ContentPage? initialPage;
   final Object? initialError;
   final String emptyMessage;
@@ -152,6 +154,11 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
             onRetry: feed.retry,
             child: PullRefresh(
               onRefresh: () async {
+                final first = widget.refreshFirst;
+                if (first != null && feed.error == null) {
+                  await feed.refreshWith(first);
+                  return;
+                }
                 await Future.wait([
                   feed.error != null ? feed.retry() : feed.refresh(),
                   if (widget.onRefresh != null) widget.onRefresh!(),

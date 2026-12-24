@@ -9,6 +9,7 @@ import 'package:jnext/app/theme.dart';
 import 'package:jnext/features/forum/forum_images.dart';
 import 'package:jnext/shared/data/forum_models.dart';
 import 'package:jnext/shared/widgets/filter_summary.dart';
+import 'package:jnext/shared/widgets/zoom_gallery.dart';
 
 import 'forum_image_status_test.dart'
     show normalImage, removalFingerprintFixture, removedUrl, referer;
@@ -19,6 +20,93 @@ Widget themed(Widget child) => FTheme(
 );
 
 void main() {
+  for (final forum in [true, false]) {
+    testWidgets(
+      'preview $forum only dismisses a long single downward swipe at original scale',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              forumMediaLoaderProvider.overrideWithValue(
+                (_, _) async => normalImage(),
+              ),
+            ],
+            child: themed(
+              Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    ImagePreviewRoute(
+                      builder: (_) => forum
+                          ? const ForumImageGallery(
+                              images: [
+                                ForumImage(removedUrl),
+                                ForumImage('https://i.imgur.com/other.png'),
+                              ],
+                              referer: referer,
+                              owner: 'javbus:guest',
+                              initialIndex: 0,
+                            )
+                          : ZoomGallery(
+                              initialIndex: 0,
+                              count: 2,
+                              builder: (_, i) => Text('image $i'),
+                            ),
+                    ),
+                  ),
+                  child: const Text('查看'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('查看'));
+        await tester.pumpAndSettle();
+        final viewer = find.byType(InteractiveViewer);
+        final center = tester.getCenter(viewer.first);
+        Future<void> drag(Offset d) async {
+          await tester.dragFrom(center, d);
+          await tester.pumpAndSettle();
+        }
+
+        await drag(const Offset(-160, 0));
+        expect(find.text('2 / 2'), findsOneWidget);
+        await drag(const Offset(160, 0));
+        expect(find.text('1 / 2'), findsOneWidget);
+        for (final d in [
+          const Offset(0, 40),
+          const Offset(0, -180),
+          const Offset(130, 140),
+        ]) {
+          await drag(d);
+          expect(tester.getCenter(viewer.first), center);
+        }
+        final finger = await tester.startGesture(center);
+        await finger.moveBy(const Offset(0, 80));
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(viewer.first).dy, greaterThan(center.dy));
+        final second = await tester.startGesture(center + const Offset(50, 0));
+        await second.up();
+        await finger.moveBy(const Offset(0, 100));
+        await finger.up();
+        await tester.pumpAndSettle();
+        expect(viewer, findsOneWidget);
+        Future<void> twice() async {
+          await tester.tapAt(center);
+          await tester.pump(const Duration(milliseconds: 70));
+          await tester.tapAt(center);
+          await tester.pumpAndSettle();
+        }
+
+        await twice();
+        await drag(const Offset(0, 170));
+        expect(viewer, findsOneWidget);
+        await twice();
+        await drag(const Offset(0, 170));
+        expect(viewer, findsNothing);
+      },
+    );
+  }
   testWidgets(
     'pinch wins even after first finger moves; zoomed dragging cannot flip; double tap restores paging',
     (tester) async {

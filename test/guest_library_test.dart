@@ -80,7 +80,12 @@ void main() {
     expect(restored.savedPeople, {catalog.people.keys.first});
     expect(restored.savedCollections, {catalog.collections.first.id});
     expect(restored.history, [film.id]);
+    var updates = 0;
+    restored.addListener(() => updates++);
     await restored.clearEntries('favorites');
+    expect(updates, 1);
+    await restored.clearEntries('favorites');
+    expect(updates, 1);
     expect(restored.entry(film.id).favorite, isFalse);
     expect(restored.entry(film.id).note, '一段自己的笔记');
     expect(restored.entry(film.id).rating, 4);

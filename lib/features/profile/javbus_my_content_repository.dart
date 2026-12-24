@@ -200,6 +200,9 @@ abstract final class JavbusMyContentParser {
           pid: linked.pid,
           body: JavbusForumParser.text(bodyLink ?? snippet),
           time: date.isEmpty ? null : date,
+          draftPage: kind == MyContentKind.draft
+              ? int.tryParse(page.uri.queryParameters['page'] ?? '')
+              : null,
           editUri:
               uri.queryParameters['mod'] == 'post' &&
                   uri.queryParameters['action'] == 'edit'
@@ -254,7 +257,7 @@ class JavbusMyContentRepository implements MyContentRepository {
   final AuthRepository auth;
   @override
   Future<MyContentPageData> fetch(MyContentKind kind, {Uri? next}) async {
-    await auth.requireSession();
+    await auth.requireForumSession();
     final ticket = auth.revision;
     final uid = auth.user!.uid;
     final uri = next ?? JavbusMyContentParser.entry(kind);
@@ -273,7 +276,7 @@ class SiteSpaceContentRepository implements MyContentRepository {
   final String uid;
   @override
   Future<MyContentPageData> fetch(MyContentKind kind, {Uri? next}) async {
-    await auth.requireSession();
+    await auth.requireForumSession();
     final ticket = auth.revision;
     final uri = next ?? JavbusMyContentParser.spaceEntry(kind, uid);
     if (!JavbusMyContentParser.spaceMatches(uri, kind, uid)) {

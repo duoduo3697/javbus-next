@@ -9,16 +9,30 @@ class MemoryStore implements LocalStore {
     ContentKind kind,
     List<CatalogItem> items, {
     required String owner,
+    Map<String, String> postFavoriteIds = const {},
   }) async {
     if (failWrites) throw StateError('unavailable');
     final prefix =
         '${owner.startsWith('javdb:user:') ? 'javdb' : 'javbus'}:${kind.name}:';
     final timePrefix = 'favorite-time/$owner/$prefix';
     values.removeWhere((key, _) => key.startsWith(timePrefix));
+    if (kind == ContentKind.post) {
+      values.removeWhere(
+        (key, _) => key.startsWith(PostFavoriteId.key(owner, prefix)),
+      );
+    }
     final saved = savedFor(owner);
     saved.removeWhere((id) => id.startsWith(prefix));
     for (final item in items) {
       saved.add(item.id);
+      final favid = postFavoriteIds[item.id];
+      if (favid != null) {
+        values[PostFavoriteId.key(owner, item.id)] = PostFavoriteId.encode(
+          owner,
+          item.id,
+          favid,
+        );
+      }
       _saveSummary(item, favoriteOwner: owner);
     }
   }
@@ -39,14 +53,23 @@ class MemoryStore implements LocalStore {
     bool value, {
     String owner = 'javbus:guest',
     CatalogItem? summary,
+    String? postFavoriteId,
   }) async {
     if (failWrites) throw StateError('unavailable');
     _saveSummary(summary, favoriteOwner: value ? owner : null);
     if (value) {
       savedFor(owner).add(id);
+      if (postFavoriteId != null) {
+        values[PostFavoriteId.key(owner, id)] = PostFavoriteId.encode(
+          owner,
+          id,
+          postFavoriteId,
+        );
+      }
     } else {
       savedFor(owner).remove(id);
       values.remove('favorite-time/$owner/$id');
+      values.remove(PostFavoriteId.key(owner, id));
     }
   }
 
@@ -63,6 +86,20 @@ class MemoryStore implements LocalStore {
   @override
   Future<Map<String, String>> records(String prefix) async =>
       Map.fromEntries(values.entries.where((e) => e.key.startsWith(prefix)));
+  @override
+  Future<void> removeHistories(String kind, List<String> ids) async {
+    for (final id in ids) {
+      await removeHistory(kind, id: id);
+    }
+  }
+
+  @override
+  Future<void> writeRecords(Map<String, String?> changes) async {
+    for (final entry in changes.entries) {
+      await writeRecord(entry.key, entry.value);
+    }
+  }
+
   @override
   Future<void> writeRecord(String key, String? data) async {
     if (failWrites) throw StateError('unavailable');

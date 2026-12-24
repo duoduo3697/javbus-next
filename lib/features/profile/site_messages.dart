@@ -323,7 +323,7 @@ class SiteMessagesRepository {
 
   Future<bool?> unread() async => SiteMessageParser.unread(await _root());
   Future<bool?> markAllNotices() async {
-    await auth.requireSession();
+    await auth.requireForumSession();
     final ticket = auth.revision;
     // This GET is a write operation, called exclusively by the menu action.
     final response = await account.read(
@@ -373,7 +373,7 @@ class SiteMessagesRepository {
     return SiteMessageParser.form(p, auth.user!.owner, auth.revision, peer);
   }
 
-  Future<void> send(SitePmForm f, String text) async {
+  Future<SitePmPage> send(SitePmForm f, String text) async {
     auth.check(f.revision);
     if (f.used || f.owner != auth.user?.owner) {
       throw const CatalogFailure('私信表单已失效，请先核对对话');
@@ -425,6 +425,8 @@ class SiteMessagesRepository {
         );
       }
       await store?.writeRecord(pendingKey, null);
+      auth.check(f.revision);
+      return after;
     } on SiteMutationFailure {
       rethrow;
     } on CatalogFailure {

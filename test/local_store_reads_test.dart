@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/shared/data/local_store.dart';
+import 'package:jnext/shared/data/catalog.dart';
 import 'package:sqflite/sqflite.dart';
 
 void main() {
@@ -21,6 +24,7 @@ void main() {
 
       // Capture the actual SQL and bound arguments produced by sqflite.
       final queries = <({String sql, List<String> args})>[];
+      final writes = <Map>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'getDatabasesPath':
@@ -29,6 +33,13 @@ void main() {
             return {'id': 1};
           case 'execute':
             return null;
+          case 'batch':
+            writes.addAll((call.arguments['operations'] as List).cast<Map>());
+            return null;
+          case 'insert':
+          case 'update':
+            writes.add(call.arguments as Map);
+            return 1;
           case 'query':
             final sql = call.arguments['sql'] as String;
             if (sql.toLowerCase().contains('user_version')) {
@@ -77,6 +88,81 @@ void main() {
       for (final query in queries) {
         expect(query.sql, contains('key >= ? AND key < ?'));
       }
+
+      const owner = 'javbus:user:42', id = 'javbus:post:123';
+      const item = CatalogItem(
+        id: id,
+        kind: ContentKind.post,
+        title: '示例',
+        authorId: '42',
+        authorAvatarUrl: 'https://images.example.test/42.jpg',
+        tags: ['浏览 123'],
+        subtitle: '',
+        body: '',
+      );
+      final favoriteKey = PostFavoriteId.key(owner, id);
+      await store.replaceFavorites(
+        ContentKind.post,
+        [item],
+        owner: owner,
+        postFavoriteIds: {id: '9909'},
+      );
+      final summary = writes
+          .map((op) => op['arguments'] as List)
+          .singleWhere((args) => args.first == 'catalog-summary/$id');
+      final record = jsonDecode(summary.last as String);
+      expect(record['views'], '123');
+      expect(record['authorId'], '42');
+      expect(record['authorAvatarUrl'], item.authorAvatarUrl);
+      expect(
+        writes
+            .where((op) => (op['arguments'] as List).contains(favoriteKey))
+            .single['arguments'],
+        [favoriteKey, PostFavoriteId.encode(owner, id, '9909')],
+      );
+      expect(
+        writes.any(
+          (op) => (op['arguments'] as List).contains(
+            'post-favorite-id/$owner/javbus:post;',
+          ),
+        ),
+        isTrue,
+      );
+      writes.clear();
+      await store.setFavorite(id, false, owner: owner);
+      expect(
+        writes
+            .where((op) => (op['arguments'] as List).contains(favoriteKey))
+            .single['arguments'],
+        ['favorite-time/$owner/$id', favoriteKey],
+      );
+      expect(writes.last['arguments'], ['catalog-summary/$id']);
+      writes.clear();
+      final ids = List.generate(500, (i) => 'javbus:post:$i');
+      await store.removeHistories('post', ids);
+      expect(writes, hasLength(3));
+      expect(writes[0]['arguments'], ['post', ...ids]);
+      expect(writes[1]['arguments'], [
+        for (final id in ids) 'forum-reading/$id',
+      ]);
+      expect(writes[2]['arguments'], [
+        for (final id in ids) 'catalog-summary/$id',
+      ]);
+      expect(writes[2]['sql'], contains('SELECT id FROM favorites'));
+      writes.clear();
+      await store.setFavorite(
+        id,
+        true,
+        owner: owner,
+        summary: item,
+        postFavoriteId: '9910',
+      );
+      expect(
+        writes
+            .where((op) => (op['arguments'] as List).contains(favoriteKey))
+            .single['arguments'],
+        [favoriteKey, PostFavoriteId.encode(owner, id, '9910')],
+      );
     },
   );
 }

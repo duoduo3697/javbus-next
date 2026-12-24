@@ -21,9 +21,15 @@ import '../../shared/widgets/favorite_icon.dart';
 import 'package:go_router/go_router.dart';
 
 class ActressDetail extends ConsumerStatefulWidget {
-  const ActressDetail({super.key, required this.item, this.onRefresh});
+  const ActressDetail({
+    super.key,
+    required this.item,
+    this.onRefresh,
+    this.refreshActor,
+  });
   final CatalogItem item;
   final Future<void> Function()? onRefresh;
+  final Future<CatalogItem?> Function()? refreshActor;
   @override
   ConsumerState<ActressDetail> createState() => _ActressDetailState();
 }
@@ -227,6 +233,23 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                 final works = ContentFeed(
                   key: worksKey,
                   onRefresh: widget.onRefresh,
+                  refreshFirst:
+                      widget.refreshActor != null &&
+                          (filter == null || filter.conditions.isEmpty) &&
+                          (!item.id.startsWith('javdb:') ||
+                              ref.read(rangeProvider) == MovieRange.all)
+                      ? (range) async {
+                          final actor = await widget.refreshActor!();
+                          final info = actor?.actressInfo;
+                          if (actor?.id != item.id ||
+                              info == null ||
+                              info.worksRange != range) {
+                            return null;
+                          }
+                          if (info.worksError != null) throw info.worksError!;
+                          return info.firstWorks;
+                        }
+                      : null,
                   query: FeedQuery(
                     ContentKind.movie,
                     filter: filter?.key ?? item.id,

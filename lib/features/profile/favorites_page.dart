@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
+import 'package:go_router/go_router.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
@@ -10,11 +12,14 @@ import '../../shared/widgets/app_panel.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/pull_refresh.dart';
 import '../../shared/widgets/scroll_to_top.dart';
+import '../auth/auth_repository.dart';
+import '../forum/forum_read_repository.dart';
 import '../forum/forum_time.dart';
 import '../javdb/supplement_favorites.dart';
 import '../javdb/supplement_state.dart';
 import 'favorite_filters.dart';
 import 'profile_repository.dart';
+import 'profile_widgets.dart';
 import 'saved_images_page.dart';
 
 class FavoritesPage extends ConsumerStatefulWidget {
@@ -131,6 +136,52 @@ class _FavoriteList extends ConsumerStatefulWidget {
 
 class _FavoriteListState extends ConsumerState<_FavoriteList>
     with AutomaticKeepAliveClientMixin {
+  final removing = <String>{};
+
+  Future<void> _openPost(CatalogItem item) async {
+    final auth = ref.read(authRepositoryProvider);
+    final owner = ref.read(profileProvider).asData?.value.owner;
+    final revision = auth?.revision;
+    final id = item.id;
+    if (removing.contains(id)) return;
+    bool stillSaved() =>
+        auth != null &&
+        auth.verified &&
+        auth.revision == revision &&
+        auth.user?.owner == owner &&
+        ref.read(profileProvider).asData?.value.owner == owner &&
+        ref.read(favoritesProvider).asData?.value.contains(id) == true;
+    final result = await context.push<FavoritePostResult>(
+      '/post/$id?from=favorites',
+    );
+    if (!mounted || result != FavoritePostResult.unavailable || !stillSaved()) {
+      return;
+    }
+    final confirmed = await confirm(
+      context,
+      '取消收藏？',
+      '原帖可能已被删除或正在审核。取消后可能无法重新收藏。',
+      action: '取消收藏',
+      cancel: '保留收藏',
+    );
+    if (!mounted || !confirmed || !stillSaved() || removing.contains(id)) {
+      return;
+    }
+    setState(() => removing.add(id));
+    final feedback = AppFeedbackTarget(context);
+    try {
+      await ref
+          .read(favoritesProvider.notifier)
+          .toggle(id, item: item, value: false);
+    } catch (e) {
+      if (mounted && auth?.revision == revision) {
+        feedback.show(e is CatalogFailure ? e.message : '取消结果未确认，请下拉同步帖子收藏');
+      }
+    } finally {
+      if (mounted) setState(() => removing.remove(id));
+    }
+  }
+
   bool syncErrorHandled = false;
   @override
   bool get wantKeepAlive => true;
@@ -201,6 +252,9 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
       try {
         await Future.wait([
           ref.read(favoritesProvider.notifier).refresh(kind: kind),
+          if (kind == ContentKind.movie &&
+              ref.read(supplementAvailableProvider))
+            ref.read(supplementSavedProvider.notifier).refresh(),
           if (kind == ContentKind.actress &&
               ref.read(supplementAvailableProvider))
             ref.read(supplementActorsProvider.notifier).refresh(),
@@ -276,6 +330,16 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
                   itemBuilder: (context, index) => PostTile(
                     item: items[index],
                     showPostDetails: false,
+                    onTap: () => _openPost(items[index]),
+                    trailing: removing.contains(items[index].id)
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              semanticsLabel: '正在取消收藏',
+                            ),
+                          )
+                        : null,
                     collectedAt: entries[index].collectedAt,
                   ),
                 )

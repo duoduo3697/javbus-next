@@ -23,6 +23,25 @@ Future<void> matchLocalVideos({
     elapsed.reset();
   }
 
+  final legacy = <String>{
+    if (includeSupplement)
+      for (final video in media.videos)
+        if (video.bindings[owner] case final String id)
+          if (id.startsWith('javdb:movie:') &&
+              media.matches[owner]?[id]?.movieSource == null)
+            id,
+  };
+  final summaries = <String, CatalogItem>{};
+  if (legacy.isNotEmpty && isCurrent()) {
+    try {
+      for (final item in await catalog.summaries(legacy)) {
+        summaries[item.id] = item;
+      }
+    } on CatalogFailure {
+      failed = true;
+    }
+  }
+
   // Bound pending work and checkpoint slow network scans without a timer.
   for (final video in media.videos) {
     if (pending.isNotEmpty &&
@@ -37,7 +56,7 @@ Future<void> matchLocalVideos({
           media.matches[owner]?[binding]?.movieSource == null &&
           restored.add(binding)) {
         try {
-          var item = (await catalog.summaries([binding])).firstOrNull;
+          var item = summaries[binding];
           if (item == null || localMovieSource(item) == null) {
             item = catalog is CatalogSnapshots
                 ? await (catalog as CatalogSnapshots).refreshDetail(binding)
