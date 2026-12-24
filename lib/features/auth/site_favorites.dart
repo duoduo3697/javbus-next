@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/local_store.dart';
 import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
 import '../library/javbus_client.dart';
@@ -13,13 +14,31 @@ import '../forum/forum_favorites.dart';
 
 final siteFavoritesProvider = Provider<SiteFavorites?>((ref) {
   final auth = ref.watch(authRepositoryProvider);
-  return auth == null ? null : SiteFavorites(auth, ref.read(catalogProvider));
+  return auth == null
+      ? null
+      : SiteFavorites(
+          auth,
+          ref.read(catalogProvider),
+          store: ref.read(localStoreProvider),
+        );
 });
 
+typedef _FavoriteLinks = ({int ticket, List<Uri> entries});
+typedef VendorReader = Future<List<CatalogVendor>> Function(String kind);
+typedef FavoriteBatch = (
+  List<CatalogItem> items,
+  Map<String, String> postFavoriteIds,
+);
+
 class SiteFavorites {
-  const SiteFavorites(this.auth, this.catalog);
+  SiteFavorites(this.auth, this.catalog, {this.store});
+  final LocalStore? store;
   final AuthRepository auth;
   final CatalogRepository catalog;
+
+  // Opening an actor and then toggling their favorite otherwise repeats a
+  // work search. Keep only the last proven page, never its token or state.
+  ({int ticket, String id, String url})? _actorPage;
 
   Future<JavbusFavoriteControl> _control(CatalogItem item, int ticket) async {
     auth.check(ticket);
@@ -33,13 +52,31 @@ class SiteFavorites {
       }
       final page = await auth.client.get(source);
       auth.check(ticket);
-      return JavbusParser.favoriteControls(page)[item.id];
+      final control = JavbusParser.favoriteControls(page)[item.id];
+      if (item.isRemoteActress &&
+          control != null &&
+          JavbusParser.movieId(page.uri) != null) {
+        _actorPage = (
+          ticket: ticket,
+          id: item.id,
+          url: page.uri.resolve(page.uri.path).toString(),
+        );
+      }
+      return control;
     }
 
     if (item.isRemoteMovie) {
       final control = await read(item.pageUrl);
       if (control != null) return control;
     } else if (item.isRemoteActress) {
+      final previous = _actorPage;
+      if (previous != null &&
+          previous.ticket == ticket &&
+          previous.id == item.id) {
+        _actorPage = null;
+        final control = await read(previous.url);
+        if (control != null) return control;
+      }
       for (final url in [
         item.favoritePageUrl,
         catalog.find(item.id)?.favoritePageUrl,
@@ -94,23 +131,26 @@ class SiteFavorites {
     return value.selected;
   }
 
-  Future<void> set(CatalogItem item, bool selected) async {
+  Future<String?> set(CatalogItem item, bool selected) async {
     auth.client.favoriteRevision++;
     auth.client.favoriteWrites++;
     try {
-      await _set(item, selected);
+      return await _set(item, selected);
     } finally {
       auth.client.favoriteRevision++;
       auth.client.favoriteWrites--;
     }
   }
 
-  Future<void> _set(CatalogItem item, bool selected) async {
-    if (item.isRemotePost) return ForumFavorites(auth).set(item, selected);
+  Future<String?> _set(CatalogItem item, bool selected) async {
+    if (item.isRemotePost) {
+      return ForumFavorites(auth, store: store).set(item, selected);
+    }
     await auth.requireSession(fresh: true);
     final ticket = auth.revision;
     final control = await _control(item, ticket);
-    return _apply(item.id, control, selected, ticket);
+    await _apply(item.id, control, selected, ticket);
+    return null;
   }
 
   Future<void> _apply(
@@ -216,13 +256,23 @@ class SiteFavorites {
 
   Future<List<CatalogVendor>> fetchPublishers() => _fetchVendors(kind: 'label');
 
-  Future<List<CatalogVendor>> _fetchVendors({required String kind}) async {
+  // One refresh may cover all three groups. Resolve the account's entry
+  // links once, but validate every category and its pagination independently.
+  VendorReader vendorReader() {
+    Future<_FavoriteLinks>? links;
+    return (kind) => _fetchVendors(kind: kind, links: links ??= _links());
+  }
+
+  Future<List<CatalogVendor>> _fetchVendors({
+    required String kind,
+    Future<_FavoriteLinks>? links,
+  }) async {
     final label = {'studio': '制作商', 'series': '系列', 'label': '发行商'}[kind]!;
     final sort = {'studio': '1', 'label': '2', 'series': '3'}[kind]!;
     final pages = _fetchPages((uri) {
       final p = _memberParameters(uri);
       return p['mdl'] == 'favor' && p['sort'] == sort && p['mod'] != 'uc';
-    });
+    }, links: links);
     final result = <String, CatalogVendor>{};
     await for (final page in pages) {
       final nodes = page.document.querySelectorAll('#waterfall a[href]');
@@ -283,12 +333,36 @@ class SiteFavorites {
             : p['sort'] == '4' && p['mod'] != 'uc');
   }
 
-  Future<List<CatalogItem>> fetch(ContentKind kind) async {
-    if (kind == ContentKind.post) return ForumFavorites(auth).fetch();
+  // Confine entry URLs to one interactive login pass. A failed lookup must
+  // not prevent the next category from trying independently.
+  Future<FavoriteBatch> Function(ContentKind) loginReader() {
+    _FavoriteLinks? links;
+    return (kind) async {
+      if (kind == ContentKind.post) return fetch(kind);
+      links ??= await _links();
+      return _catalogBatch(kind, links: Future.value(links!));
+    };
+  }
+
+  Future<FavoriteBatch> fetch(ContentKind kind) async {
+    if (kind == ContentKind.post) {
+      final rows = await ForumFavorites(auth).fetch();
+      return (
+        [for (final r in rows) r.item],
+        {for (final r in rows) r.item.id: r.favid},
+      );
+    }
     if (![ContentKind.movie, ContentKind.actress].contains(kind)) {
       throw const CatalogFailure('收藏类别无效');
     }
-    final pages = _fetchPages((uri) => _matches(uri, kind));
+    return _catalogBatch(kind);
+  }
+
+  Future<FavoriteBatch> _catalogBatch(
+    ContentKind kind, {
+    Future<_FavoriteLinks>? links,
+  }) async {
+    final pages = _fetchPages((uri) => _matches(uri, kind), links: links);
     final result = <String, CatalogItem>{};
     await for (final page in pages) {
       final items = JavbusParser.favoriteItems(page, kind);
@@ -297,22 +371,34 @@ class SiteFavorites {
         result[item.id] = item;
       }
     }
-    return result.values.toList();
+    return (result.values.toList(), const <String, String>{});
   }
 
-  Stream<JavbusPage> _fetchPages(bool Function(Uri) matches) async* {
+  Future<_FavoriteLinks> _links() async {
     await auth.requireSession(fresh: true);
     final ticket = auth.revision;
     final home = await auth.client.get(Uri.parse('$javbusOrigin/'));
     auth.check(ticket);
-    Uri? next;
-    for (final a in home.document.querySelectorAll('a[href]')) {
-      final uri = home.uri.resolve(a.attributes['href']!);
-      if (matches(uri)) {
-        next = uri;
-        break;
-      }
-    }
+    return (
+      ticket: ticket,
+      entries: [
+        for (final a in home.document.querySelectorAll('a[href]'))
+          if (Uri.tryParse(a.attributes['href']!) case final Uri uri)
+            if (home.uri.resolveUri(uri) case final entry
+                when _memberParameters(entry)['mdl'] == 'favor')
+              entry,
+      ],
+    );
+  }
+
+  Stream<JavbusPage> _fetchPages(
+    bool Function(Uri) matches, {
+    Future<_FavoriteLinks>? links,
+  }) async* {
+    final source = await (links ?? _links());
+    final ticket = source.ticket;
+    auth.check(ticket);
+    Uri? next = source.entries.where(matches).firstOrNull;
     if (next == null) throw const CatalogFailure('未找到当前账号的站内收藏入口，请重新登录或稍后重试');
     final visited = <Uri>{};
     while (next != null) {

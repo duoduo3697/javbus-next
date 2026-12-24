@@ -424,10 +424,13 @@ void main() {
       await tester.tap(find.byTooltip('放大头像'));
       await tester.pumpAndSettle();
       expect(find.text('150%'), findsOneWidget);
+      await tester.drag(find.byType(InteractiveViewer), const Offset(0, 160));
+      await tester.pumpAndSettle();
+      expect(find.byType(AccountAvatarPreview), findsOneWidget);
       await tester.tap(find.text('适合屏幕'));
       await tester.pumpAndSettle();
       expect(find.text('100%'), findsOneWidget);
-      await tester.binding.handlePopRoute();
+      await tester.drag(find.byType(InteractiveViewer), const Offset(0, 160));
       await tester.pumpAndSettle();
       expect(scroll.position.pixels, 24);
       expect(find.byType(SiteAccountOverview), findsOneWidget);

@@ -12,6 +12,7 @@ import '../javdb/supplement_state.dart';
 import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/catalog_image_provider.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/zoom_gallery.dart';
 import '../../shared/widgets/content_tag.dart';
 import 'movie_gallery.dart';
 import 'movie_resources.dart';
@@ -143,7 +144,7 @@ class _MovieDetailState extends State<MovieDetail> {
               label: '查看预览图 ${index + 1}',
               child: InkWell(
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  ImagePreviewRoute(
                     builder: (_) =>
                         MovieGallery(item: item, initialIndex: index),
                   ),
@@ -201,7 +202,7 @@ class _MovieCover extends ConsumerWidget {
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  ImagePreviewRoute(
                     builder: (_) => MovieGallery.cover(item: item),
                   ),
                 ),

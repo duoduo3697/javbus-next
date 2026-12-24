@@ -97,11 +97,16 @@ class SavedImagesRepository {
   final LocalStore store;
   final Future<Directory> Function() directory;
   Future<void> _pending = Future.value();
-  final _reuse = <String, Future<List<SavedPostImage>>>{};
+  final _reuse = <String, Future<Map<String, SavedPostImage>>>{};
+  Future<Map<String, SavedPostImage>> _byUrl(String owner) async {
+    final images = await list(owner);
+    return {for (final image in images.reversed) image.url: image};
+  }
+
   Future<Uint8List?> bytesForUrl(String owner, String url) async {
     try {
-      final images = await (_reuse[owner] ??= list(owner));
-      final image = images.where((i) => i.url == url).firstOrNull;
+      final images = await (_reuse[owner] ??= _byUrl(owner));
+      final image = images[url];
       if (image == null) return null;
       return await (await file(owner, image)).readAsBytes();
     } on Object {
@@ -119,8 +124,13 @@ class SavedImagesRepository {
     return result;
   }
 
+  Future<List<File>> files(String owner, List<SavedPostImage> images) async {
+    final root = '${(await directory()).path}/${_scope(owner)}';
+    return [for (final image in images) File('$root/${image.file}')];
+  }
+
   Future<File> file(String owner, SavedPostImage image) async =>
-      File('${(await directory()).path}/${_scope(owner)}/${image.file}');
+      (await files(owner, [image])).single;
   Future<List<SavedPostImage>> list(String owner) async {
     final result = <SavedPostImage>[];
     for (final entry in (await store.records(_prefix(owner))).entries) {
@@ -160,7 +170,7 @@ class SavedImagesRepository {
       collected: DateTime.now(),
     );
     final target = await file(owner, image),
-        temporary = File('${(await file(owner, image)).path}.part');
+        temporary = File('${target.path}.part');
     await target.parent.create(recursive: true);
     try {
       await temporary.writeAsBytes(bytes, flush: true);

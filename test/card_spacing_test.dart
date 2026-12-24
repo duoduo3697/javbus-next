@@ -16,12 +16,14 @@ import 'package:jnext/shared/widgets/movie_cards.dart';
 import 'package:material_ui/material_ui.dart';
 
 class HistoryCatalog extends TestCatalogRepository {
-  final items = List.generate(
+  HistoryCatalog({this.kind = ContentKind.movie});
+  final ContentKind kind;
+  late final items = List.generate(
     6,
     (i) => CatalogItem(
-      id: 'movie-$i',
-      kind: ContentKind.movie,
-      title: '影片 $i',
+      id: 'javbus:${kind.name}:$i',
+      kind: kind,
+      title: '${kind == ContentKind.movie ? '影片' : '帖子'} $i',
       subtitle: '',
       body: '',
       resourceTags: i == 0 ? ['高清'] : [],
@@ -40,44 +42,49 @@ class HistoryCatalog extends TestCatalogRepository {
 }
 
 void main() {
-  testWidgets(
-    'movie history measures and renders one batch of local summaries',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final store = MemoryStore(), catalog = HistoryCatalog();
-      for (final item in catalog.items.reversed) {
-        await store.visit(item.id, 'movie');
-      }
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            localStoreProvider.overrideWithValue(store),
-            preferencesProvider.overrideWithValue(prefs),
-            catalogProvider.overrideWithValue(catalog),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.material(AppTheme.light),
-            builder: (_, child) => FTheme(data: AppTheme.light, child: child!),
-            home: const Scaffold(body: HistoryList(kind: 'movie')),
+  for (final kind in [ContentKind.movie, ContentKind.post]) {
+    final label = kind == ContentKind.movie ? '影片' : '帖子';
+    testWidgets(
+      '$kind history measures and renders one batch of local summaries',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final store = MemoryStore(), catalog = HistoryCatalog(kind: kind);
+        for (final item in catalog.items.reversed) {
+          await store.visit(item.id, kind.name);
+        }
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              localStoreProvider.overrideWithValue(store),
+              preferencesProvider.overrideWithValue(prefs),
+              catalogProvider.overrideWithValue(catalog),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.material(AppTheme.light),
+              builder: (_, child) =>
+                  FTheme(data: AppTheme.light, child: child!),
+              home: Scaffold(body: HistoryList(kind: kind.name)),
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(catalog.batchReads, 1);
-      expect(find.text('影片 0'), findsOneWidget);
-      expect(find.text('高清'), findsOneWidget);
-      expect(find.textContaining('浏览于'), findsNothing);
-      await tester.tap(find.byTooltip('历史操作').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('从历史移除'));
-      await tester.pumpAndSettle();
-      expect(find.text('影片 0'), findsNothing);
-      expect(catalog.batchReads, 2);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
+        );
+        await tester.pumpAndSettle();
+        expect(catalog.batchReads, 1);
+        expect(find.text('$label 0'), findsOneWidget);
+        if (kind == ContentKind.movie) {
+          expect(find.text('高清'), findsOneWidget);
+        }
+        expect(find.textContaining('浏览于'), findsNothing);
+        await tester.tap(find.byTooltip('历史操作').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('从历史移除'));
+        await tester.pumpAndSettle();
+        expect(find.text('$label 0'), findsNothing);
+        expect(catalog.batchReads, 2);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   for (final size in const [
     Size(412, 892),
     Size(892, 412),

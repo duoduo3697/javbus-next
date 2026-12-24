@@ -191,7 +191,10 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       ),
       GoRoute(
         path: '/forum/draft/:tid',
-        builder: (_, s) => SitePostComposer(draftId: s.pathParameters['tid']!),
+        builder: (_, s) => SitePostComposer(
+          draftId: s.pathParameters['tid']!,
+          draftPage: s.extra is int ? s.extra as int : null,
+        ),
       ),
       GoRoute(
         path: '/genre/:name',
@@ -222,8 +225,12 @@ class _JNextAppState extends ConsumerState<JNextApp> {
       GoRoute(
         path: '/post/:id',
         builder: (_, state) => PostPage(
+          summary: state.extra is CatalogItem
+              ? state.extra as CatalogItem
+              : null,
           id: state.pathParameters['id']!,
           replyId: state.uri.queryParameters['reply'],
+          fromFavorites: state.uri.queryParameters['from'] == 'favorites',
           pageUrl: switch (int.tryParse(
             state.uri.queryParameters['page'] ?? '',
           )) {

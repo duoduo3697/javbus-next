@@ -45,8 +45,19 @@ String backupSchedule(BackupPlan p) => p.automatic
       }} ${p.hour.toString().padLeft(2, '0')}:${p.minute.toString().padLeft(2, '0')}'
     : '手动';
 
+enum _BackupView {
+  home('备份与恢复'),
+  plans('备份'),
+  restore('恢复');
+
+  const _BackupView(this.title);
+  final String title;
+}
+
 class BackupPage extends ConsumerStatefulWidget {
-  const BackupPage({super.key});
+  const BackupPage({super.key}) : _view = _BackupView.home;
+  const BackupPage._(this._view);
+  final _BackupView _view;
   @override
   ConsumerState<BackupPage> createState() => _BackupPageState();
 }
@@ -54,7 +65,8 @@ class BackupPage extends ConsumerStatefulWidget {
 class _BackupPageState extends ConsumerState<BackupPage> {
   late final repository = ref.read(backupRepositoryProvider);
   List<BackupFile> outputs = [];
-  int temporary = 0;
+  int? temporary;
+  int temporaryRequest = 0;
   Map<String, BackupBundle> pending = {};
   bool loading = true;
   String? error;
@@ -68,6 +80,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
 
   Future<void> refreshFiles() async {
     if (loading ||
+        widget._view == _BackupView.plans ||
         repository.busy ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
@@ -84,16 +97,42 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     unawaited(load());
   }
 
-  Future<void> load() async {
-    generation++;
+  Future<void> readTemporary() async {
+    final request = ++temporaryRequest;
+    temporary = null;
+    if (repository.busy) return;
     try {
-      await repository.initializeForeground();
-      outputs = await repository.files();
-      pending = await repository.pendingMedia();
-      temporary = repository.busy ? 0 : await repository.temporaryBytes();
+      final value = await repository.temporaryBytes();
+      if (mounted && request == temporaryRequest) {
+        setState(() => temporary = value);
+      }
+    } on Object {
+      // A busy workspace cannot invalidate the existing backup list.
+    }
+  }
+
+  Future<void> load({bool localChanges = false}) async {
+    final request = ++generation;
+    try {
+      switch (widget._view) {
+        case _BackupView.home:
+          await repository.initializeForeground();
+          if (!mounted || request != generation) return;
+          unawaited(readTemporary());
+          final files = await repository.files(
+            previous: localChanges ? outputs : null,
+          );
+          if (!mounted || request != generation) return;
+          outputs = files;
+        case _BackupView.plans:
+          await repository.load();
+        case _BackupView.restore:
+          outputs = await repository.files();
+          pending = await repository.pendingMedia();
+      }
       error = null;
     } catch (_) {
-      error = '备份方案读取失败';
+      error = widget._view == _BackupView.plans ? '备份方案读取失败' : '备份文件读取失败';
     }
     if (mounted) setState(() => loading = false);
   }
@@ -117,14 +156,33 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (mounted) await load();
   }
 
-  Future<void> browse(BackupFile? file) async {
-    final chosen = await _backupRoute<BackupFile>(
+  Future<void> open(Widget page) async {
+    await _backupRoute<void>(context, page);
+    if (mounted) {
+      await load(
+        localChanges: page is BackupPage && page._view == _BackupView.plans,
+      );
+    }
+  }
+
+  Future<void> clearTemporary() async {
+    if (!await confirm(
       context,
-      _FileBrowser(repository, file),
-    );
-    if (!mounted) return;
-    await load();
-    if (mounted && chosen != null) await import(chosen);
+      '清理临时文件？',
+      '只清理中断任务留下的副本，预计释放 ${backupBytes(temporary!)}。备份和原文件会保留。',
+      action: '清理',
+    )) {
+      return;
+    }
+    try {
+      await repository.temporaryBytes(clean: true);
+      if (mounted) {
+        setState(() => temporary = null);
+        await readTemporary();
+      }
+    } catch (_) {
+      if (mounted) inform(context, '清理未完成');
+    }
   }
 
   Future<void> import([BackupFile? file]) async {
@@ -136,7 +194,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: repository,
     builder: (context, _) => PageFrame(
-      title: '备份与恢复',
+      title: widget._view.title,
       maxWidth: SettingsMetrics.detailWidth,
       child: loading
           ? const Center(child: CircularProgressIndicator())
@@ -155,113 +213,140 @@ class _BackupPageState extends ConsumerState<BackupPage> {
               ),
             )
           : SettingsBody(
-              children: [
-                const _ImportedPendingEntry(),
-                SettingsGroup(
-                  title: '备份方案',
-                  children: [
-                    for (final p in repository.plans)
-                      SettingsRow(
-                        title: p.name,
-                        subtitle:
-                            '${p.update ? '更新已有备份' : '每次新建备份'}${p.status == null ? '' : ' · ${p.status}'}',
-                        value: backupSchedule(p),
-                        onTap: repository.busy ? null : () => edit(p),
-                      ),
-                    SettingsRow(
-                      title: '新建方案',
-                      icon: FLucideIcons.plus,
-                      onTap: repository.busy ? null : edit,
-                    ),
-                  ],
-                ),
-                SettingsGroup(
-                  title: '备份文件',
-                  children: [
-                    if (outputs.where((f) => f.available).firstOrNull
-                        case final BackupFile file)
-                      _fileRow(file, () => browse(file)),
-                    SettingsRow(
-                      title: '全部备份文件',
-                      icon: FLucideIcons.files,
-                      value:
-                          '${outputs.length} 份${outputs.any((f) => !f.available) ? ' · ${outputs.where((f) => !f.available).length} 份待处理' : ''}',
-                      onTap: () => browse(null),
-                    ),
-                    SettingsRow(
-                      title: '从文件导入',
-                      icon: FLucideIcons.folderOpen,
-                      onTap: repository.busy ? null : () => import(),
-                    ),
-                    for (final bundle in pending.values)
-                      SettingsRow(
-                        title: '继续关联原文件',
-                        value: '${assetsOf(bundle).length} 条',
-                        onTap: () async {
-                          try {
-                            final links = await repository.resolveMedia(bundle);
-                            if (!context.mounted) return;
-                            final result = await _backupRoute<MediaLinks>(
-                              context,
-                              _LinkMedia(bundle, links),
-                            );
-                            if (result != null && result.matched.isNotEmpty) {
-                              await repository.linkPending(bundle, result);
-                              if (!mounted) return;
-                              ref.invalidate(localMediaProvider);
-                              await load();
-                            }
-                          } catch (_) {
-                            if (context.mounted) {
-                              inform(context, '关联未完成，请刷新后重试');
-                            }
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                SettingsGroup(
-                  title: '存储管理',
-                  children: [
-                    SettingsField(
-                      '可读取的备份',
-                      backupBytes(
-                        outputs
-                            .where((f) => f.available)
-                            .fold<int>(0, (sum, f) => sum + f.bytes),
-                      ),
-                    ),
-                    SettingsRow(
-                      title: '临时文件',
-                      value: backupBytes(temporary),
-                      trailing: TextButton(
-                        onPressed: temporary == 0 || repository.busy
-                            ? null
-                            : () async {
-                                if (!await confirm(
-                                  context,
-                                  '清理临时文件？',
-                                  '只清理中断任务留下的副本，预计释放 ${backupBytes(temporary)}。备份和原文件会保留。',
-                                  action: '清理',
-                                )) {
-                                  return;
-                                }
-                                try {
-                                  await repository.temporaryBytes(clean: true);
-                                  if (mounted) await load();
-                                } catch (_) {
-                                  if (context.mounted) inform(context, '清理未完成');
-                                }
-                              },
-                        child: const Text('清理'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              children: switch (widget._view) {
+                _BackupView.home => overview(),
+                _BackupView.plans => plans(),
+                _BackupView.restore => restore(),
+              },
             ),
     ),
   );
+
+  List<Widget> overview() {
+    final files = outputs.where((f) => f.available);
+    final unavailable = outputs.length - files.length;
+    final latest = files.firstOrNull;
+    final canClean = (temporary ?? 0) > 0 && !repository.busy;
+    return [
+      SettingsGroup(
+        children: [
+          SettingsRow(
+            icon: FLucideIcons.archive,
+            title: '备份',
+            subtitle: latest == null ? null : '上次备份于 ${latest.date}',
+            onTap: () => open(const BackupPage._(_BackupView.plans)),
+          ),
+          SettingsRow(
+            icon: FLucideIcons.archiveRestore,
+            title: '恢复',
+            subtitle: '从本机或其他文件恢复',
+            onTap: () => open(const BackupPage._(_BackupView.restore)),
+          ),
+        ],
+      ),
+      SettingsGroup(
+        title: '存储管理',
+        children: [
+          SettingsRow(
+            icon: FLucideIcons.files,
+            title: '备份文件',
+            value: backupBytes(files.fold<int>(0, (sum, f) => sum + f.bytes)),
+            subtitle: unavailable > 0 ? '$unavailable 份待处理' : null,
+            onTap: () => open(_FileBrowser(repository, null)),
+          ),
+          SettingsRow(
+            icon: FLucideIcons.fileClock,
+            title: '临时文件',
+            value: temporary == null ? '—' : backupBytes(temporary!),
+            trailing: canClean ? null : const SizedBox(width: 15),
+            onTap: canClean ? clearTemporary : null,
+          ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> plans() => [
+    SettingsGroup(
+      children: [
+        SettingsRow(
+          icon: FLucideIcons.circlePlus,
+          title: '新建备份方案',
+          onTap: repository.busy ? null : edit,
+        ),
+      ],
+    ),
+    if (repository.plans.isNotEmpty)
+      SettingsGroup(
+        title: '备份方案',
+        children: [
+          for (final p in repository.plans)
+            SettingsRow(
+              icon: p.automatic
+                  ? FLucideIcons.calendarClock
+                  : FLucideIcons.archive,
+              title: p.name,
+              subtitle:
+                  '${p.update ? '更新已有备份' : '每次新建备份'}${p.status == null ? '' : ' · ${p.status}'}',
+              value: backupSchedule(p),
+              onTap: repository.busy ? null : () => edit(p),
+            ),
+        ],
+      ),
+  ];
+
+  List<Widget> restore() => [
+    const _ImportedPendingEntry(),
+    SettingsGroup(
+      children: [
+        SettingsRow(
+          title: '从其他位置选择文件',
+          icon: FLucideIcons.folderOpen,
+          value: '.jnext',
+          onTap: repository.busy ? null : () => import(),
+        ),
+      ],
+    ),
+    if (outputs.any((f) => f.available))
+      SettingsGroup(
+        title: '本机备份',
+        children: [
+          for (final file in outputs.where((f) => f.available))
+            _fileRow(file, repository.busy ? null : () => import(file)),
+        ],
+      ),
+    if (pending.isNotEmpty)
+      SettingsGroup(
+        children: [
+          for (final bundle in pending.values)
+            SettingsRow(
+              title: '继续关联原文件',
+              icon: FLucideIcons.link,
+              value: '${assetsOf(bundle).length} 条',
+              onTap: () async {
+                try {
+                  final links = await repository.resolveMedia(bundle);
+                  if (!mounted) return;
+                  final result = await _backupRoute<MediaLinks>(
+                    context,
+                    _LinkMedia(bundle, links),
+                  );
+                  if (result != null && result.matched.isNotEmpty) {
+                    await repository.linkPending(bundle, result);
+                    if (!mounted) return;
+                    ref.invalidate(localMediaProvider);
+                    await load();
+                  }
+                } catch (_) {
+                  if (mounted) {
+                    inform(context, '关联未完成，请刷新后重试');
+                  }
+                }
+              },
+            ),
+        ],
+      ),
+  ];
 }
 
 class BackupPlanEditor extends ConsumerStatefulWidget {
@@ -372,14 +457,11 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
   Future<void> execute(bool skip) async {
     try {
       final task = repository.export(plan, skipMissing: skip);
-      final choice = await _backupRoute<BackupFile>(
+      await _backupRoute<void>(
         context,
         _BackupProgress(repository: repository, task: task),
       );
       await task;
-      if (mounted && choice != null) {
-        await _importBackup(context, repository, choice);
-      }
       if (!mounted) return;
       final updated = repository.plans
           .where((p) => p.id == plan.id)
@@ -492,6 +574,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
           children: [
             SettingsRow(
               title: '备份内容',
+              icon: FLucideIcons.files,
               value: '${plan.modules.length} 项',
               subtitle: plan.modules.contains('local_media')
                   ? _mediaSummary(plan)
@@ -501,6 +584,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
             if (plan.modules.contains('local_media') && plan.includeVideos)
               SettingsRow(
                 title: '视频选择',
+                icon: FLucideIcons.video,
                 value: plan.selectedVideos.isEmpty
                     ? '全部已登记视频'
                     : '${plan.selectedVideos.length} 个',
@@ -537,6 +621,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
           children: [
             SettingsRow(
               title: '自动执行',
+              icon: FLucideIcons.timer,
               trailing: Switch(
                 value: plan.automatic,
                 onChanged: saving
@@ -553,6 +638,7 @@ class _BackupPlanEditorState extends ConsumerState<BackupPlanEditor> {
             if (plan.automatic)
               SettingsRow(
                 title: '执行计划',
+                icon: FLucideIcons.calendarClock,
                 value: backupSchedule(plan),
                 onTap: saving
                     ? null
@@ -856,6 +942,7 @@ class _BackupSchedulePageState extends State<_BackupSchedulePage> {
           children: [
             SettingsRow(
               title: '时间',
+              icon: FLucideIcons.clock,
               value:
                   '${plan.hour.toString().padLeft(2, '0')}:${plan.minute.toString().padLeft(2, '0')}',
               onTap: () async {
@@ -875,6 +962,7 @@ class _BackupSchedulePageState extends State<_BackupSchedulePage> {
             ),
             SettingsRow(
               title: '仅充电时执行',
+              icon: FLucideIcons.batteryCharging,
               trailing: Switch(
                 value: plan.charging,
                 onChanged: (v) =>
@@ -908,6 +996,7 @@ class _ImportedPendingEntry extends ConsumerWidget {
       children: [
         SettingsRow(
           title: '恢复的待核对记录',
+          icon: FLucideIcons.listChecks,
           value: '${records.length} 条',
           onTap: () => _backupRoute(context, const _ImportedPendingPage()),
         ),
@@ -979,11 +1068,13 @@ class _PendingRecord extends StatelessWidget {
         if (post != null && RegExp(r'^javbus:post:\d+$').hasMatch(post))
           SettingsRow(
             title: '打开原帖核对',
+            icon: FLucideIcons.fileText,
             onTap: () => context.push('/post/$post'),
           ),
         if (uid != null && RegExp(r'^\d+$').hasMatch(uid))
           SettingsRow(
             title: '打开对话核对',
+            icon: FLucideIcons.messageCircle,
             onTap: () => context.push('/me/chat/javbus:user:$uid'),
           ),
       ],
@@ -1138,12 +1229,12 @@ class _BackupProgressState extends State<_BackupProgress> {
                             (f) => f.token == a.result!['file'] && f.available,
                           )
                           .firstOrNull;
-                      final choice = await _backupRoute<BackupFile>(
+                      await _backupRoute<void>(
                         context,
                         _FileBrowser(widget.repository, file),
                       );
                       if (!context.mounted) return;
-                      Navigator.pop(context, choice);
+                      Navigator.pop(context);
                     },
                     child: const Text('查看备份文件'),
                   ),

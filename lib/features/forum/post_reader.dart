@@ -1,40 +1,32 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/data/catalog.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../profile/profile_repository.dart';
 import 'remote_post_reader.dart';
-import 'post_magnet_sheet.dart';
 
-class PostPage extends StatefulWidget {
-  const PostPage({super.key, required this.id, this.replyId, this.pageUrl});
+class PostPage extends StatelessWidget {
+  const PostPage({
+    super.key,
+    required this.id,
+    this.replyId,
+    this.summary,
+    this.pageUrl,
+    this.fromFavorites = false,
+  });
   final Uri? pageUrl;
   final String? replyId;
+  final CatalogItem? summary;
   final String id;
+  final bool fromFavorites;
   @override
-  State<PostPage> createState() => _PostPageState();
-}
-
-class _PostPageState extends State<PostPage> {
-  final readerKey = GlobalKey<PostReaderState>();
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    resizeToAvoidBottomInset: false,
-    appBar: AppBar(
-      title: const Text('帖子详情'),
-      actions: [
-        PostMagnetButton(
-          onPressed: () => readerKey.currentState?.showMagnets(),
-        ),
-        const SizedBox(width: 8),
-      ],
-    ),
-    body: PostReader(
-      key: readerKey,
-      id: widget.id,
-      initialReplyId: widget.replyId,
-      initialPageUrl: widget.pageUrl,
-    ),
+  Widget build(BuildContext context) => PostReader(
+    id: id,
+    summary: summary,
+    initialReplyId: replyId,
+    initialPageUrl: pageUrl,
+    fromFavorites: fromFavorites,
   );
 }
 
@@ -43,10 +35,18 @@ class PostReader extends ConsumerStatefulWidget {
     super.key,
     required this.id,
     this.initialReplyId,
+    this.summary,
+    this.paneActions,
+    this.showBoard = true,
     this.initialPageUrl,
+    this.fromFavorites = false,
   });
   final Uri? initialPageUrl;
+  final CatalogItem? summary;
+  final List<Widget>? paneActions;
+  final bool showBoard;
   final String id;
+  final bool fromFavorites;
   final String? initialReplyId;
   @override
   ConsumerState<PostReader> createState() => PostReaderState();
@@ -55,7 +55,6 @@ class PostReader extends ConsumerStatefulWidget {
 class PostReaderState extends ConsumerState<PostReader> {
   var remoteKey = GlobalKey<RemotePostReaderState>();
   String? identityKey;
-  void showMagnets() => remoteKey.currentState?.showMagnets();
   Future<void> saveReadingPosition() async =>
       remoteKey.currentState?.saveReadingPosition();
 
@@ -72,11 +71,18 @@ class PostReaderState extends ConsumerState<PostReader> {
       }
       return RemotePostReader(
         key: remoteKey,
+        summary: widget.summary,
+        paneActions: widget.paneActions,
+        showBoard: widget.showBoard,
         id: id,
         initialReplyId: widget.initialReplyId,
         initialPageUrl: widget.initialPageUrl,
+        fromFavorites: widget.fromFavorites,
       );
     }
-    return const Center(child: StatusView(message: '帖子已不可用'));
+    return Scaffold(
+      appBar: AppBar(title: const Text('帖子详情')),
+      body: const Center(child: StatusView(message: '帖子已不可用')),
+    );
   }
 }

@@ -9,6 +9,7 @@ import '../../shared/data/forum_models.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/card_affordances.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/zoom_gallery.dart';
 import '../../shared/widgets/pull_refresh.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../forum/forum_images.dart';
@@ -27,19 +28,17 @@ Future<void> _openSavedImages(
 }) async {
   try {
     final repository = ref.read(savedImagesRepositoryProvider);
+    final files = await repository.files(owner, images);
     final local = [
-      for (final image in images)
-        ForumImage(
-          image.url,
-          localPath: (await repository.file(owner, image)).path,
-        ),
+      for (final (i, image) in images.indexed)
+        ForumImage(image.url, localPath: files[i].path),
     ];
     if (!context.mounted ||
         ref.read(profileProvider).asData?.value.owner != owner) {
       return;
     }
     await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
+      ImagePreviewRoute(
         builder: (_) => ForumImageGallery(
           images: local,
           referer: '',

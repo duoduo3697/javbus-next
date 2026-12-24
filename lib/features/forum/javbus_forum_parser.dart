@@ -78,12 +78,17 @@ abstract final class JavbusForumParser {
   }
 
   static void check(JavbusPage page) {
-    if (page.status == 404) throw const CatalogAccessFailure('帖子已删除或无法访问');
     final alert =
         page.document.querySelector('#messagetext') ??
         (page.document.querySelector('#threadlist,.t_f') == null
             ? page.document.querySelector('.alert_error,.alert_info')
             : null);
+    if (page.status == 404 && alert == null) {
+      throw const CatalogAccessFailure(
+        '页面未找到，请稍后重试',
+        kind: CatalogFailureKind.unavailable,
+      );
+    }
     if (alert != null) {
       final s = alert.text;
       if (RegExp(r'秒.{0,24}(?:搜索|搜尋)|(?:搜索|搜尋).{0,24}(?:[频頻]繁|秒)')
@@ -100,13 +105,22 @@ abstract final class JavbusForumParser {
         );
       }
       if (RegExp(r'登录|登錄|登錄後|登陸').hasMatch(s)) {
-        throw const CatalogAccessFailure('网站要求登录后浏览论坛');
+        throw const CatalogAccessFailure(
+          '网站要求登录后浏览论坛',
+          kind: CatalogFailureKind.login,
+        );
       }
       if (RegExp(r'权限|權限|阅读|閱讀|无权|無權|密碼|密码').hasMatch(s)) {
-        throw const CatalogAccessFailure('当前会话无权查看此内容');
+        throw const CatalogAccessFailure(
+          '当前账号无权查看此内容',
+          kind: CatalogFailureKind.unavailable,
+        );
       }
-      if (RegExp(r'不存在|刪除|删除|指定的主題|指定的主题').hasMatch(s)) {
-        throw const CatalogAccessFailure('帖子已删除或无法访问');
+      if (RegExp(r'不存在|刪除|删除|指定的主題|指定的主题').hasMatch(s) || page.status == 404) {
+        throw const CatalogAccessFailure(
+          '页面暂不可用，请稍后重试',
+          kind: CatalogFailureKind.unavailable,
+        );
       }
       if (!RegExp(r'沒有|没有|未找到|沒有找到|找不到').hasMatch(s)) {
         throw const CatalogFailure('网站暂未返回可读取的内容，请稍后重试');
@@ -142,7 +156,9 @@ abstract final class JavbusForumParser {
           ? 'img'
           : '.avatar img,.avt img,.post_avatar img,.nthread_avatar img',
     );
-    return mediaUri(base, img?.attributes['src'])?.toString();
+    return (mediaUri(base, img?.attributes['data-src']) ??
+            mediaUri(base, img?.attributes['src']))
+        ?.toString();
   }
 
   static String? userAvatar(String? uid, Document document, Uri base) {
@@ -280,6 +296,13 @@ abstract final class JavbusForumParser {
     return value;
   }
 
+  static String? viewCount(String? raw) {
+    if (raw == null) return null;
+    return RegExp(
+      r'^(?:(?:查看|浏览|瀏覽)\s*[:：]?\s*)?([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?[万萬亿億kK]?)\s*(?:次(?:浏览|瀏覽)?)?$',
+    ).firstMatch(raw.trim())?.group(1);
+  }
+
   static CatalogItem? listingItem(
     Element row,
     Uri base,
@@ -352,8 +375,9 @@ abstract final class JavbusForumParser {
           row.querySelector('img[id^="stickthread_"]') != null ||
           (row.querySelector('img[id^="stickthread"]') != null),
       tags: [
-        if (text(row.querySelector('.views')).isNotEmpty)
-          '浏览 ${text(row.querySelector('.views'))}',
+        if (viewCount(text(row.querySelector('.views,.num em')))
+            case final count?)
+          '浏览 $count',
         if (text(row.querySelector('.reply')).isNotEmpty)
           '回复 ${text(row.querySelector('.reply'))}',
       ],
@@ -645,6 +669,15 @@ abstract final class JavbusForumParser {
     String id, {
     Duration? timeOffset,
   }) {
+    final alert = text(page.document.querySelector('#messagetext'));
+    if ((page.status == 200 || page.status == 404) &&
+        postId(page.uri) == id &&
+        page.document.querySelector('#thread_subject,.t_f') == null &&
+        !RegExp(r'权限|權限|无权|無權|密碼|密码|登录|登錄|登陸|验证|驗證').hasMatch(alert) &&
+        RegExp(r'(?:指定的?|此|该|該)(?:主[題题]|帖子)(?:不存在|已(?:被)?[删刪]除)')
+            .hasMatch(alert)) {
+      throw const MissingForumThread();
+    }
     check(page);
     if (postId(page.uri) != id) throw const CatalogFailure('网站返回了其他帖子');
     final title = text(page.document.querySelector('#thread_subject,h1.ts'));
@@ -745,7 +778,24 @@ abstract final class JavbusForumParser {
     final published = text(
       page.document.querySelector('.nthread_other .authi > span.mr10'),
     );
-    final firstFloor = floors.where((f) => f.floor == 1).firstOrNull;
+    // Filtered pages renumber the chosen user's replies starting at one.
+    final firstFloor = page.uri.queryParameters.containsKey('authorid')
+        ? null
+        : floors.where((f) => f.floor == 1).firstOrNull;
+    final publisherId = userId(publisherNode, page.uri) ?? firstFloor?.authorId;
+    final publisherAvatar =
+        avatar(page.document.querySelector('.nthread_other'), page.uri) ??
+        (firstFloor?.authorId == null || firstFloor?.authorId == publisherId
+            ? firstFloor?.avatarUrl
+            : null) ??
+        userAvatar(publisherId, page.document, page.uri);
+    final views = viewCount(
+      text(
+        page.document.querySelector(
+          '.nthread_other .views, #postlist > table .hm .xi1',
+        ),
+      ),
+    );
     final item = CatalogItem(
       id: id,
       kind: ContentKind.post,
@@ -764,7 +814,9 @@ abstract final class JavbusForumParser {
       body: '',
 
       board: currentBoard,
-      authorId: userId(publisherNode, page.uri) ?? firstFloor?.authorId,
+      authorId: publisherId,
+      authorAvatarUrl: publisherAvatar,
+      tags: [if (views != null) '浏览 $views'],
       pageUrl: threadUri(id).toString(),
     );
     return ForumThreadPage(

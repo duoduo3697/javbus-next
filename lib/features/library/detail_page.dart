@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../shared/data/cache_snapshots.dart';
+import '../javdb/javdb_models.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/data/movie_sources.dart';
 import '../../shared/state/app_state.dart';
@@ -25,27 +25,31 @@ class DetailPage extends ConsumerStatefulWidget {
 }
 
 class _DetailPageState extends ConsumerState<DetailPage> {
-  bool refreshing = false;
-  Future<void> refresh() async {
-    if (refreshing) return;
-    refreshing = true;
+  Future<CatalogItem?>? refreshing;
+  Future<CatalogItem?> refreshActor({bool includeActorWorks = true}) {
     final id = widget.id;
+    return refreshing ??= ref
+        .read(catalogDetailProvider(id).notifier)
+        .refresh(includeActorWorks: includeActorWorks)
+        .then((item) {
+          if (!mounted || id != widget.id) return null;
+          if (item != null && id.startsWith('javdb:actress:')) {
+            ref.invalidate(
+              supplementFavoriteProvider(javdbActorCollectionId(id)),
+            );
+          }
+          return item;
+        })
+        .whenComplete(() {
+          if (mounted && widget.id == id) refreshing = null;
+        });
+  }
+
+  Future<void> refresh() async {
     try {
-      final repo = ref.read(catalogProvider);
-      if (repo is CatalogSnapshots) {
-        await (repo as CatalogSnapshots).refreshDetail(id);
-      }
-      if (mounted && widget.id == id) {
-        ref.invalidate(catalogDetailProvider(id));
-        await ref.read(catalogDetailProvider(id).future);
-      }
-      if (mounted && id.startsWith('javdb:movie:')) {
-        ref.invalidate(supplementFavoriteProvider(id));
-      }
+      await refreshActor(includeActorWorks: false);
     } catch (_) {
       if (mounted) showAppFeedback(context, '本次更新失败，请重试');
-    } finally {
-      refreshing = false;
     }
   }
 
@@ -60,7 +64,10 @@ class _DetailPageState extends ConsumerState<DetailPage> {
   @override
   void didUpdateWidget(DetailPage old) {
     super.didUpdateWidget(old);
-    if (old.id != widget.id) observe();
+    if (old.id != widget.id) {
+      refreshing = null;
+      observe();
+    }
   }
 
   void observe() {
@@ -91,7 +98,6 @@ class _DetailPageState extends ConsumerState<DetailPage> {
       await ref.read(localStoreProvider).visit(item.id, 'movie', summary: item);
       if (mounted) {
         ref.invalidate(browsingProvider('movie'));
-        ref.invalidate(catalogSummaryProvider(item.id));
       }
     } catch (_) {
       /* Reading remains usable if local history cannot be saved. */
@@ -153,7 +159,11 @@ class _DetailPageState extends ConsumerState<DetailPage> {
       );
     }
     if (item.kind == ContentKind.actress) {
-      return ActressDetail(item: item, onRefresh: refresh);
+      return ActressDetail(
+        item: item,
+        onRefresh: refresh,
+        refreshActor: refreshActor,
+      );
     }
     return MovieDetail(
       key: ValueKey(item.id),

@@ -506,9 +506,16 @@ void main() {
         if (held.evaluate().isNotEmpty) {
           heldFrames++;
           expect(tester.widget<RawImage>(held).image!.width, greaterThan(0));
+          final screen = tester.getRect(find.byType(RemotePostReader));
+          final toolbar = tester.getRect(find.byType(AppBar));
           expect(
-            tester.getSize(held),
-            tester.getSize(find.byType(RemotePostReader)),
+            tester.getRect(held),
+            Rect.fromLTRB(
+              screen.left,
+              toolbar.bottom,
+              screen.right,
+              screen.bottom,
+            ),
           );
         } else {
           expect(find.textContaining('缓存段落'), findsWidgets);

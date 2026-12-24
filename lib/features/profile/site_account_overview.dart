@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/data/catalog.dart';
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/zoom_gallery.dart';
 import '../forum/forum_images.dart';
 import 'account_avatar_preview.dart';
 import 'profile_repository.dart';
@@ -206,7 +207,7 @@ class _Identity extends ConsumerWidget {
                     final owner = ref.read(profileProvider).asData?.value.owner;
                     if (owner == null) return;
                     Navigator.of(context).push(
-                      MaterialPageRoute<void>(
+                      ImagePreviewRoute(
                         builder: (_) => AccountAvatarPreview(
                           url: url,
                           referer: referer,

@@ -135,6 +135,9 @@ Map<String, dynamic> backupSummary(Object? value) {
     'movieSource',
     'page',
     'cover',
+    'authorId',
+    'authorAvatarUrl',
+    'views',
   ]) {
     if (summary[key] != null && summary[key] is! String) {
       throw const BackupFailure('收藏摘要字段无效');

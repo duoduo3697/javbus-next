@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../shared/widgets/content_widgets.dart' show StatusView;
+import '../../shared/widgets/zoom_gallery.dart';
 import '../../shared/widgets/app_feedback.dart';
 import '../../shared/widgets/pull_refresh.dart';
 
@@ -51,10 +53,18 @@ class RemotePostReader extends ConsumerStatefulWidget {
     super.key,
     required this.id,
     this.initialReplyId,
+    this.paneActions,
+    this.summary,
+    this.showBoard = true,
     this.initialPageUrl,
+    this.fromFavorites = false,
   });
   final Uri? initialPageUrl;
+  final List<Widget>? paneActions;
+  final bool showBoard;
+  final CatalogItem? summary;
   final String id;
+  final bool fromFavorites;
   final String? initialReplyId;
   @override
   ConsumerState<RemotePostReader> createState() => RemotePostReaderState();
@@ -444,7 +454,11 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     foreground =
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-    initialSummary = ref.read(catalogProvider).find(widget.id);
+    final source = widget.summary;
+    final recent = ref.read(catalogProvider).find(widget.id);
+    initialSummary = source != null && source.id == widget.id
+        ? source.withPostFallback(recent)
+        : recent;
     scroll.addListener(_scroll);
     reader.addListener(_changed);
     unawaited(_start());
@@ -500,13 +514,23 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   Future<void> _start() async {
     Map<String, dynamic>? saved;
+    final catalog = ref.read(catalogProvider);
+    final summary = initialSummary;
+    // Local metadata and the reading anchor are independent. Don't block one on the other.
+    final local = (summary?.needsPostSummary ?? true)
+        ? catalog.summary(widget.id).catchError((Object _) => null)
+        : null;
     try {
       final raw = await store.readRecord(positionKey);
       if (raw != null) saved = jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {
       /* Fall back to the first page. */
     }
+    final cached = await local;
     if (!mounted) return;
+    if (cached?.board != null) {
+      initialSummary = summary?.withPostFallback(cached) ?? cached;
+    }
     Uri? uri;
     if (widget.initialPageUrl != null || widget.initialReplyId != null) {
       saved = null;
@@ -541,6 +565,13 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       },
     );
     if (!mounted) return;
+    if (widget.fromFavorites &&
+        reader.error is MissingForumThread &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        context.canPop()) {
+      context.pop(FavoritePostResult.unavailable);
+      return;
+    }
     if (previewAnchor != null && reader.item != null) {
       await _restoreAnchor(previewAnchor!.$1, previewAnchor!.$2);
       _finishRestoration();
@@ -599,8 +630,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   void _changed() {
     _updateFirstFloorAction();
-    final item = reader.item;
-    if (item != null && !visited) {
+    final item = reader.item?.withPostFallback(initialSummary);
+    if (item != null && !visited && !reader.loading) {
       visited = true;
       final scope = ProviderScope.containerOf(context, listen: false);
       unawaited(
@@ -614,7 +645,6 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
             .visit(widget.id, 'post', summary: item)
             .then((_) {
               scope.invalidate(browsingProvider('post'));
-              scope.invalidate(catalogSummaryProvider(widget.id));
             })
             .catchError((Object _) {}),
       );
@@ -1146,7 +1176,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     final index = images.indexOf(selected);
     if (index < 0) return;
     Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
+      ImagePreviewRoute(
         builder: (_) => ForumImageGallery(
           images: images,
           referer: floor.pageUri!.toString(),
@@ -1181,346 +1211,354 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     listenable: reader,
     builder: (context, _) {
       final item = reader.item;
-      if (item == null) {
-        return ReadFailureBoundary(
-          error: reader.loading ? null : reader.error,
-          onLogin: () => context.push('/me/login'),
-          child: PullRefresh(
-            onRefresh: _start,
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: reader.loading
-                        ? const ListProgress()
+      final colors = context.theme.colors;
+      final actions = <Widget>[
+        if (item != null)
+          TextButton(
+            onPressed: switching || restoring || returningToFirst || _prepending
+                ? null
+                : toggleAuthor,
+            style: TextButton.styleFrom(
+              foregroundColor: colors.primary,
+              minimumSize: const Size(64, 48),
+            ),
+            child: Text(
+              onlyAuthor ? '看全部' : '看楼主',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+          ),
+        PostMagnetButton(onPressed: showMagnets),
+        ...?widget.paneActions,
+      ];
+      final label =
+          item?.board?.label ?? initialSummary?.board?.label ?? '帖子详情';
+      final body = _body(item);
+      if (widget.paneActions == null) {
+        return Scaffold(
+          resizeToAvoidBottomInset: false,
+          appBar: AppBar(
+            title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            actions: [...actions, const SizedBox(width: 8)],
+          ),
+          body: body,
+        );
+      }
+      return Column(
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 20),
+              Expanded(
+                child: widget.showBoard
+                    ? Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)
+                    : const SizedBox.shrink(),
+              ),
+              ...actions,
+            ],
+          ),
+          Expanded(child: body),
+        ],
+      );
+    },
+  );
+
+  Widget _body(CatalogItem? item) {
+    if (item == null) {
+      if (!reader.loading && reader.error is MissingForumThread) {
+        return Center(
+          child: StatusView(
+            message: readFailureMessage(reader.error),
+            action: '重试',
+            onAction: _start,
+          ),
+        );
+      }
+      return ReadFailureBoundary(
+        error: reader.loading ? null : reader.error,
+        onLogin: () => context.push('/me/login'),
+        child: PullRefresh(
+          onRefresh: _start,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: reader.loading
+                      ? const ListProgress()
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final rows = _entries(), colors = context.theme.colors;
+    final rowIndexes = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
+    final views = item.postViews ?? initialSummary?.postViews;
+    final content = ColoredBox(
+      color: colors.card,
+      child: Column(
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                PullRefresh(
+                  onRefresh: _refreshCurrent,
+                  child: SizedBox(
+                    key: viewport,
+                    child: CustomScrollView(
+                      key: ValueKey('reader-${widget.id}'),
+                      controller: scroll,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        if (reader.loadingEarlier)
+                          SliverToBoxAdapter(
+                            child: _width(
+                              const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 8,
+                                ),
+                                child: Center(
+                                  child: SizedBox.square(
+                                    dimension: 22,
+                                    child: ListProgress(strokeWidth: 2),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        SliverToBoxAdapter(
+                          child: _width(
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                20,
+                                16,
+                                20,
+                                16,
+                              ),
+                              child: Text(
+                                item.title,
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        SliverList.builder(
+                          itemCount: rows.length,
+                          findChildIndexCallback: (key) =>
+                              key is ValueKey<String>
+                              ? rowIndexes[key.value]
+                              : null,
+                          itemBuilder: (context, i) {
+                            final row = rows[i], floor = row.floor;
+                            final beforeReplies =
+                                i + 1 < rows.length && rows[i + 1].block == -2;
+                            return _width(
+                              Padding(
+                                key: keys.putIfAbsent(row.key, GlobalKey.new),
+                                padding: EdgeInsets.fromLTRB(
+                                  20 +
+                                      switch (row.block) {
+                                        -1 => -ForumCommentLayout.avatarInset,
+                                        -2 =>
+                                          ForumCommentLayout.replyIndent -
+                                              ForumCommentLayout.avatarInset,
+                                        _ =>
+                                          floor.floor == 1
+                                              ? 0.0
+                                              : ForumCommentLayout.contentInset,
+                                      },
+                                  0,
+                                  20,
+                                  row.block == -2 ||
+                                          row.block == -4 ||
+                                          (row.block == -1 &&
+                                              _timeInHeader(floor)) ||
+                                          beforeReplies
+                                      ? 8
+                                      : floor.floor == 1
+                                      ? 10
+                                      : ForumCommentLayout.textGap,
+                                ),
+                                child: row.block == -1
+                                    ? _floorHeader(row, views)
+                                    : row.block == -4
+                                    ? _timeLabel(floor.time!)
+                                    : row.block == -3
+                                    ? ForumSignature(
+                                        key: ValueKey('signature-${floor.id}'),
+                                        children: [
+                                          for (final block in floor.signature)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 6,
+                                              ),
+                                              child: _block(
+                                                block,
+                                                floor,
+                                                signature: true,
+                                              ),
+                                            ),
+                                        ],
+                                      )
+                                    : row.block == -2
+                                    ? _comments(floor)
+                                    : row.quote.isNotEmpty
+                                    ? _quote(row)
+                                    : _block(row.content!, floor),
+                              ),
+                              key: ValueKey(row.key),
+                            );
+                          },
+                        ),
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding:
+                                !reader.loading &&
+                                    reader.error == null &&
+                                    reader.next == null
+                                ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
+                                : const EdgeInsets.all(20),
+                            child: Center(
+                              child: reader.loading && !reader.loadingEarlier
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: ListProgress(strokeWidth: 2),
+                                    )
+                                  : reader.error != null &&
+                                        !reader.failedEarlier
+                                  ? const SizedBox.shrink()
+                                  : reader.next != null
+                                  ? TextButton(
+                                      onPressed: reader.more,
+                                      child: const Text('加载更多回复'),
+                                    )
+                                  : Text(
+                                      reader.previous == null
+                                          ? '回复已全部加载'
+                                          : '已到最后一页',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colors.mutedForeground,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: ValueListenableBuilder(
+                    valueListenable: showFirstFloor,
+                    builder: (context, show, _) =>
+                        (show || returningToFirst) &&
+                            MediaQuery.viewInsetsOf(context).bottom == 0
+                        ? ScrollToTopButton(
+                            tooltip: returningToFirst ? '正在读取首楼' : '回到首楼',
+                            loading: returningToFirst,
+                            onPressed: switching ? null : _returnToFirstFloor,
+                          )
                         : const SizedBox.shrink(),
                   ),
                 ),
               ],
             ),
           ),
-        );
-      }
-      final rows = _entries(), colors = context.theme.colors;
-      final rowIndexes = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
-      final views =
-          (item.tags.isNotEmpty
-                  ? item.tags
-                  : initialSummary?.tags ?? <String>[])
-              .where((tag) => tag.startsWith('浏览 '))
-              .firstOrNull;
-      final content = ColoredBox(
-        color: colors.card,
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  PullRefresh(
-                    onRefresh: _refreshCurrent,
-                    child: SizedBox(
-                      key: viewport,
-                      child: CustomScrollView(
-                        key: ValueKey('reader-${widget.id}'),
-                        controller: scroll,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          if (reader.loadingEarlier)
-                            SliverToBoxAdapter(
-                              child: _width(
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 20,
-                                    vertical: 8,
-                                  ),
-                                  child: Center(
-                                    child: SizedBox.square(
-                                      dimension: 22,
-                                      child: ListProgress(strokeWidth: 2),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          SliverToBoxAdapter(
-                            child: _width(
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  20,
-                                  16,
-                                  20,
-                                  8,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.baseline,
-                                      textBaseline: TextBaseline.alphabetic,
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            item.title,
-                                            style: const TextStyle(
-                                              fontSize: 22,
-                                              fontWeight: FontWeight.w600,
-                                              height: 1.4,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        TextButton(
-                                          onPressed: switching || restoring
-                                              ? null
-                                              : toggleAuthor,
-                                          style: TextButton.styleFrom(
-                                            foregroundColor: colors.primary,
-                                            minimumSize: const Size(64, 48),
-                                          ),
-                                          child: Text(
-                                            onlyAuthor ? '看全部' : '看楼主',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Wrap(
-                                      spacing: 12,
-                                      runSpacing: 4,
-                                      children: [
-                                        if (item.board != null)
-                                          Text(
-                                            item.board!.label,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: colors.mutedForeground,
-                                            ),
-                                          ),
-                                        if (views != null)
-                                          Text(
-                                            views,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: colors.mutedForeground,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          SliverList.builder(
-                            itemCount: rows.length,
-                            findChildIndexCallback: (key) =>
-                                key is ValueKey<String>
-                                ? rowIndexes[key.value]
-                                : null,
-                            itemBuilder: (context, i) {
-                              final row = rows[i], floor = row.floor;
-                              final beforeReplies =
-                                  i + 1 < rows.length &&
-                                  rows[i + 1].block == -2;
-                              return _width(
-                                Padding(
-                                  key: keys.putIfAbsent(row.key, GlobalKey.new),
-                                  padding: EdgeInsets.fromLTRB(
-                                    20 +
-                                        (row.block != -1 &&
-                                                (floor.floor != 1 ||
-                                                    row.block == -2)
-                                            ? ForumCommentLayout.contentInset
-                                            : 0),
-                                    0,
-                                    20,
-                                    row.block == -2 ||
-                                            row.block == -4 ||
-                                            (row.block == -1 &&
-                                                _timeInHeader(floor)) ||
-                                            beforeReplies
-                                        ? 8
-                                        : floor.floor == 1
-                                        ? 10
-                                        : ForumCommentLayout.textGap,
-                                  ),
-                                  child: row.block == -1
-                                      ? _floorHeader(row)
-                                      : row.block == -4
-                                      ? _timeLabel(floor.time!)
-                                      : row.block == -3
-                                      ? ForumSignature(
-                                          key: ValueKey(
-                                            'signature-${floor.id}',
-                                          ),
-                                          children: [
-                                            for (final block in floor.signature)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                  bottom: 6,
-                                                ),
-                                                child: _block(
-                                                  block,
-                                                  floor,
-                                                  signature: true,
-                                                ),
-                                              ),
-                                          ],
-                                        )
-                                      : row.block == -2
-                                      ? _comments(floor)
-                                      : row.quote.isNotEmpty
-                                      ? _quote(row)
-                                      : _block(row.content!, floor),
-                                ),
-                                key: ValueKey(row.key),
-                              );
-                            },
-                          ),
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding:
-                                  !reader.loading &&
-                                      reader.error == null &&
-                                      reader.next == null
-                                  ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
-                                  : const EdgeInsets.all(20),
-                              child: Center(
-                                child: reader.loading && !reader.loadingEarlier
-                                    ? const SizedBox(
-                                        width: 22,
-                                        height: 22,
-                                        child: ListProgress(strokeWidth: 2),
-                                      )
-                                    : reader.error != null &&
-                                          !reader.failedEarlier
-                                    ? const SizedBox.shrink()
-                                    : reader.next != null
-                                    ? TextButton(
-                                        onPressed: reader.more,
-                                        child: const Text('加载更多回复'),
-                                      )
-                                    : Text(
-                                        reader.previous == null
-                                            ? '回复已全部加载'
-                                            : '已到最后一页',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: colors.mutedForeground,
-                                        ),
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ],
+          ForumReadingBar(
+            postId: widget.id,
+            composing: composing,
+            onReply: returningToFirst || switching
+                ? null
+                : () => _compose(ForumWriteKind.reply),
+          ),
+        ],
+      ),
+    );
+    return ReadFailureBoundary(
+      error: reader.loading ? null : reader.error,
+      message: reader.failedEarlier
+          ? '前文加载失败，再次向前翻阅重试'
+          : readFailureMessage(reader.error, pagination: true),
+      onLogin: () => context.push('/me/login'),
+      child: ReadRetryScroll(
+        failedPage: reader.error != null,
+        towardStart: reader.failedEarlier,
+        loading: reader.loading,
+        onRetry: reader.failedEarlier ? loadEarlier : () => reader.retry(),
+        child: NotificationListener<ScrollStartNotification>(
+          onNotification: (notification) {
+            if (notification.metrics.axis == Axis.vertical &&
+                notification.dragDetails != null &&
+                !restoring) {
+              _positionTrusted = true;
+              _userScrollEpoch++;
+            }
+            return false;
+          },
+          child: ColoredBox(
+            color: colors.card,
+            child: SelectionArea(
+              key: selectionKey,
+              focusNode: selectionFocus,
+              contextMenuBuilder: _selectionMenu,
+              child: SelectionContainer(
+                delegate: selectionDelegate,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Offstage(
+                        offstage:
+                            restoring &&
+                            (!_hasPresentedContent || _heldFrame != null),
+                        child: RepaintBoundary(
+                          key: _contentBoundary,
+                          child: content,
+                        ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    right: 16,
-                    bottom: 16,
-                    child: ValueListenableBuilder(
-                      valueListenable: showFirstFloor,
-                      builder: (context, show, _) =>
-                          (show || returningToFirst) &&
-                              MediaQuery.viewInsetsOf(context).bottom == 0
-                          ? ScrollToTopButton(
-                              tooltip: returningToFirst ? '正在读取首楼' : '回到首楼',
-                              loading: returningToFirst,
-                              onPressed: switching ? null : _returnToFirstFloor,
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            ForumReadingBar(
-              postId: widget.id,
-              composing: composing,
-              onReply: returningToFirst || switching
-                  ? null
-                  : () => _compose(ForumWriteKind.reply),
-            ),
-          ],
-        ),
-      );
-      return ReadFailureBoundary(
-        error: reader.loading ? null : reader.error,
-        message: reader.failedEarlier
-            ? '前文加载失败，再次向前翻阅重试'
-            : readFailureMessage(reader.error, pagination: true),
-        onLogin: () => context.push('/me/login'),
-        child: ReadRetryScroll(
-          failedPage: reader.error != null,
-          towardStart: reader.failedEarlier,
-          loading: reader.loading,
-          onRetry: reader.failedEarlier ? loadEarlier : () => reader.retry(),
-          child: NotificationListener<ScrollStartNotification>(
-            onNotification: (notification) {
-              if (notification.metrics.axis == Axis.vertical &&
-                  notification.dragDetails != null &&
-                  !restoring) {
-                _positionTrusted = true;
-                _userScrollEpoch++;
-              }
-              return false;
-            },
-            child: ColoredBox(
-              color: colors.card,
-              child: SelectionArea(
-                key: selectionKey,
-                focusNode: selectionFocus,
-                contextMenuBuilder: _selectionMenu,
-                child: SelectionContainer(
-                  delegate: selectionDelegate,
-                  child: Stack(
-                    children: [
+                    if (_heldFrame case final frame?)
                       Positioned.fill(
-                        child: Offstage(
-                          offstage:
-                              restoring &&
-                              (!_hasPresentedContent || _heldFrame != null),
-                          child: RepaintBoundary(
-                            key: _contentBoundary,
-                            child: content,
+                        child: ExcludeSemantics(
+                          child: RawImage(
+                            key: const ValueKey('reader-held-frame'),
+                            image: frame,
+                            fit: BoxFit.fill,
                           ),
                         ),
                       ),
-                      if (_heldFrame case final frame?)
-                        Positioned.fill(
-                          child: ExcludeSemantics(
-                            child: RawImage(
-                              key: const ValueKey('reader-held-frame'),
-                              image: frame,
-                              fit: BoxFit.fill,
-                            ),
+                    if (restoring && !_hasPresentedContent)
+                      const Center(
+                        child: SizedBox.square(
+                          dimension: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            semanticsLabel: '正在恢复阅读位置',
                           ),
                         ),
-                      if (restoring && !_hasPresentedContent)
-                        const Center(
-                          child: SizedBox.square(
-                            dimension: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              semanticsLabel: '正在恢复阅读位置',
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
             ),
           ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
+
   Widget _width(Widget child, {Key? key}) => Center(
     key: key,
     child: ConstrainedBox(

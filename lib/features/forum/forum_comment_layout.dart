@@ -18,7 +18,10 @@ class ForumCommentLayout extends StatelessWidget {
     this.isOriginalPoster = false,
   });
 
-  static const contentInset = 52.0;
+  // Keep the 48 dp hit box in the gutter. Align the visible circle with copy.
+  static const avatarInset = (48.0 - 32) / 2;
+  static const replyIndent = 32.0;
+  static const contentInset = 32.0 + 10;
   static const textGap = 4.0;
   final String author, referer;
   final String? avatarUrl;
@@ -46,7 +49,7 @@ class ForumCommentLayout extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(width: 4),
+      const SizedBox(width: contentInset + avatarInset - 48),
       Expanded(
         child: GestureDetector(
           onLongPressStart: onLongPress == null

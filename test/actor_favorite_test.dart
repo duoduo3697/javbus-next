@@ -52,10 +52,17 @@ class PendingFavorites extends MemoryStore {
     bool value, {
     String owner = 'javbus:guest',
     CatalogItem? summary,
+    String? postFavoriteId,
   }) async {
     writes++;
     await pending?.future;
-    return super.setFavorite(id, value, owner: owner, summary: summary);
+    return super.setFavorite(
+      id,
+      value,
+      owner: owner,
+      summary: summary,
+      postFavoriteId: postFavoriteId,
+    );
   }
 }
 

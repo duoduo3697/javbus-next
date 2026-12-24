@@ -46,6 +46,8 @@ class FeedController extends ChangeNotifier {
   }
 
   Future<void> refresh() => _load(0, refresh: true);
+  Future<void> refreshWith(Future<ContentPage?> Function(MovieRange) first) =>
+      _load(0, refresh: true, first: first);
   Future<void> restore() => _load(0, refresh: true, preview: true);
   Future<void> loadMore() async {
     if (loading || nextPage == null || error != null) return;
@@ -57,6 +59,7 @@ class FeedController extends ChangeNotifier {
     bool refresh = false,
     Uri? pageUrl,
     bool preview = false,
+    Future<ContentPage?> Function(MovieRange)? first,
     List<CatalogItem>? baseItems,
   }) async {
     if (_disposed || (loading && !refresh)) return;
@@ -84,7 +87,10 @@ class FeedController extends ChangeNotifier {
           notifyListeners();
         }
       }
-      final result = await repository.fetch(query, page, pageUrl: pageUrl);
+      final embedded = first == null ? null : await first(query.movieRange);
+      if (_disposed || generation != _generation) return;
+      final result =
+          embedded ?? await repository.fetch(query, page, pageUrl: pageUrl);
       if (_disposed || generation != _generation) return;
       items = <String, CatalogItem>{
         if (!refresh)

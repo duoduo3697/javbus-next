@@ -16,6 +16,28 @@ void main() {
     if (await root.exists()) await root.delete(recursive: true);
   });
 
+  test(
+    'batched writes respect read barriers and discard stale image saves',
+    () async {
+      final writes = [
+        for (var i = 0; i < 64; i++) cache.write('same', [i]),
+      ];
+      final first = cache.read('same');
+      final replacement = cache.write('same', [100]);
+      await Future.wait([...writes, replacement]);
+      expect(await first, [63]);
+      expect(await cache.read('same'), [100]);
+      await cache.load(
+        'preview',
+        () async => Uint8List.fromList([2]),
+        waitForDisk: false,
+      );
+      await cache.clear();
+      expect(await cache.read('preview'), isNull);
+      expect(await cache.read('same'), isNull);
+    },
+  );
+
   test('persistent LRU touches reads and accounts for index bytes', () async {
     await cache.write('a', List.filled(1000, 1));
     await cache.write('b', List.filled(1000, 2));

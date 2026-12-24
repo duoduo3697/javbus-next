@@ -1,8 +1,10 @@
 import 'package:html/dom.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/local_store.dart';
 import '../auth/auth_repository.dart';
 import '../library/javbus_client.dart';
+import 'forum_time.dart';
 import 'javbus_forum_parser.dart';
 import 'javbus_forum_write_repository.dart';
 
@@ -17,6 +19,17 @@ class ForumFavoritePage {
   const ForumFavoritePage(this.items, this.next);
   final List<ForumFavorite> items;
   final Uri? next;
+
+  ForumFavorite? match(String id) {
+    final hits = items.where((r) => r.item.id == id);
+    final row = hits.firstOrNull;
+    if (row == null) return null;
+    if (hits.length != 1 ||
+        items.where((r) => r.favid == row.favid).length != 1) {
+      throw const CatalogFailure('站内存在重复收藏条目，请先在网站核对');
+    }
+    return row;
+  }
 }
 
 abstract final class ForumFavoritesParser {
@@ -57,6 +70,7 @@ abstract final class ForumFavoritesParser {
           };
     return JavbusClient.isSiteUri(u) &&
         p.keys.every(allowed.contains) &&
+        u.queryParametersAll.values.every((values) => values.length == 1) &&
         u.path == '/forum/home.php' &&
         p['mod'] == 'spacecp' &&
         p['ac'] == 'favorite' &&
@@ -232,7 +246,7 @@ abstract final class ForumFavoritesParser {
       if (allowed.contains(name)) {
         fields[name] = input.attributes['value'] ?? '';
       }
-      if (name == 'id' && input.attributes['value'] != tid ||
+      if ((name == 'id' || name == 'tid') && input.attributes['value'] != tid ||
           name == 'favid' && input.attributes['value'] != favid) {
         throw const CatalogFailure('收藏表单标识不一致');
       }
@@ -250,26 +264,28 @@ abstract final class ForumFavoritesParser {
 }
 
 class ForumFavorites {
-  const ForumFavorites(this.auth);
+  const ForumFavorites(this.auth, {this.store});
+  final LocalStore? store;
   final AuthRepository auth;
   static Uri get entry =>
       Uri.parse('$javbusOrigin/forum/home.php?mod=space&do=favorite&view=me');
 
-  Stream<ForumFavorite> _read(int ticket) async* {
-    final uid = auth.user!.uid;
+  Stream<ForumFavorite> _read(
+    int ticket, {
+    Map<Uri, ForumFavoritePage> checked = const {},
+  }) async* {
     Uri? next = entry;
     final visited = <Uri>{};
     final ids = <String>{};
+    final favorites = <String>{};
     while (next != null) {
       auth.check(ticket);
       if (!visited.add(next) || visited.length > 1000) {
         throw const CatalogFailure('收藏分页异常，已有缓存已保留');
       }
-      final response = await auth.client.get(next);
-      auth.check(ticket);
-      final page = ForumFavoritesParser.listing(response, uid);
+      final page = checked[next] ?? await _page(next, ticket);
       for (final row in page.items) {
-        if (!ids.add(row.item.id)) {
+        if (!ids.add(row.item.id) || !favorites.add(row.favid)) {
           throw const CatalogFailure('站内存在重复收藏条目，请先在网站核对');
         }
         yield row;
@@ -278,17 +294,132 @@ class ForumFavorites {
     }
   }
 
-  Future<List<CatalogItem>> fetch() async {
-    await auth.requireSession(fresh: true);
+  Future<List<ForumFavorite>> fetch() async {
+    await auth.requireForumSession(fresh: true);
     final ticket = auth.revision;
-    final result = await _read(ticket).map((r) => r.item).toList();
+    final result = await _read(ticket).toList();
     auth.check(ticket);
     return result;
   }
 
+  // Dates predict a page only. Never trust cached row numbers or reuse a
+  // deletion token. The current account's live row must identify the thread.
+  Future<int?> _rank(String id) async {
+    final local = store;
+    if (local == null) return null;
+    final prefix = 'favorite-time/${auth.user!.owner}/';
+    final times = await local.records('${prefix}javbus:post:');
+    final target = ForumTime.parse(times['$prefix$id']);
+    if (target == null) return null;
+    return times.values
+        .where((s) => ForumTime.parse(s)?.isAfter(target) ?? false)
+        .length;
+  }
+
+  Future<ForumFavoritePage> _page(Uri uri, int ticket) async {
+    auth.check(ticket);
+    final response = await auth.client.get(uri);
+    auth.check(ticket);
+    if ((response.uri.queryParameters['page'] ?? '1') !=
+        (uri.queryParameters['page'] ?? '1')) {
+      throw const CatalogFailure('收藏分页不匹配，已有缓存已保留');
+    }
+    return ForumFavoritesParser.listing(response, auth.user!.uid);
+  }
+
   Future<ForumFavorite?> _find(String id, int ticket) async {
-    await for (final row in _read(ticket)) {
+    final first = await _page(entry, ticket);
+    final checked = {entry: first};
+    final hit = first.match(id);
+    final next = first.next;
+    if (hit != null || next == null) return hit;
+    final rank = await _rank(id);
+    auth.check(ticket);
+    if (rank != null && first.items.isNotEmpty) {
+      final estimate = 1 + rank ~/ first.items.length;
+      if (estimate > 2 && estimate <= 1000) {
+        // A new favorite or a board interleaved in the list may shift a page.
+        for (final n in [estimate, estimate + 1, estimate - 1]) {
+          if (n > 1000) continue;
+          final uri = next.replace(
+            queryParameters: {...next.queryParameters, 'page': '$n'},
+          );
+          final page = await _page(uri, ticket);
+          checked[uri] = page;
+          final row = page.match(id);
+          if (row != null) return row;
+        }
+      }
+    }
+    // Only a complete, validated traversal can establish absence.
+    await for (final row in _read(ticket, checked: checked)) {
       if (row.item.id == id) return row;
+    }
+    return null;
+  }
+
+  static bool _missingFavorite(JavbusPage page, String favid) {
+    if (!ForumFavoritesParser.action(page.uri, favid: favid) ||
+        (page.status != 200 && page.status != 404)) {
+      return false;
+    }
+    final doc = JavbusForumWriteParser.document(page);
+    final message = JavbusForumWriteParser.message(doc);
+    return doc.querySelector('form input[name="deletesubmit"]') == null &&
+        message != null &&
+        RegExp(r'^(?:抱歉[，,]\s*)?(?:您)?指定的收藏不存在(?:[。！!，,\s]|$)')
+            .hasMatch(message);
+  }
+
+  Future<({ForumFavorite row, JavbusPage page})?> _deletion(
+    CatalogItem item,
+    int ticket,
+  ) async {
+    final owner = auth.user!.owner;
+    final saved = await store?.readRecord(PostFavoriteId.key(owner, item.id));
+    auth.check(ticket);
+    final favid = PostFavoriteId.decode(owner, item.id, saved);
+    // Only the numeric ID is stored. Always obtain a fresh, single-row form.
+    if (favid != null) {
+      final uri = Uri.parse(
+        '$javbusOrigin/forum/home.php?mod=spacecp&ac=favorite&op=delete&favid=$favid',
+      );
+      final page = await auth.client.get(uri, referer: entry);
+      auth.check(ticket);
+      if (!_missingFavorite(page, favid)) {
+        return (row: ForumFavorite(item, favid, uri), page: page);
+      }
+    }
+    // An external remove + re-add gives the same thread a new favid.
+    final row = await _find(item.id, ticket);
+    if (row == null) return null;
+    final page = await auth.client.get(row.deleteUri, referer: entry);
+    auth.check(ticket);
+    return (row: row, page: page);
+  }
+
+  Future<bool> _removed(ForumFavorite row, int ticket) async {
+    final page = await auth.client.get(row.deleteUri, referer: entry);
+    auth.check(ticket);
+    if (_missingFavorite(page, row.favid)) return true;
+    ForumFavoritesParser.form(page, favid: row.favid);
+    return false;
+  }
+
+  // A new favorite normally appears on page one. Use that read as the
+  // acknowledgement and ID source, without replacing the rest of the list.
+  Future<String?> _addedId(String id, int ticket) async {
+    try {
+      final first = await _page(entry, ticket);
+      return first.match(id)?.favid;
+    } on CatalogAccessFailure {
+      rethrow;
+    } on CatalogFailure catch (e) {
+      auth.check(ticket);
+      if (e.kind == CatalogFailureKind.rateLimited ||
+          e.kind == CatalogFailureKind.verification) {
+        rethrow;
+      }
     }
     return null;
   }
@@ -332,30 +463,32 @@ class ForumFavorites {
   }
 
   Future<bool> status(CatalogItem item) async {
-    await auth.requireSession();
+    await auth.requireForumSession();
     final ticket = auth.revision;
     return (await _inspect(item.id, ticket)).selected;
   }
 
-  Future<void> set(CatalogItem item, bool selected) async {
+  Future<String?> set(CatalogItem item, bool selected) async {
     final tid = JavbusForumParser.tid(JavbusForumParser.threadUri(item.id));
-    await auth.requireSession(fresh: true);
     final ticket = auth.revision;
+    await auth.requireForumSession(fresh: true);
+    auth.check(ticket);
     JavbusPage page;
     ForumFavorite? before;
     if (selected) {
       final inspected = await _inspect(item.id, ticket);
-      if (inspected.selected) return;
+      if (inspected.selected) return null;
       page = inspected.page;
     } else {
-      before = await _find(item.id, ticket);
-      if (before == null) return;
-      page = await auth.client.get(before.deleteUri, referer: entry);
-      auth.check(ticket);
+      final deletion = await _deletion(item, ticket);
+      if (deletion == null) return null;
+      before = deletion.row;
+      page = deletion.page;
     }
+    auth.check(ticket);
     final form = ForumFavoritesParser.form(
       page,
-      tid: selected ? tid : null,
+      tid: tid,
       favid: selected ? null : before!.favid,
     );
     Object? failure;
@@ -374,8 +507,20 @@ class ForumFavorites {
     }
     auth.check(ticket);
     // A lost acknowledgement is resolved by reads; a POST is never replayed.
-    final actual = await _inspect(item.id, ticket);
-    if (actual.selected != selected) {
+    bool confirmed;
+    try {
+      if (selected) {
+        final id = await _addedId(item.id, ticket);
+        if (id != null) return id;
+      }
+      confirmed = selected
+          ? (await _inspect(item.id, ticket)).selected
+          : await _removed(before!, ticket);
+    } on CatalogFailure {
+      auth.check(ticket);
+      throw const CatalogFailure('站内收藏操作未确认，请下拉同步帖子收藏');
+    }
+    if (!confirmed) {
       throw CatalogFailure(
         failure is CatalogFailure
             ? failure.message
@@ -384,5 +529,6 @@ class ForumFavorites {
             : '站内收藏操作未确认，已有状态已保留，请稍后重试',
       );
     }
+    return null;
   }
 }

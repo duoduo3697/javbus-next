@@ -17,7 +17,6 @@ import '../profile/profile_repository.dart';
 import 'forum_filter_sheet.dart';
 import 'forum_panes.dart';
 import 'forum_preferences.dart';
-import 'post_magnet_sheet.dart';
 import 'post_reader.dart';
 
 class ForumPage extends ConsumerStatefulWidget {
@@ -217,6 +216,7 @@ class ForumBoardView extends ConsumerStatefulWidget {
 class _ForumBoardViewState extends ConsumerState<ForumBoardView>
     with AutomaticKeepAliveClientMixin {
   bool expanding = false;
+  CatalogItem? selectedSummary;
   GlobalKey<PostReaderState> readerKey = GlobalKey<PostReaderState>();
   @override
   bool get wantKeepAlive => true;
@@ -260,59 +260,49 @@ class _ForumBoardViewState extends ConsumerState<ForumBoardView>
                   if (selected != item.id) {
                     readerKey = GlobalKey<PostReaderState>();
                   }
+                  selectedSummary = item;
                   select(item.id);
                 });
               } else {
-                context.push('/post/${item.id}');
+                context.push('/post/${item.id}', extra: item);
               }
             },
           ),
         );
-        Widget detail() => Column(
-          children: [
-            Row(
-              children: [
-                const SizedBox(width: 20),
-                const Expanded(child: Text('帖子详情')),
-                PostMagnetButton(
-                  onPressed: () => readerKey.currentState?.showMagnets(),
-                ),
-                if (split)
-                  IconButton(
-                    tooltip: '展开详情',
-                    icon: const Icon(
-                      FLucideIcons.maximize2,
-                      semanticLabel: '展开详情',
-                    ),
-                    onPressed: expanding
-                        ? null
-                        : () async {
-                            final id = selected;
-                            setState(() => expanding = true);
-                            try {
-                              await readerKey.currentState
-                                  ?.saveReadingPosition();
-                              if (context.mounted &&
-                                  ref.read(
-                                        forumSelectionProvider(widget.board),
-                                      ) ==
-                                      id) {
-                                await context.push('/post/$id');
-                              }
-                            } finally {
-                              if (mounted) setState(() => expanding = false);
-                            }
-                          },
-                  ),
-                IconButton(
-                  tooltip: '关闭详情',
-                  onPressed: () => select(null),
-                  icon: const Icon(FLucideIcons.x, semanticLabel: '关闭详情'),
-                ),
-              ],
-            ),
-            Expanded(
-              child: PostReader(key: readerKey, id: selected!),
+        Widget detail() => PostReader(
+          key: readerKey,
+          id: selected!,
+          summary: selectedSummary,
+          showBoard: !split,
+          paneActions: [
+            if (split)
+              IconButton(
+                tooltip: '展开详情',
+                icon: const Icon(FLucideIcons.maximize2, semanticLabel: '展开详情'),
+                onPressed: expanding
+                    ? null
+                    : () async {
+                        final id = selected;
+                        setState(() => expanding = true);
+                        try {
+                          await readerKey.currentState?.saveReadingPosition();
+                          if (context.mounted &&
+                              ref.read(forumSelectionProvider(widget.board)) ==
+                                  id) {
+                            await context.push(
+                              '/post/$id',
+                              extra: selectedSummary,
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => expanding = false);
+                        }
+                      },
+              ),
+            IconButton(
+              tooltip: '关闭详情',
+              onPressed: () => select(null),
+              icon: const Icon(FLucideIcons.x, semanticLabel: '关闭详情'),
             ),
           ],
         );

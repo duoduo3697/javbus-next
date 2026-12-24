@@ -335,6 +335,9 @@ void main() {
       Cookie.fromSetCookieValue('bus_auth=; Max-Age=0; Path=/; Secure'),
     ]);
     final previousPosts = site.calls.where((r) => r.method == 'POST').length;
+    final before = site.calls.length;
+    await auth.requireForumSession();
+    expect(site.calls.length, before);
     await auth.requireSession();
     expect(
       (await auth.client.cookies.loadForRequest(Uri.parse('$javbusOrigin/')))
@@ -619,7 +622,18 @@ void main() {
     final remote = SiteFavorites(auth, repo);
     final actor = (await repo.load('javbus:actress:alpha'))!;
     expect(await remote.status(actor), isFalse);
+    final before = site.calls.toSet();
     await remote.set(actor, true);
+    final requests = site.calls
+        .where((r) => !before.contains(r))
+        .map((r) => r.uri.path);
+    expect(requests.where((path) => path.startsWith('/search/')), isEmpty);
+    expect(requests.where((path) => path == '/DEMO-002'), isEmpty);
+    expect(
+      requests.where((path) => path == '/DEMO-001'),
+      hasLength(2),
+      reason: 'fresh control plus readback',
+    );
     expect(site.actress, isTrue);
     expect(site.posts, 1);
     expect(

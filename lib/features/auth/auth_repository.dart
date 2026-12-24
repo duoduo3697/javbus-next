@@ -235,11 +235,18 @@ class AuthRepository extends ChangeNotifier {
     });
   }
 
-  Future<void> requireSession({bool fresh = false}) async {
+  Future<void> requireForumSession({bool fresh = false}) async {
+    final ticket = revision;
     if (user == null) throw const CatalogFailure('请先登录网站账号');
     if (!verified || fresh) await verify();
     if (!verified) throw const CatalogFailure('请重新登录后操作');
+    check(ticket);
+  }
+
+  Future<void> requireSession({bool fresh = false}) async {
     final ticket = revision;
+    await requireForumSession(fresh: fresh);
+    check(ticket);
     await _catalogSession(client);
     check(ticket);
     if (status == '论坛已登录，影片库会话待恢复') {

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/bounded_reads.dart';
 import '../../shared/state/app_state.dart';
 import 'javdb_models.dart';
 import 'supplement_catalog.dart';
@@ -83,6 +84,27 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
       ? _serialize(_refresh)
       : Future.value();
 
+  Future<void> setWanted(CatalogItem item, bool selected) =>
+      _serialize(() async {
+        final repo = ref.read(catalogProvider);
+        if (repo is! SupplementCatalog || kind != ContentKind.movie) {
+          throw const CatalogFailure('当前内容暂不可用');
+        }
+        final owner = repo.owner, revision = repo.session.revision;
+        await repo.setWanted(item, selected);
+        if (!ref.mounted ||
+            !repo.session.available ||
+            repo.owner != owner ||
+            repo.session.revision != revision) {
+          return;
+        }
+        state = AsyncData([
+          if (selected) item,
+          for (final previous in state.requireValue)
+            if (previous.id != item.id) previous,
+        ]);
+      });
+
   Future<void> setActor(CatalogItem item, bool selected) =>
       _serialize(() async {
         if (kind != ContentKind.actress) {
@@ -115,25 +137,26 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
     final owner = session!.owner!, revision = session.revision;
     final items = <CatalogItem>[], seen = <String>{};
     final repository = ref.read(catalogProvider);
-    final cached = {
-      for (final item in await repository.summaries(
-        await ref.read(localStoreProvider).favorites(owner: owner),
-      ))
-        item.id: item,
-    };
-    for (var page = 1; page <= 100; page++) {
-      final rows = await session.read(
-        (api) => kind == ContentKind.actress
-            ? api.collected(JavdbEntity.actor, page: page)
-            : api.reviewMovies(JavdbWatchStatus.wantWatch, page: page),
-      );
+    void check() {
       if (!ref.mounted ||
           !session.available ||
           owner != session.owner ||
           revision != session.revision) {
         throw const CatalogAccessFailure('账号状态已变化');
       }
+    }
+
+    for (var page = 1; page <= 100; page++) {
+      final rows = await session.read(
+        (api) => kind == ContentKind.actress
+            ? api.collected(JavdbEntity.actor, page: page)
+            : api.reviewMovies(JavdbWatchStatus.wantWatch, page: page),
+      );
+      check();
       if (rows.isEmpty) {
+        if (kind == ContentKind.actress && repository is SupplementCatalog) {
+          repository.invalidateActorStatus();
+        }
         await ref
             .read(localStoreProvider)
             .replaceFavorites(kind, items, owner: owner);
@@ -153,37 +176,60 @@ class SupplementSaved extends AsyncNotifier<List<CatalogItem>> {
         }
         return;
       }
-      var added = false;
+      final entries = <CatalogItem>[];
+      final movies = <String, Map<String, dynamic>>{};
       for (final row in rows) {
         final id = row['id'];
         if (id is! String || id.isEmpty) throw const CatalogFailure('收藏列表格式异常');
         if (!seen.add(id)) continue;
-        added = true;
         if (kind == ContentKind.actress) {
-          items.add(SupplementCatalog.actor(row, zone: 0));
-          continue;
+          entries.add(SupplementCatalog.actor(row, zone: 0));
+        } else {
+          final item = SupplementCatalog.movie(row, fc2Only: false);
+          entries.add(item);
+          if (item.movieSource == null) movies[item.id] = row;
         }
-        var item = SupplementCatalog.movie(row, fc2Only: false);
-        if (item.movieSource == null) {
-          final source = cached[item.id]?.movieSource;
-          if (source != null) {
-            item = SupplementCatalog.movie(
+      }
+      if (entries.isEmpty) break;
+      if (movies.isEmpty) {
+        items.addAll(entries);
+        continue;
+      }
+      // Look up only missing IDs, including summaries from browsing history.
+      final cached = {
+        for (final item in await repository.summaries(movies.keys))
+          item.id: item,
+      };
+      check();
+      items.addAll(
+        await boundedReads(entries, (item) async {
+          check();
+          final row = movies[item.id];
+          if (row == null) return item;
+          final known = cached[item.id];
+          if (known?.movieCode == item.movieCode &&
+              known?.movieSource != null &&
+              known!.movieSource != MovieSource.fc2) {
+            return SupplementCatalog.movie(
               row,
               fc2Only: false,
-              zoneHint: source == MovieSource.anime ? 4 : 0,
+              zoneHint: known.movieSource == MovieSource.anime ? 4 : 0,
             );
-          } else {
-            // Only manual sync resolves missing classifications; never prefetch cards.
-            final detail = await session.read((api) => api.movie(id));
-            item = SupplementCatalog.movie(detail, fc2Only: false);
-            if (item.id != 'javdb:movie:$id' || item.movieSource == null) {
-              throw const CatalogFailure('收藏分类未确认，已有内容已保留');
-            }
           }
-        }
-        items.add(item);
-      }
-      if (!added) break;
+          final id = row['id'] as String;
+          final detail = repository is SupplementCatalog
+              ? await repository.classifyMovie(id)
+              : await session.read((api) => api.movie(id));
+          check();
+          final resolved = SupplementCatalog.movie(detail, fc2Only: false);
+          if (resolved.id != item.id ||
+              resolved.movieCode != item.movieCode ||
+              resolved.movieSource == null) {
+            throw const CatalogFailure('收藏分类未确认，已有内容已保留');
+          }
+          return resolved;
+        }),
+      );
     }
     throw const CatalogFailure('收藏同步未完成，已有内容已保留');
   }

@@ -109,7 +109,7 @@ extension _Pictures on _LocalMediaPageState {
               return;
             }
             await Navigator.of(context, rootNavigator: true).push(
-              MaterialPageRoute(
+              ImagePreviewRoute(
                 builder: (_) => ZoomGallery(
                   initialIndex: index,
                   count: visible.length,

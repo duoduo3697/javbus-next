@@ -36,6 +36,7 @@ class SitePostForm {
     this.body = '',
     this.category,
     this.draftId,
+    this.draftPage,
     this.canSave = false,
     this.canDelete = false,
     this.captchaScript,
@@ -48,6 +49,7 @@ class SitePostForm {
   final Map<String, String> fields, categories;
   final String title, body;
   final String? category, draftId;
+  final int? draftPage;
   final bool canSave, canDelete;
   final Uri? captchaScript, upload;
   bool used = false;
@@ -60,6 +62,7 @@ abstract final class SitePostParser {
     int revision,
     ForumBoard board, {
     String? draftId,
+    int? draftPage,
     String? pid,
   }) {
     final d = JavbusForumWriteParser.document(p),
@@ -159,6 +162,7 @@ abstract final class SitePostParser {
                   f.querySelector('select[name="typeid"] option'))
               ?.attributes['value'],
       draftId: draftId,
+      draftPage: draftPage,
       canSave:
           f.querySelector('[name="save"]') != null &&
               scripts.contains('save') ||
@@ -190,15 +194,37 @@ class SitePostRepository {
     );
   }
 
-  Future<MyContentEntry?> ownDraft(String tid) async {
+  Future<MyContentEntry?> ownDraft(String tid, {int? pageHint}) async {
     final repo = JavbusMyContentRepository(account.auth);
+    final ticket = account.auth.revision;
+    Future<MyContentPageData> read(Uri? uri) async {
+      final page = await repo.fetch(MyContentKind.draft, next: uri);
+      account.auth.check(ticket);
+      return page;
+    }
+
+    MyContentEntry? match(MyContentPageData page) =>
+        page.items.where((e) => e.item.id == 'javbus:post:$tid').firstOrNull;
+    MyContentPageData? checked;
+    Uri? hinted;
+    // A page number can shorten the search but never proves ownership.
+    if (pageHint != null && pageHint > 1 && pageHint <= 100) {
+      final first = JavbusMyContentParser.entry(MyContentKind.draft);
+      final uri = first.replace(
+        queryParameters: {...first.queryParameters, 'page': '$pageHint'},
+      );
+      hinted = uri;
+      checked = await read(uri);
+      final hit = match(checked);
+      if (hit != null) return hit;
+    }
     Uri? next;
     final seen = <Uri>{};
     do {
-      final page = await repo.fetch(MyContentKind.draft, next: next);
-      final found = page.items
-          .where((e) => e.item.id == 'javbus:post:$tid')
-          .firstOrNull;
+      final page = next == hinted && checked != null
+          ? checked
+          : await read(next);
+      final found = match(page);
       if (found != null) return found;
       next = page.next;
       if (next != null && !seen.add(next)) {
@@ -209,8 +235,19 @@ class SitePostRepository {
     return null;
   }
 
-  Future<SitePostForm> restore(String tid) async {
-    final e = await ownDraft(tid);
+  Future<SitePostForm> restore(String tid, {int? pageHint}) async {
+    final ticket = account.auth.revision;
+    final e = await ownDraft(tid, pageHint: pageHint);
+    account.auth.check(ticket);
+    return _restoreEntry(tid, e, ticket);
+  }
+
+  Future<SitePostForm> _restoreEntry(
+    String tid,
+    MyContentEntry? e,
+    int ticket,
+  ) async {
+    account.auth.check(ticket);
     if (e?.editUri == null || e?.pid == null) {
       throw const CatalogFailure('未在当前账号站内草稿中找到此条记录');
     }
@@ -218,12 +255,14 @@ class SitePostRepository {
     final board = JavbusForumParser.board(q['fid']) ?? e.item.board;
     if (board == null) throw const CatalogFailure('草稿不属于已接入板块');
     final p = await account.read(e.editUri!);
+    account.auth.check(ticket);
     return SitePostParser.parse(
       p,
       account.auth.user!.owner,
       account.auth.revision,
       board,
       draftId: tid,
+      draftPage: e.draftPage,
       pid: e.pid,
     );
   }
@@ -375,7 +414,8 @@ class SitePostRepository {
     if (f.captchaScript != null && captcha.trim().isEmpty) {
       throw const CatalogFailure('请填写验证码');
     }
-    if (f.draftId != null && await ownDraft(f.draftId!) == null) {
+    if (f.draftId != null &&
+        await ownDraft(f.draftId!, pageHint: f.draftPage) == null) {
       throw const CatalogFailure('草稿已不在当前账号草稿箱，已停止提交');
     }
     final beforeIds = <String>{};
@@ -440,21 +480,25 @@ class SitePostRepository {
           );
         }
       } else if (save) {
-        final list = await JavbusMyContentRepository(account.auth)
-            .fetch(MyContentKind.draft);
-        final entry = list.items
-            .where(
-              (e) =>
-                  e.item.title == title &&
-                  (f.draftId == null
-                      ? !beforeIds.contains(e.item.id)
-                      : e.item.id == 'javbus:post:${f.draftId}'),
-            )
-            .firstOrNull;
+        account.auth.check(f.revision);
+        final entry = f.draftId != null
+            ? await ownDraft(f.draftId!, pageHint: f.draftPage)
+            : (await JavbusMyContentRepository(account.auth)
+                      .fetch(MyContentKind.draft))
+                  .items
+                  .where(
+                    (e) =>
+                        e.item.title == title && !beforeIds.contains(e.item.id),
+                  )
+                  .firstOrNull;
         if (entry == null) {
           throw const SiteMutationFailure('尚未核对到站内草稿，请先刷新草稿箱', uncertain: true);
         }
-        final fresh = await restore(entry.item.id.split(':').last);
+        final fresh = await _restoreEntry(
+          entry.item.id.split(':').last,
+          entry,
+          f.revision,
+        );
         if (fresh.title.trim() != title.trim() ||
             _normal(fresh.body) != _normal(body) ||
             (category != null && fresh.category != category)) {

@@ -12,12 +12,14 @@ class MyContentEntry {
     this.time,
     this.pid,
     this.editUri,
+    this.draftPage,
   });
   final String key;
   final CatalogItem item;
   final String body;
   final String? time, pid;
   final Uri? editUri;
+  final int? draftPage;
 }
 
 class MyContentPageData {

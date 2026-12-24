@@ -115,7 +115,19 @@ void main() {
                   tester.widget<RawImage>(held).image!.width,
                   greaterThan(0),
                 );
-                expect(tester.getSize(held), tester.getSize(reader));
+                // Only the scrolling reader and reply bar are frozen. The
+                // fixed toolbar must remain visible above the held frame.
+                final screen = tester.getRect(reader);
+                final toolbar = tester.getRect(find.byType(AppBar));
+                expect(
+                  tester.getRect(held),
+                  Rect.fromLTRB(
+                    screen.left,
+                    toolbar.bottom,
+                    screen.right,
+                    screen.bottom,
+                  ),
+                );
               } else {
                 expect(find.textContaining('缓存段落'), findsWidgets);
               }

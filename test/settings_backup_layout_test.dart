@@ -32,6 +32,17 @@ void main() {
     dismissAppFeedback();
     await root.delete(recursive: true);
   });
+  Future<void> finishFileIO(WidgetTester tester, bool Function() done) async {
+    // File-system futures need the real event loop between widget frames.
+    for (var i = 0; i < 100 && !done(); i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+    expect(done(), isTrue);
+  }
+
   Future<void> mount(
     WidgetTester tester,
     Size size, {
@@ -39,6 +50,7 @@ void main() {
     double scale = 1,
     String route = '/me/settings',
     MemoryBackupStore? store,
+    bool readFiles = false,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -63,9 +75,81 @@ void main() {
         child: JNextApp(initialLocation: route),
       ),
     );
+    if (readFiles) {
+      await finishFileIO(
+        tester,
+        () => tester
+            .widgetList<SettingsRow>(find.byType(SettingsRow))
+            .any((row) => row.title == '临时文件' && row.onTap != null),
+      );
+    }
     await tester.pumpAndSettle();
   }
 
+  for (final size in [
+    const Size(390, 844),
+    const Size(844, 390),
+    const Size(800, 1100),
+    const Size(1194, 834),
+  ]) {
+    testWidgets('storage values align before and after cleanup $size', (
+      tester,
+    ) async {
+      final dir = Directory('${root.path}/task-${'a' * 32}')..createSync();
+      final temp = File('${dir.path}/part')..writeAsStringSync('test');
+      await mount(
+        tester,
+        size,
+        route: '/me/backup',
+        dark: size.width > size.height,
+        scale: 1.3,
+        readFiles: true,
+      );
+      double edge(String label) {
+        final row = find.ancestor(
+          of: find.text(label),
+          matching: find.byType(SettingsRow),
+        );
+        final value = tester.widget<SettingsRow>(row).value!;
+        return tester
+            .getTopRight(find.descendant(of: row, matching: find.text(value)))
+            .dx;
+      }
+
+      for (final row in tester.widgetList<SettingsRow>(
+        find.byType(SettingsRow),
+      )) {
+        expect(row.icon, isNotNull);
+      }
+      expect(edge('临时文件'), edge('备份文件'));
+      await tester.ensureVisible(find.text('临时文件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('临时文件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(temp.existsSync(), isTrue);
+      await tester.tap(find.text('临时文件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清理'));
+      await finishFileIO(
+        tester,
+        () =>
+            !temp.existsSync() &&
+            tester
+                .widgetList<SettingsRow>(find.byType(SettingsRow))
+                .any(
+                  (row) =>
+                      row.title == '临时文件' &&
+                      row.onTap == null &&
+                      row.value != '—',
+                ),
+      );
+      await tester.pumpAndSettle();
+      expect(temp.existsSync(), isFalse);
+      expect(edge('临时文件'), edge('备份文件'));
+    });
+  }
   testWidgets(
     'missing backup refreshes on resume and only forgets the selected record',
     (tester) async {
@@ -95,13 +179,19 @@ void main() {
         route: '/me/backup',
         store: store,
       );
+      expect(find.text('visible.jnext'), findsNothing);
+      await tester.tap(find.text('恢复'));
+      await tester.pumpAndSettle();
+      expect(find.text('新建备份方案'), findsNothing);
       expect(find.text('visible.jnext'), findsOneWidget);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       final moved = file.renameSync('${root.path}/moved.jnext');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.text('visible.jnext'), findsNothing);
-      await tester.tap(find.text('全部备份文件'));
+      await tester.tap(find.byType(BackButton).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('备份文件'));
       await tester.pumpAndSettle();
       expect(find.text('原位置未找到文件'), findsOneWidget);
       await tester.tap(find.text('仅移除记录'));
@@ -283,7 +373,10 @@ void main() {
         dark: size.width > size.height,
         scale: size.height < 450 ? 1.3 : 1,
       );
-      await tester.tap(find.text('新建方案'));
+      await tester.tap(find.text('备份'));
+      await tester.pumpAndSettle();
+      expect(find.text('从其他位置选择文件'), findsNothing);
+      await tester.tap(find.text('新建备份方案'));
       await tester.pumpAndSettle();
       expect(find.text('备份范围'), findsNothing);
       await tester.ensureVisible(find.text('备份内容'));
@@ -326,7 +419,10 @@ void main() {
         scale: 1.3,
         route: '/me/backup',
       );
-      await tester.tap(find.text('新建方案'));
+      await tester.tap(find.text('备份'));
+      await tester.pumpAndSettle();
+      expect(find.text('从其他位置选择文件'), findsNothing);
+      await tester.tap(find.text('新建备份方案'));
       await tester.pumpAndSettle();
       expect(find.byType(BackupPlanEditor), findsOneWidget);
       final input = find.byType(EditableText).first;
@@ -356,12 +452,15 @@ void main() {
         );
         rootTarget.show('previous-page-notice');
         await tester.pump();
-        await tester.tap(find.text('新建方案'));
+        await tester.tap(find.text('备份'));
+        await tester.pumpAndSettle();
+        expect(find.text('从其他位置选择文件'), findsNothing);
+        await tester.tap(find.text('新建备份方案'));
         await tester.pumpAndSettle();
         expect(find.text('previous-page-notice'), findsNothing);
         expect(rootTarget.isCurrent, isFalse);
         final parentTarget = AppFeedbackTarget(
-          tester.element(find.byType(BackupPage, skipOffstage: false)),
+          tester.element(find.byType(BackupPage, skipOffstage: false).last),
         );
         final editor = tester.element(find.byType(BackupPlanEditor));
         showAppFeedback(editor, 'editor-notice');
@@ -396,7 +495,10 @@ void main() {
         scale: 1.6,
         route: '/me/backup',
       );
-      await tester.tap(find.text('新建方案'));
+      await tester.tap(find.text('备份'));
+      await tester.pumpAndSettle();
+      expect(find.text('从其他位置选择文件'), findsNothing);
+      await tester.tap(find.text('新建备份方案'));
       await tester.pumpAndSettle();
       expect(find.byType(EditableText), findsWidgets);
       expect(tester.takeException(), isNull);

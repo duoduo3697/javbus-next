@@ -294,25 +294,47 @@ class GuestLibrary extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> clearEntries(String kind) async {
-    for (final film in catalog!.films) {
-      await _change(
-        film.id,
-        (old) => GuestEntry(
+  Future<void> clearEntries(String kind) {
+    final result = _writes.then((_) async {
+      final changes = <String, String?>{};
+      final updated = <String, GuestEntry>{};
+      for (final row in _entries.entries) {
+        final old = row.value;
+        final next = GuestEntry(
           favorite: kind == 'favorites' ? false : old.favorite,
           rating: kind == 'ratings' ? 0 : old.rating,
           note: kind == 'notes' ? '' : old.note,
-        ),
-      );
-    }
-    if (kind == 'favorites') {
-      for (final id in savedPeople.toList()) {
-        await toggleSaved('person', id);
+        );
+        if (next.favorite == old.favorite &&
+            next.rating == old.rating &&
+            next.note == old.note) {
+          continue;
+        }
+        if (catalog?.film(row.key) == null) continue;
+        updated[row.key] = next;
+        changes['$recordPrefix${row.key}'] = next.empty
+            ? null
+            : jsonEncode(next.toJson());
       }
-      for (final id in savedCollections.toList()) {
-        await toggleSaved('collection', id);
+      if (kind == 'favorites') {
+        for (final id in savedPeople) {
+          changes['cinema/favorite/person/$id'] = null;
+        }
+        for (final id in savedCollections) {
+          changes['cinema/favorite/collection/$id'] = null;
+        }
       }
-    }
+      if (changes.isEmpty) return;
+      await store.writeRecords(changes);
+      _entries.addAll(updated);
+      if (kind == 'favorites') {
+        savedPeople.clear();
+        savedCollections.clear();
+      }
+      _notify();
+    });
+    _writes = result.catchError((Object _) {});
+    return result;
   }
 
   @override

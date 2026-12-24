@@ -9,6 +9,7 @@ import 'package:jnext/features/forum/forum_favorites.dart';
 import 'package:jnext/features/library/javbus_client.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/data/local_store.dart';
 import 'package:jnext/shared/state/app_state.dart';
 
 import 'auth_test.dart' show MemorySession, userPage, containerFor;
@@ -34,6 +35,9 @@ String favoriteForm(int tid, {bool delete = false}) =>
 
 class ForumFavoriteFixture {
   final ids = <int>{101, 102};
+  bool wrongForm = false;
+  bool singlePages = false, unknownReadback = false;
+  String? threadError;
   bool failSecond = false, reject = false, lostAck = false, malformed = false;
   late final adapter = FixtureAdapter(respond);
   late final transport = client(adapter);
@@ -63,6 +67,16 @@ class ForumFavoriteFixture {
       final n = int.parse(p['page'] ?? '1');
       if (n == 2 && failSecond) return body('unavailable', status: 503);
       final sorted = ids.toList()..sort();
+      if (singlePages) {
+        return body(
+          favoriteList(
+            sorted.skip(n - 1).take(1),
+            next: n < sorted.length
+                ? 'home.php?mod=space&uid=42&do=favorite&type=all&page=${n + 1}'
+                : null,
+          ),
+        );
+      }
       final batch = n == 1 ? sorted.take(1) : sorted.skip(1);
       return body(
         favoriteList(
@@ -80,6 +94,9 @@ class ForumFavoriteFixture {
       );
     }
     if (p['mod'] == 'viewthread') {
+      if (threadError != null) {
+        return body('<div id="messagetext">$threadError</div>', status: 404);
+      }
       return body(
         '<div id="pt"><a href="forum.php?mod=forumdisplay&fid=37">网站建议</a></div><h1 id="thread_subject">虚构收藏 ${p['tid']}</h1>${floor(201, 1, '虚构帖子正文')}',
       );
@@ -112,12 +129,16 @@ class ForumFavoriteFixture {
         false,
         reason: 'GET inspection must never contain a submission token',
       );
+      if (deleting && !ids.contains(id)) {
+        if (unknownReadback) return body('<div>unknown</div>');
+        return body('<div id="messagetext">抱歉，您指定的收藏不存在</div>');
+      }
       if (!deleting && ids.contains(id)) {
         return body(
           '<root><![CDATA[<div id="messagetext">抱歉，您已收藏，請勿重複收藏</div>]]></root>',
         );
       }
-      return body(favoriteForm(id, delete: deleting));
+      return body(favoriteForm(wrongForm ? id + 1 : id, delete: deleting));
     }
     return body('unavailable', status: 404);
   }
@@ -137,6 +158,167 @@ class CountingSummaryStore extends MemoryStore {
 }
 
 void main() {
+  const owner = 'javbus:user:42';
+  const target = 'javbus:post:102';
+  final key = PostFavoriteId.key(owner, target);
+  test('full sync persists scoped IDs and a cold cancellation never reads list pages', () async {
+    final f = ForumFavoriteFixture();
+    await f.initialize();
+    addTearDown(f.close);
+    final store = MemoryStore();
+    final other = PostFavoriteId.key('javbus:user:43', target);
+    store.values[other] = 'other';
+    final c = await containerFor(f.auth, store);
+    await c.read(favoritesProvider.notifier).refresh(kind: ContentKind.post);
+    expect(PostFavoriteId.decode(owner, target, store.values[key]), '10102');
+    expect(store.values['catalog-summary/$target'], isNot(contains('10102')));
+    expect(store.values[key], isNot(contains('formhash')));
+    f.failSecond = true;
+    await expectLater(
+      c.read(favoritesProvider.notifier).refresh(kind: ContentKind.post),
+      throwsA(isA<CatalogFailure>()),
+    );
+    expect(PostFavoriteId.decode(owner, target, store.values[key]), '10102');
+    c.dispose();
+    final restarted = await containerFor(f.auth, store);
+    addTearDown(restarted.dispose);
+    final reads = f.listReads;
+    await restarted
+        .read(favoritesProvider.notifier)
+        .toggle(target, item: favoriteItem(102), value: false);
+    expect(f.listReads, reads);
+    expect(f.posts.single.uri.queryParameters['favid'], '10102');
+    expect(f.ids, {101});
+    expect(store.values[key], isNull);
+    expect(store.values[other], 'other');
+    f.failSecond = false;
+    f.ids.clear();
+    await restarted
+        .read(favoritesProvider.notifier)
+        .refresh(kind: ContentKind.post);
+    expect(await store.records(PostFavoriteId.key(owner, '')), isEmpty);
+    expect(store.values[other], 'other');
+  });
+  test(
+    'new favorite confirmed on first page saves ID without syncing other rows',
+    () async {
+      final f = ForumFavoriteFixture()..lostAck = true;
+      await f.initialize();
+      addTearDown(f.close);
+      final store = MemoryStore();
+      final c = await containerFor(f.auth, store);
+      addTearDown(c.dispose);
+      final item = favoriteItem(99);
+      final ctrl = c.read(favoritesProvider.notifier);
+      await ctrl.toggle(item.id, item: item, value: true);
+      expect(f.listReads, 1);
+      expect(await store.favorites(owner: owner), {item.id});
+      expect(
+        PostFavoriteId.decode(
+          owner,
+          item.id,
+          store.values[PostFavoriteId.key(owner, item.id)],
+        ),
+        '10099',
+      );
+      await ctrl.toggle(item.id, item: item, value: false);
+      expect(f.listReads, 1);
+      expect(f.posts.length, 2);
+      expect(f.ids, {101, 102});
+    },
+  );
+  for (final old in [
+    'javbus:user:43/$target/10101',
+    '$owner/javbus:post:101/10101',
+    '$owner/$target/10101&checkall=1',
+    '$owner/$target/10200',
+  ]) {
+    test(
+      'stale or malformed mapping falls back to current account without replay $old',
+      () async {
+        final f = ForumFavoriteFixture();
+        await f.initialize();
+        addTearDown(f.close);
+        final store = MemoryStore()..values[key] = old;
+        await ForumFavorites(
+          f.auth,
+          store: store,
+        ).set(favoriteItem(102), false);
+        expect(f.listReads, 2);
+        expect(f.posts.single.uri.queryParameters['favid'], '10102');
+        expect(f.ids, {101});
+      },
+    );
+  }
+  test(
+    'cached favorite refuses a mismatched fresh form without any write',
+    () async {
+      final f = ForumFavoriteFixture()..wrongForm = true;
+      await f.initialize();
+      addTearDown(f.close);
+      final store = MemoryStore()
+        ..values[key] = PostFavoriteId.encode(owner, target, '10102');
+      await expectLater(
+        ForumFavorites(f.auth, store: store).set(favoriteItem(102), false),
+        throwsA(isA<CatalogFailure>()),
+      );
+      expect(f.posts, isEmpty);
+      expect(f.listReads, 0);
+    },
+  );
+
+  for (final stale in [false, true]) {
+    test(
+      'rank only hints a page, live favorite is checked before one POST stale=$stale',
+      () async {
+        final f = ForumFavoriteFixture()
+          ..singlePages = true
+          ..lostAck = true;
+        f.ids.addAll([103, 104, 105, 106]);
+        await f.initialize();
+        addTearDown(f.close);
+        final store = MemoryStore();
+        for (var n = 101; n <= 106; n++) {
+          store.values['favorite-time/javbus:user:42/javbus:post:$n'] =
+              '2026-09-01 11:${160 - n}';
+        }
+        if (stale) {
+          store.values['favorite-time/javbus:user:42/javbus:post:106'] =
+              '2026-09-01 11:57';
+        }
+        await ForumFavorites(
+          f.auth,
+          store: store,
+        ).set(favoriteItem(106), false);
+        expect(f.ids, {101, 102, 103, 104, 105});
+        expect(f.posts.single.uri.queryParameters['favid'], '10106');
+        if (!stale) expect(f.listReads, 2);
+      },
+    );
+  }
+  test(
+    'unknown cancellation readback keeps local state and never replays',
+    () async {
+      final f = ForumFavoriteFixture()..unknownReadback = true;
+      await f.initialize();
+      addTearDown(f.close);
+      final store = MemoryStore();
+      final c = await containerFor(f.auth, store);
+      addTearDown(c.dispose);
+      final item = favoriteItem(101);
+      await c.read(favoritesProvider.future);
+      await c.read(favoritesProvider.notifier).refresh(kind: ContentKind.post);
+      await expectLater(
+        c
+            .read(favoritesProvider.notifier)
+            .toggle(item.id, item: item, value: false),
+        throwsA(isA<CatalogFailure>()),
+      );
+      expect(f.posts.length, 1);
+      expect(await store.favorites(owner: 'javbus:user:42'), contains(item.id));
+    },
+  );
+
   test('visible favorite summaries update after adding a post and refreshing unchanged IDs', () async {
     final f = ForumFavoriteFixture();
     await f.initialize();
@@ -246,7 +428,10 @@ void main() {
     await f.initialize();
     addTearDown(f.close);
     final result = await ForumFavorites(f.auth).fetch();
-    expect(result.map((r) => r.id), ['javbus:post:101', 'javbus:post:102']);
+    expect(result.map((r) => r.item.id), [
+      'javbus:post:101',
+      'javbus:post:102',
+    ]);
     expect(f.listReads, 2);
     expect(f.posts, isEmpty);
     final parsed = ForumFavoritesParser.listing(

@@ -21,24 +21,43 @@ class BackupFile {
 }
 
 extension BackupFiles on BackupRepository {
-  Future<List<BackupFile>> files() async {
-    final result = <BackupFile>[];
-    for (final plan in [...plans, ...retired]) {
-      for (final row in plan.files) {
+  // Reuse only unchanged rows after a local action in this screen. Resume
+  // and explicit refresh always check every file against its platform token.
+  Future<List<BackupFile>> files({
+    List<BackupFile>? previous,
+    BackupFile? changed,
+  }) async {
+    final known = {
+      for (final file in previous ?? const <BackupFile>[])
+        if (file.plan.id != changed?.plan.id || file.token != changed?.token)
+          (file.plan.id, file.token): file,
+    };
+    final result = await boundedReads(
+      [
+        for (final plan in [...plans, ...retired])
+          for (final row in plan.files) (plan, row),
+      ],
+      (entry) async {
+        final (plan, row) = entry;
+        final old = known[(plan.id, row['file'])];
+        if (old != null &&
+            old.plan.folder == plan.folder &&
+            old.plan.folderName == plan.folderName &&
+            mapEquals(old.row, row)) {
+          return BackupFile(plan, row, old.state, old.folder, old.bytes);
+        }
         final status = await platform.status(plan.id, row);
-        result.add(
-          BackupFile(
-            plan,
-            row,
-            status['state'] as String,
-            status['folder'] as String? ??
-                row['folderName'] as String? ??
-                plan.folderName,
-            status['bytes'] as int? ?? row['bytes'] as int,
-          ),
+        return BackupFile(
+          plan,
+          row,
+          status['state'] as String,
+          status['folder'] as String? ??
+              row['folderName'] as String? ??
+              plan.folderName,
+          status['bytes'] as int? ?? row['bytes'] as int,
         );
-      }
-    }
+      },
+    );
     return result..sort((a, b) => b.date.compareTo(a.date));
   }
 
@@ -96,10 +115,16 @@ extension BackupFiles on BackupRepository {
   Future<void> relocate(BackupFile file, Map<String, dynamic> folder) =>
       _changeFile(file, folder: folder);
 
-  Future<int> temporaryBytes({bool clean = false}) => _configure(() async {
+  // A read-only estimate must not hold the cross-process mutation lock while
+  // the user opens a plan. Cleaning always re-enumerates under that lock.
+  Future<int> temporaryBytes({bool clean = false}) => clean
+      ? _configure(() => _measureTemporary(clean: true), reload: false)
+      : _measureTemporary(clean: false);
+
+  Future<int> _measureTemporary({required bool clean}) async {
     final root = Directory((await platform.workspace())['path'] as String);
     var bytes = 0;
-    for (final entry in root.listSync(followLinks: false)) {
+    await for (final entry in root.list(followLinks: false)) {
       final name = entry.path.split('/').last;
       if (entry is Directory &&
           RegExp(r'^task-[a-f0-9]{32}$').hasMatch(name) &&
@@ -118,7 +143,8 @@ extension BackupFiles on BackupRepository {
       }
     }
     return bytes;
-  });
+  }
+
   Future<Map<String, BackupBundle>> pendingMedia() async {
     final rows = await data.store.records('backup/unlinked/');
     return {

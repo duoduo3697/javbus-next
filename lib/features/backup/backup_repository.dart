@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/data/local_backup_store.dart';
+import '../../shared/data/bounded_reads.dart';
 import '../../shared/state/app_state.dart';
 import '../forum/saved_images_repository.dart';
 import '../local_media/local_media_repository.dart';
@@ -74,7 +75,8 @@ class BackupRepository extends ChangeNotifier {
       _state(BackupActivity(busy: true, progress: n, message: message));
   void _check() => checkBackupCancelled(_cancel);
 
-  Future<void> load() async {
+  Future<void> load() => _load();
+  Future<void> _load({Map<String, dynamic>? workspace}) async {
     final rows = await data.store.records('backup/plan/');
     plans = rows.values.map((v) => BackupPlan.fromJson(jsonDecode(v))).toList();
     retired = (await data.store.records('backup/detached/')).values
@@ -82,7 +84,7 @@ class BackupRepository extends ChangeNotifier {
         .where((p) => !plans.any((a) => a.id == p.id))
         .toList();
     plans.sort((a, b) => a.name.compareTo(b.name));
-    final info = await platform.workspace();
+    final info = workspace ?? await platform.workspace();
     automaticSupported = info['automatic'] == true;
     if (!_disposed) notifyListeners();
   }
@@ -95,9 +97,10 @@ class BackupRepository extends ChangeNotifier {
       return;
     }
     final lease = await platform.acquire();
+    Map<String, dynamic>? info;
     if (lease != null) {
       try {
-        final info = await platform.workspace();
+        info = await platform.workspace();
         await _cleanupInputs(
           Directory(info['path'] as String),
           cleanSelections: info['background'] != true,
@@ -106,15 +109,18 @@ class BackupRepository extends ChangeNotifier {
         await platform.release(lease);
       }
     }
-    await load();
+    await _load(workspace: info);
   }
 
-  Future<T> _configure<T>(Future<T> Function() operation) async {
+  Future<T> _configure<T>(
+    Future<T> Function() operation, {
+    bool reload = true,
+  }) async {
     if (busy) throw const BackupFailure('备份任务进行中，请完成后再修改方案');
     final lease = await platform.acquire();
     if (lease == null) throw const BackupFailure('另一个备份任务正在执行，请完成后再修改方案');
     try {
-      await load();
+      if (reload) await load();
       return await operation();
     } finally {
       await platform.release(lease);

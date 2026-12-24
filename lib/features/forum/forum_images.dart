@@ -18,6 +18,7 @@ import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/app_menu.dart';
 import '../../shared/widgets/image_decode.dart';
+import '../../shared/widgets/zoom_gallery.dart';
 import '../../shared/widgets/image_retention.dart';
 import '../auth/auth_repository.dart';
 import '../profile/profile_repository.dart';
@@ -31,7 +32,7 @@ final forumMediaLoaderProvider = Provider<ForumMediaLoader>((ref) {
   return (uri, referer) async {
     if (auth == null) throw const CatalogFailure('图片会话不可用');
     if (cache == null) return auth.client.media(uri, referer: referer);
-    await auth.requireSession();
+    await auth.requireForumSession();
     final ticket = auth.revision;
     final owner = auth.user!.owner;
     final key = privateImageKey(owner, uri.toString());
@@ -42,7 +43,7 @@ final forumMediaLoaderProvider = Provider<ForumMediaLoader>((ref) {
           : await saved.bytesForUrl(owner, uri.toString());
       auth.check(ticket);
       return local ?? await auth.client.media(uri, referer: referer);
-    });
+    }, waitForDisk: false);
     auth.check(ticket);
     return bytes;
   };
@@ -706,147 +707,23 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
               controller: pages,
               onPageChanged: (v) => setState(() => index = v),
               itemCount: widget.images.length,
-              itemBuilder: (_, i) => _ZoomForumImage(
-                image: widget.images[i],
-                referer: widget.referer,
+              itemBuilder: (_, i) => PreviewImage(
+                enabled: !saving,
                 onLongPress: menu,
-                onSwipe: (direction) {
-                  if (saving || pages.position.isScrollingNotifier.value) {
-                    return;
-                  }
-                  final next = (index + direction).clamp(
-                    0,
-                    widget.images.length - 1,
-                  );
-                  if (next == index) return;
-                  pages.animateToPage(
-                    next,
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                  );
-                },
+                onSwipe: (direction) => turnImage(
+                  context,
+                  pages,
+                  index,
+                  widget.images.length,
+                  direction,
+                ),
+                child: ForumImageView(
+                  image: widget.images[i],
+                  referer: widget.referer,
+                  full: true,
+                ),
               ),
             ),
     );
   }
-}
-
-class _ZoomForumImage extends StatefulWidget {
-  const _ZoomForumImage({
-    required this.image,
-    required this.referer,
-    required this.onLongPress,
-    required this.onSwipe,
-  });
-  final ForumImage image;
-  final String referer;
-  final ValueChanged<Offset> onLongPress;
-  final ValueChanged<int> onSwipe;
-  @override
-  State<_ZoomForumImage> createState() => _ZoomForumImageState();
-}
-
-class _ZoomForumImageState extends State<_ZoomForumImage>
-    with SingleTickerProviderStateMixin {
-  final transform = TransformationController();
-  late final animation = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 180),
-  );
-  Animation<Matrix4>? tween;
-  final pointers = <int>{};
-  Offset? start;
-  bool multiple = false, startedZoomed = false, longPressed = false;
-  Offset doubleTap = Offset.zero;
-
-  @override
-  void initState() {
-    super.initState();
-    animation.addListener(() {
-      if (tween != null) transform.value = tween!.value;
-    });
-  }
-
-  void zoom() {
-    final target = transform.value.getMaxScaleOnAxis() > 1.01
-        ? Matrix4.identity()
-        : (Matrix4.identity()
-            ..translateByDouble(-doubleTap.dx, -doubleTap.dy, 0, 1)
-            ..scaleByDouble(2, 2, 1, 1));
-    if (MediaQuery.disableAnimationsOf(context)) {
-      transform.value = target;
-      return;
-    }
-    tween = Matrix4Tween(
-      begin: transform.value,
-      end: target,
-    ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
-    animation.forward(from: 0);
-  }
-
-  @override
-  void dispose() {
-    animation.dispose();
-    transform.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (event) {
-      animation.stop();
-      if (pointers.isEmpty) {
-        start = event.position;
-        longPressed = false;
-        multiple = false;
-        startedZoomed = transform.value.getMaxScaleOnAxis() > 1.01;
-      } else {
-        multiple = true;
-      }
-      pointers.add(event.pointer);
-    },
-    onPointerCancel: (event) {
-      pointers.remove(event.pointer);
-      multiple = true;
-    },
-    onPointerUp: (event) {
-      pointers.remove(event.pointer);
-      final delta = event.position - (start ?? event.position);
-      if (pointers.isEmpty &&
-          !multiple &&
-          !startedZoomed &&
-          !longPressed &&
-          transform.value.getMaxScaleOnAxis() <= 1.01 &&
-          delta.dx.abs() > 60 &&
-          delta.dx.abs() > delta.dy.abs() * 1.3) {
-        widget.onSwipe(delta.dx < 0 ? 1 : -1);
-      }
-    },
-    child: GestureDetector(
-      onDoubleTapDown: (event) => doubleTap = event.localPosition,
-      onDoubleTap: zoom,
-      onLongPressStart: (event) {
-        longPressed = true;
-        widget.onLongPress(event.globalPosition);
-      },
-      child: ListenableBuilder(
-        listenable: transform,
-        builder: (_, _) => InteractiveViewer(
-          transformationController: transform,
-          panEnabled: transform.value.getMaxScaleOnAxis() > 1.01,
-          minScale: 1,
-          maxScale: 4,
-          child: Center(
-            child: ForumImageView(
-              image: widget.image,
-              referer: widget.referer,
-              full: true,
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }

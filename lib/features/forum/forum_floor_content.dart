@@ -245,7 +245,7 @@ extension _FloorContent on RemotePostReaderState {
     );
   }
 
-  Widget _floorHeader(_Entry row) {
+  Widget _floorHeader(_Entry row, String? views) {
     final floor = row.floor;
     final first = row.content == null
         ? null
@@ -257,9 +257,9 @@ extension _FloorContent on RemotePostReaderState {
         if (floor.floor != 1)
           Padding(
             padding: const EdgeInsets.only(
-              left: ForumCommentLayout.contentInset,
+              left: ForumCommentLayout.avatarInset,
             ),
-            child: Divider(height: 16, color: colors.border),
+            child: Divider(height: 28, color: colors.border),
           ),
         ForumCommentLayout(
           author: floor.author,
@@ -286,7 +286,23 @@ extension _FloorContent on RemotePostReaderState {
             ],
           ),
           children: [
-            if (floor.floor == 1 && floor.time != null) _timeLabel(floor.time!),
+            if (floor.floor == 1 && (floor.time != null || views != null))
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                children: [
+                  if (floor.time != null) _timeLabel(floor.time!),
+                  if (views != null)
+                    Text(
+                      '${floor.time == null ? "" : "·  "}$views 次浏览',
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 14 / 11,
+                        color: colors.mutedForeground,
+                      ),
+                    ),
+                ],
+              ),
             if (first != null)
               Padding(
                 key: keys.putIfAbsent(first.key, GlobalKey.new),

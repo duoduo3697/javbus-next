@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/content_widgets.dart';
+import '../../shared/widgets/zoom_gallery.dart';
 import '../../shared/data/disk_cache.dart';
 import '../../shared/widgets/image_decode.dart';
 import '../forum/forum_images.dart';
@@ -90,25 +91,16 @@ class _AccountAvatarPreviewState extends ConsumerState<AccountAvatarPreview> {
                         const Center(child: CircularProgressIndicator()),
                     error: (_, _) => Center(child: retry('头像加载失败')),
                     data: (bytes) => LayoutBuilder(
-                      builder: (context, bounds) => GestureDetector(
-                        onDoubleTap: () => zoom(scale > 1.01 ? 1 : 2),
-                        child: InteractiveViewer(
-                          transformationController: transform,
-                          alignment: Alignment.center,
-                          panEnabled: scale > 1.01,
-                          minScale: 1,
-                          maxScale: 4,
-                          child: Center(
-                            child: SizedBox(
-                              width: math.min(360, bounds.maxWidth * .72),
-                              height: bounds.maxHeight * .72,
-                              child: Image(
-                                image: boundedImage(MemoryImage(bytes), 640),
-                                fit: BoxFit.contain,
-                                semanticLabel: '账号头像原图',
-                                errorBuilder: (_, _, _) => retry('头像无法解码'),
-                              ),
-                            ),
+                      builder: (context, bounds) => PreviewImage(
+                        controller: transform,
+                        child: SizedBox(
+                          width: math.min(360, bounds.maxWidth * .72),
+                          height: bounds.maxHeight * .72,
+                          child: Image(
+                            image: boundedImage(MemoryImage(bytes), 640),
+                            fit: BoxFit.contain,
+                            semanticLabel: '账号头像原图',
+                            errorBuilder: (_, _, _) => retry('头像无法解码'),
                           ),
                         ),
                       ),

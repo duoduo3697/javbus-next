@@ -133,6 +133,32 @@ void main() {
     expect((await repo.load(result.items.first.id))!.movieInfo, isNotNull);
   });
 
+  test('known exact detail classifications avoid repeat lookups, preserving list order', () async {
+    final site = WeeklySite();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    await repo.refreshDetail('javdb:movie:normal1');
+    final before = site.adapter.calls.length;
+    final page = await repo.fetchRecommendations(-1);
+    expect(page.items.map((i) => i.id), [
+      'javdb:movie:normal2',
+      'javdb:movie:normal1',
+    ]);
+    expect(
+      site.adapter.calls
+          .skip(before)
+          .where((r) => r.uri.path.startsWith('/api/v4/movies/'))
+          .single
+          .uri
+          .path,
+      '/api/v4/movies/normal2',
+    );
+  });
   test('period pages end independently from finite films and reject wrong responses', () async {
     final site = WeeklySite(), f = await supplement(fixture: WeeklySite());
     final repo = SupplementCatalog(

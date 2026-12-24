@@ -34,6 +34,8 @@ class PostTile extends ConsumerWidget {
     this.trailing,
     this.collectedAt,
     this.readingPosition,
+    this.historyAction,
+    this.managing = false,
   });
   final CatalogItem item;
   final bool selected;
@@ -43,7 +45,9 @@ class PostTile extends ConsumerWidget {
   final String? metadata;
   final Widget? trailing;
   final String? collectedAt;
-  final String? readingPosition;
+  final int? readingPosition;
+  final Widget? historyAction;
+  final bool managing;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -57,7 +61,10 @@ class PostTile extends ConsumerWidget {
         ? parts.skip(1).toList()
         : parts;
     // Older favorite summaries store a source label, not an author.
-    final sourceOnly = item.isRemotePost && item.subtitle == '站内帖子收藏';
+    final history = historyAction != null;
+    final sourceOnly =
+        item.isRemotePost &&
+        (item.subtitle == '站内帖子收藏' || item.subtitle == '本地摘要不可用，点击重新加载');
     final author = showPostDetails && metadata == null && !sourceOnly
         ? byline.firstOrNull ?? ''
         : '';
@@ -73,65 +80,58 @@ class PostTile extends ConsumerWidget {
         : null;
     final count = reply?.replaceFirst('回复 ', '').replaceFirst(' 条回复', '');
     final totalImages = showPostDetails ? item.images.length : 0;
-    final radius = BorderRadius.circular(16);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-      child: Material(
-        color: selected
-            ? Color.lerp(colors.card, colors.primary, .055)
-            : colors.card,
-        shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: BorderSide(
-            color: selected
-                ? colors.primary
-                : colors.border.withValues(alpha: .65),
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap ?? () => openItem(context, item),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    final titleStyle = TextStyle(
+      fontSize: 17,
+      fontWeight: FontWeight.w600,
+      fontFamilyFallback:
+          ref.watch(postTitleFontsProvider).asData?.value ??
+          pendingPostTitleFonts(),
+      height: 1.45,
+      color: read && historyAction == null
+          ? colors.mutedForeground
+          : colors.foreground,
+    );
+    final tap = onTap ?? () => openItem(context, item);
+    final avatar =
+        author.isNotEmpty ||
+        (showPostDetails && metadata == null && item.authorAvatarUrl != null);
+    final board = showPostDetails && showBoard ? item.board?.label : null;
+    final secondary = [
+      if (history && board != null) board,
+      if (details.isNotEmpty) details,
+    ].join(' · ');
+    final small = TextStyle(fontSize: 12, color: colors.mutedForeground);
+    final hasRow =
+        avatar ||
+        secondary.isNotEmpty ||
+        count != null ||
+        readingPosition != null;
+    return PostCard(
+      onTap: tap,
+      selected: selected,
+      padding: EdgeInsets.zero,
+      child: Stack(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              showPostDetails ? 16 : 14,
+              16,
+              hasRow && showPostDetails ? 4 : 14,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.title,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          fontFamilyFallback:
-                              ref.watch(postTitleFontsProvider).asData?.value ??
-                              pendingPostTitleFonts(),
-                          height: 1.45,
-                          color: read
-                              ? colors.mutedForeground
-                              : colors.foreground,
-                        ),
-                      ),
+                SizedBox(
+                  width: double.infinity,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: history || trailing != null ? 34 : 0,
                     ),
-                    if (readingPosition != null) ...[
-                      const SizedBox(width: 12),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 3),
-                        child: Text(
-                          readingPosition!,
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.45,
-                            color: colors.mutedForeground,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+                    child: Text(item.title, style: titleStyle),
+                  ),
                 ),
-                if (totalImages > 0) ...[
+                if (!history && totalImages > 0) ...[
                   const SizedBox(height: 12),
                   LayoutBuilder(
                     builder: (context, constraints) {
@@ -162,7 +162,7 @@ class PostTile extends ConsumerWidget {
                       );
                     },
                   ),
-                  if (totalImages > 3)
+                  if (!history && totalImages > 3)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
@@ -174,92 +174,159 @@ class PostTile extends ConsumerWidget {
                       ),
                     ),
                 ],
-                if (showPostDetails && showBoard && item.board != null) ...[
+                if (!history && board != null) ...[
                   const SizedBox(height: 8),
-                  Text(
-                    item.board!.label,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: colors.mutedForeground,
-                    ),
-                  ),
+                  Text(board, style: small.copyWith(fontSize: 11)),
                 ],
-                if (author.isNotEmpty ||
-                    (showPostDetails && item.authorAvatarUrl != null) ||
-                    details.isNotEmpty ||
-                    count != null ||
-                    trailing != null) ...[
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      if (author.isNotEmpty ||
-                          (showPostDetails &&
-                              metadata == null &&
-                              item.authorAvatarUrl != null)) ...[
-                        ForumAvatar(
-                          name: author.isEmpty ? '帖子作者' : author,
-                          url: item.authorAvatarUrl,
-                          referer: item.pageUrl ?? '',
-                          size: 24,
-                          onTap: item.isRemotePost && item.authorId != null
-                              ? () => context.push(
-                                  '/space/javbus:user:${item.authorId}',
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 2),
-                      ],
-                      Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              if (author.isNotEmpty) TextSpan(text: author),
-                              if (author.isNotEmpty && details.isNotEmpty)
-                                const TextSpan(text: ' · '),
-                              if (details.isNotEmpty) TextSpan(text: details),
-                            ],
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
+                if (hasRow) ...[
+                  SizedBox(height: showPostDetails ? 3 : 12),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: showPostDetails ? 48 : 0,
+                    ),
+                    child: Row(
+                      children: [
+                        if (!showPostDetails) ...[
+                          Icon(
+                            FLucideIcons.bookmark,
+                            size: 14,
                             color: colors.mutedForeground,
                           ),
-                        ),
-                      ),
-                      if (count != null) ...[
-                        const SizedBox(width: 12),
-                        Semantics(
-                          label: '回复 $count',
-                          child: ExcludeSemantics(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                          const SizedBox(width: 6),
+                        ],
+                        if (avatar) const SizedBox(width: 32),
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
                               children: [
-                                Icon(
-                                  FLucideIcons.messageCircle,
-                                  size: 15,
-                                  color: colors.mutedForeground,
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  count,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: colors.mutedForeground,
+                                if (author.isNotEmpty)
+                                  TextSpan(
+                                    text: author,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w500,
+                                      color: colors.foreground,
+                                    ),
                                   ),
-                                ),
+                                if (author.isNotEmpty && secondary.isNotEmpty)
+                                  const TextSpan(text: ' · '),
+                                if (secondary.isNotEmpty)
+                                  TextSpan(text: secondary),
                               ],
                             ),
+                            style: small,
+                            maxLines: history ? 2 : 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        if (readingPosition != null) ...[
+                          const SizedBox(width: 8),
+                          Icon(
+                            FLucideIcons.bookOpen,
+                            size: 14,
+                            color: colors.primary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '读到 $readingPosition 楼',
+                            style: small.copyWith(color: colors.primary),
+                          ),
+                        ],
+                        if (!history && count != null) ...[
+                          const SizedBox(width: 12),
+                          Semantics(
+                            label: '回复 $count',
+                            child: ExcludeSemantics(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    FLucideIcons.messageCircle,
+                                    size: 15,
+                                    color: colors.mutedForeground,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    count,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: colors.mutedForeground,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
-                      ?trailing,
-                    ],
+                    ),
                   ),
                 ],
               ],
             ),
           ),
+          if (avatar)
+            Positioned(
+              left: 4,
+              bottom: 4,
+              width: 48,
+              height: 48,
+              child: Center(
+                child: ForumAvatar(
+                  name: author.isEmpty ? '帖子作者' : author,
+                  url: item.authorAvatarUrl,
+                  referer: item.pageUrl ?? '',
+                  size: 24,
+                  onTap: item.isRemotePost && item.authorId != null && !managing
+                      ? () =>
+                            context.push('/space/javbus:user:${item.authorId}')
+                      : null,
+                ),
+              ),
+            ),
+          if (trailing != null)
+            Positioned(top: 16, right: 16, child: trailing!),
+          if (historyAction != null)
+            Positioned(top: 2, right: 4, child: historyAction!),
+        ],
+      ),
+    );
+  }
+}
+
+class PostCard extends StatelessWidget {
+  const PostCard({
+    super.key,
+    required this.onTap,
+    required this.child,
+    this.selected = false,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+  });
+  final VoidCallback onTap;
+  final Widget child;
+  final bool selected;
+  final EdgeInsets padding;
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    final radius = BorderRadius.circular(16);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Material(
+        color: selected
+            ? Color.lerp(colors.card, colors.primary, .055)
+            : colors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+            color: selected
+                ? colors.primary
+                : colors.border.withValues(alpha: .65),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
         ),
       ),
     );

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jnext/features/forum/forum_comment_layout.dart';
+import 'package:jnext/features/profile/profile_widgets.dart';
 import 'package:jnext/features/forum/remote_post_reader.dart';
 import 'package:jnext/features/forum/post_entry.dart';
 
@@ -47,21 +48,30 @@ void main() {
             tester.renderObject(firstBody),
           );
           await tester.pumpAndSettle();
+          Finder avatar(String name) => find.descendant(
+            of: author(name),
+            matching: find.byType(PersonAvatar),
+          );
           final firstInset =
-              tester.getTopLeft(author('首楼回复者')).dx -
+              tester.getTopLeft(avatar('首楼回复者')).dx -
               tester.getTopLeft(firstBody).dx;
-          final replyColumn = tester.getTopLeft(author('首楼回复者')).dx;
-          expect(firstInset, ForumCommentLayout.contentInset);
+          final replyColumn = tester.getTopLeft(avatar('首楼回复者')).dx;
+          expect(firstInset, 32);
+          expect(
+            tester.getTopLeft(find.text('首楼作者')).dx -
+                tester.getTopLeft(firstBody).dx,
+            42,
+          );
           final firstGap =
               tester.getTopLeft(author('首楼回复者')).dy -
               tester.getBottomLeft(firstBody).dy;
-          final mainAvatarColumn = tester.getTopLeft(author('首楼作者')).dx;
+          final mainAvatarColumn = tester.getTopLeft(avatar('首楼作者')).dx;
           expect(tester.getTopLeft(firstBody).dx, mainAvatarColumn);
           final body = paragraph('普通评论正文从姓名列开始。');
           await state.scroll.position.ensureVisible(tester.renderObject(body));
           await tester.pumpAndSettle();
           expect(
-            tester.getTopLeft(author('评论回复者')).dx,
+            tester.getTopLeft(avatar('评论回复者')).dx,
             closeTo(replyColumn, .1),
           );
           final time = find.text('2026年1月1日 12:02');

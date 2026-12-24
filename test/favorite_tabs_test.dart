@@ -77,6 +77,41 @@ void main() {
     );
   });
 
+  test(
+    'manual sync uses confirmed history even before the first favorite sync',
+    () async {
+      final site = FavoriteSite();
+      final f = await supplement(fixture: site);
+      final store = MemoryStore();
+      final repo = SupplementCatalog(OrdinaryCatalog(), f.session, store);
+      addTearDown(repo.dispose);
+      final item = SupplementCatalog.movie(
+        site.movie('normal1'),
+        fc2Only: false,
+      );
+      await store.visit(item.id, 'movie', summary: item);
+      final c = ProviderContainer(
+        overrides: [
+          supplementSessionProvider.overrideWithValue(f.session),
+          localStoreProvider.overrideWithValue(store),
+          catalogProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(c.dispose);
+      expect(await c.read(supplementSavedProvider.future), isEmpty);
+      await c.read(supplementSavedProvider.notifier).refresh();
+      expect(
+        site.adapter.calls
+            .where((r) => r.uri.path.startsWith('/api/v4/movies/'))
+            .single
+            .uri
+            .path,
+        '/api/v4/movies/anime1',
+      );
+      expect(c.read(supplementSavedProvider).requireValue.first.id, item.id);
+    },
+  );
+
   test('manual sync resolves unknown categories once and preserves old records on failure', () async {
     final site = FavoriteSite();
     final f = await supplement(fixture: site);

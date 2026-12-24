@@ -7,6 +7,15 @@ final forumReadRepositoryProvider = Provider<ForumReadRepository?>(
   (ref) => null,
 );
 
+/// Only a site message about this exact thread qualifies. A bare 404,
+/// permission denial or a missing floor is not evidence of a missing thread.
+class MissingForumThread extends CatalogAccessFailure {
+  const MissingForumThread()
+    : super('原帖暂不可用，可能已被删除或正在审核', kind: CatalogFailureKind.unavailable);
+}
+
+enum FavoritePostResult { unavailable }
+
 /// The deadline only enables a manual retry. No request is scheduled.
 class ForumSearchLimit extends CatalogFailure {
   ForumSearchLimit(this.retryAt)

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
@@ -128,6 +130,26 @@ class _SitePmListState extends ConsumerState<SitePmList>
     load();
   }
 
+  bool retryMore = false;
+  int refreshId = 0;
+
+  Future<void> _refreshUnread(
+    Future<bool?> result,
+    String owner,
+    int id,
+  ) async {
+    final unread = await result;
+    if (!mounted ||
+        id != refreshId ||
+        unread == null ||
+        ref.read(profileProvider).asData?.value.owner != owner) {
+      return;
+    }
+    ref
+        .read(siteUnreadProvider.notifier)
+        .update(owner, unread || (data?.items.any((m) => m.unread) ?? false));
+  }
+
   Future<void> load({bool more = false}) async {
     if (busy) return;
     setState(() {
@@ -136,12 +158,13 @@ class _SitePmListState extends ConsumerState<SitePmList>
     });
     final owner = ref.read(profileProvider).asData?.value.owner;
     try {
-      final result = await ref
-          .read(siteMessagesProvider)!
-          .list(next: more ? data?.next : null);
-      final unread = more
+      final repo = ref.read(siteMessagesProvider)!;
+      final id = more ? refreshId : ++refreshId;
+      // Attach the error handler immediately, even if the list itself fails.
+      final badge = more || owner == null
           ? null
-          : await ref.read(siteMessagesProvider)!.unread();
+          : Future<bool?>.sync(repo.unread).onError<Object>((_, _) => null);
+      final result = await repo.list(next: more ? data?.next : null);
       if (!mounted || ref.read(profileProvider).asData?.value.owner != owner) {
         return;
       }
@@ -151,15 +174,19 @@ class _SitePmListState extends ConsumerState<SitePmList>
           ...result.items,
         ], next: result.next),
       );
-      // Keep the notice portion unknown until it can be read without side effects.
-      if (owner != null &&
-          (unread != null || result.items.any((m) => m.unread))) {
-        ref
-            .read(siteUnreadProvider.notifier)
-            .update(owner, unread == true || result.items.any((m) => m.unread));
+      if (owner != null && badge != null) {
+        if (result.items.any((m) => m.unread)) {
+          ref.read(siteUnreadProvider.notifier).update(owner, true);
+        }
+        unawaited(_refreshUnread(badge, owner, id));
       }
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (mounted) {
+        setState(() {
+          error = e;
+          retryMore = more;
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -204,7 +231,7 @@ class _SitePmListState extends ConsumerState<SitePmList>
                     ? (error as CatalogFailure).message
                     : '私信读取失败',
                 action: '重试',
-                onAction: () => load(more: data?.next != null),
+                onAction: () => load(more: retryMore),
               ),
             if (data?.items.isEmpty == true && !busy)
               const StatusView(message: '暂无私信会话'),
@@ -292,7 +319,12 @@ class _SiteChatPageState extends ConsumerState<SiteChatPage> {
     try {
       final repo = ref.read(siteMessagesProvider)!;
       form = await repo.prepare(widget.uid);
-      await repo.send(form!, input.text);
+      final verified = await repo.send(form!, input.text);
+      if (!mounted ||
+          form!.owner != ref.read(profileProvider).asData?.value.owner) {
+        return;
+      }
+      data = verified;
       input.clear();
       if (mounted) inform(context, '私信已发送', kind: AppFeedbackKind.success);
     } catch (e) {
@@ -305,7 +337,6 @@ class _SiteChatPageState extends ConsumerState<SiteChatPage> {
     } finally {
       if (mounted) {
         setState(() => busy = false);
-        if (error == null) await load();
       }
     }
   }
