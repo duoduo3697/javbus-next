@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/data/cache_snapshots.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/state/feed_controller.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
@@ -12,7 +13,10 @@ import 'support.dart';
 
 class ControlledRepository implements CatalogRepository {
   @override
-  Future<List<CatalogItem>> summaries(Iterable<String> ids) async =>
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  }) async =>
       (await Future.wait(ids.map(summary))).whereType<CatalogItem>().toList();
 
   @override
@@ -36,6 +40,42 @@ class ControlledRepository implements CatalogRepository {
   }
 }
 
+class _PreviewRepository extends ControlledRepository
+    implements CatalogSnapshots {
+  @override
+  Future<ContentPage?> cachedFeed(
+    FeedQuery query,
+    int page, {
+    Uri? pageUrl,
+  }) async => const ContentPage([_previewA, itemB], null);
+
+  @override
+  Future<CatalogItem?> refreshDetail(
+    String id, {
+    bool includeActorWorks = true,
+  }) => load(id);
+}
+
+class _CountedItem extends CatalogItem {
+  _CountedItem(String id)
+    : super(id: id, kind: ContentKind.movie, title: '', subtitle: '', body: '');
+
+  int reads = 0;
+  @override
+  String get id {
+    reads++;
+    return super.id;
+  }
+}
+
+const _previewA = CatalogItem(
+  id: 'javbus:movie:a',
+  kind: ContentKind.movie,
+  title: 'preview',
+  subtitle: '',
+  body: '',
+);
+
 const itemA = CatalogItem(
   id: 'javbus:movie:a',
   kind: ContentKind.movie,
@@ -52,6 +92,70 @@ const itemB = CatalogItem(
 );
 
 void main() {
+  test('pagination indexes new IDs once, replaces duplicates in place and releases rows on disposal', () async {
+    final repo = ControlledRepository();
+    final feed = FeedController(repo, const FeedQuery(ContentKind.movie));
+    final rows = List.generate(100, (i) => _CountedItem('movie-$i'));
+    for (var page = 0; page < 10; page++) {
+      final loading = feed.loadMore();
+      repo.calls.last.complete(
+        ContentPage(rows.sublist(page * 10, page * 10 + 10), page + 1),
+      );
+      await loading;
+    }
+    expect(rows.map((row) => row.reads), everyElement(1));
+    final published = feed.items;
+    final updated = _CountedItem('movie-4');
+    final last = feed.loadMore();
+    repo.calls.last.complete(ContentPage([updated, itemA, _previewA], null));
+    await last;
+    expect(feed.items, hasLength(101));
+    expect(feed.items[4], same(updated));
+    expect(feed.items.last, same(_previewA));
+    expect(published[4], same(rows[4]));
+    expect(published, hasLength(100));
+    feed.dispose();
+    expect(feed.items, isEmpty);
+  });
+
+  for (final denied in [false, true]) {
+    test(
+      'retry merges with confirmed rows only after a preview, access denied=$denied',
+      () async {
+        final repo = _PreviewRepository();
+        final url = Uri.https('example.test', '/page/2');
+        final feed = FeedController(
+          repo,
+          const FeedQuery(ContentKind.movie),
+          initialPage: ContentPage([itemA], 1, nextUrl: url),
+        );
+        addTearDown(feed.dispose);
+        final preview = Completer<void>();
+        feed.addListener(() {
+          if (feed.items.length == 2 && !preview.isCompleted) {
+            preview.complete();
+          }
+        });
+        final load = feed.loadMore();
+        await preview.future;
+        expect(feed.items, [_previewA, itemB]);
+        repo.calls.single.completeError(
+          denied
+              ? const CatalogAccessFailure('denied')
+              : const CatalogFailure('offline'),
+        );
+        await load;
+        expect(feed.items, denied ? isEmpty : [_previewA, itemB]);
+        final retry = feed.retry();
+        expect(repo.urls, [url, url]);
+        repo.calls.last.complete(const ContentPage([], null));
+        await retry;
+        expect(feed.items, denied ? isEmpty : [itemA]);
+        expect(feed.error, isNull);
+      },
+    );
+  }
+
   test('a visible actress snapshot can be saved after its repository cache entry was evicted', () async {
     final store = MemoryStore();
     final container = ProviderContainer(

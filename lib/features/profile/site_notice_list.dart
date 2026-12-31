@@ -92,9 +92,9 @@ class _SiteNoticeListState extends ConsumerState<SiteNoticeList>
       listenable: widget.feed,
       builder: (context, _) {
         final feed = widget.feed;
-        final rows = feed.items
-            .where((n) => !unreadOnly || n.wasUnread)
-            .toList();
+        final rows = unreadOnly
+            ? feed.items.where((n) => n.wasUnread).toList()
+            : feed.items;
         return Column(
           children: [
             Padding(
@@ -153,9 +153,7 @@ class _SiteNoticeListState extends ConsumerState<SiteNoticeList>
                                 StatusView(
                                   message: feed.error!,
                                   action: '重试',
-                                  onAction: feed.busy
-                                      ? null
-                                      : () => feed.load(),
+                                  onAction: feed.busy ? null : feed.retry,
                                 ),
                               if (!feed.busy &&
                                   rows.isEmpty &&

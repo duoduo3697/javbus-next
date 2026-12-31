@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,11 +24,20 @@ class ResourceSearchRepository {
       receiveTimeout: const Duration(seconds: 15),
       followRedirects: false,
       validateStatus: (_) => true,
-      responseType: ResponseType.plain,
+      responseType: ResponseType.stream,
       headers: {'User-Agent': 'Mozilla/5.0', 'Accept': 'text/html'},
     );
   }
   final Dio _dio;
+
+  // The limit is on decoded Dart string length. A UTF-16 code unit costs
+  // at most three UTF-8 bytes, plus a possible BOM for the whole document.
+  static const _maxLength = 2 * 1024 * 1024;
+  static const _maxBytes = 3 * _maxLength + 3;
+  static const _malformed = CatalogFailure(
+    '来源返回了异常页面',
+    kind: CatalogFailureKind.malformed,
+  );
 
   void close() => _dio.close(force: true);
 
@@ -36,10 +48,17 @@ class ResourceSearchRepository {
     Uri? referer,
   }) async {
     if (!site.accepts(uri)) throw const CatalogFailure('资源地址无效');
+    // The parent token is shared across sources. Rejecting one response
+    // must stop its transport without cancelling the other searches.
+    final request = CancelToken();
+    final cancellation = cancel.whenCancel.asStream().listen((error) {
+      if (!request.isCancelled) request.cancel(error.error);
+    });
     try {
-      final response = await _dio.getUri<String>(
+      if (cancel.cancelError case final error?) throw error;
+      final response = await _dio.getUri<ResponseBody>(
         uri,
-        cancelToken: cancel,
+        cancelToken: request,
         options: Options(
           headers: referer != null && site.accepts(referer)
               ? {'Referer': referer.toString()}
@@ -58,18 +77,38 @@ class ResourceSearchRepository {
           kind: CatalogFailureKind.denied,
         );
       }
+      final body = response.data;
       if (response.statusCode != 200 ||
-          response.data == null ||
-          response.data!.length > 2 * 1024 * 1024 ||
+          body == null ||
           !(response.headers.value('content-type') ?? '')
               .toLowerCase()
               .contains('text/html')) {
-        throw const CatalogFailure(
-          '来源返回了异常页面',
-          kind: CatalogFailureKind.malformed,
-        );
+        throw _malformed;
       }
-      return response.data!;
+      final declared = int.tryParse(
+        response.headers.value('content-length') ?? '',
+      );
+      if (declared != null &&
+          declared > _maxBytes &&
+          response.headers['content-encoding'] == null) {
+        throw _malformed;
+      }
+      final text = StringBuffer();
+      final decoder = const Utf8Decoder(allowMalformed: true)
+          .startChunkedConversion(StringConversionSink.fromStringSink(text));
+      var received = 0;
+      await for (final chunk in body.stream) {
+        received += chunk.length;
+        if (received > _maxBytes) throw _malformed;
+        decoder.add(chunk);
+        if (text.length > _maxLength) throw _malformed;
+      }
+      decoder.close();
+      if (text.length > _maxLength) throw _malformed;
+      return text.toString();
+    } on CatalogFailure {
+      if (!request.isCancelled) request.cancel();
+      rethrow;
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
       throw CatalogFailure(
@@ -80,6 +119,18 @@ class ResourceSearchRepository {
             ? CatalogFailureKind.timeout
             : CatalogFailureKind.connection,
       );
+    } on Exception {
+      // An adapter can surface a socket error after the headers arrived.
+      if (cancel.cancelError case final error?) throw error;
+      if (!request.isCancelled) request.cancel();
+      throw const CatalogFailure(
+        '无法连接资源来源，请重试',
+        kind: CatalogFailureKind.connection,
+      );
+    } finally {
+      // This subscription only forwards the parent token. Detaching it is
+      // synchronous and has no I/O that should delay the page result.
+      unawaited(cancellation.cancel());
     }
   }
 

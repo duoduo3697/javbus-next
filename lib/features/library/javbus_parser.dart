@@ -363,6 +363,7 @@ abstract final class JavbusParser {
     Uri page, {
     String? href,
     String? name,
+    String? favoritePageUrl,
   }) {
     href ??= node.attributes['href'];
     if (href == null) return null;
@@ -381,7 +382,7 @@ abstract final class JavbusParser {
       body: '',
 
       pageUrl: taxonomyUri(id).toString(),
-      favoritePageUrl: movieId(page) != null ? page.toString() : null,
+      favoritePageUrl: favoritePageUrl,
       coverUrl: imageUri(
         page,
         image?.attributes['data-src'] ?? image?.attributes['src'],
@@ -531,6 +532,8 @@ abstract final class JavbusParser {
       return null;
     }
     final code = uri.pathSegments.single.toUpperCase();
+    // Older actor summaries could carry the directory as a movie source.
+    if (code == 'ACTRESSES' || code == 'GENRE') return null;
     return RegExp(r'^[A-Z0-9][A-Z0-9_-]{1,99}$').hasMatch(code)
         ? 'javbus:movie:$code'
         : null;
@@ -726,6 +729,7 @@ abstract final class JavbusParser {
         .toSet()
         .toList();
     final actresses = <String, CatalogItem>{};
+    final favoritePageUrl = page.uri.resolve(page.uri.path).toString();
     for (final node in document.querySelectorAll('.star-name')) {
       final link = node.localName == 'a' ? node : node.querySelector('a[href]');
       if (link == null) continue;
@@ -734,6 +738,7 @@ abstract final class JavbusParser {
         page.uri,
         href: link.attributes['href'],
         name: link.text.trim(),
+        favoritePageUrl: favoritePageUrl,
       );
       if (item != null &&
           (actresses[item.id]?.coverUrl == null || item.coverUrl != null)) {

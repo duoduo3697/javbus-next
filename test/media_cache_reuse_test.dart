@@ -17,6 +17,23 @@ import 'image_decode_test.dart' show png;
 import 'movie_images_test.dart' show themed;
 
 void main() {
+  test('bitmap keys exclude loaders and isolate sessions', () async {
+    final scope = Object();
+    CachedBytesImage source(Object session) => CachedBytesImage(
+      identity: ('local-thumbnail', 'fixture', 10, 20),
+      scope: session,
+      load: () => throw StateError('obtaining a key must not read bytes'),
+    );
+    final image = source(scope);
+    final key = await image.obtainKey(ImageConfiguration.empty);
+    expect(key, isNot(same(image)));
+    expect(key, await source(scope).obtainKey(ImageConfiguration.empty));
+    expect(
+      key,
+      isNot(await source(Object()).obtainKey(ImageConfiguration.empty)),
+    );
+  });
+
   testWidgets(
     'warm decoded cover survives byte eviction and a different referer; another movie never inherits its frame',
     (tester) async {
@@ -25,7 +42,7 @@ void main() {
       final pending = Completer<Uint8List>();
       final container = ProviderContainer(
         overrides: [
-          catalogMediaLoaderProvider.overrideWithValue((uri, _) {
+          catalogMediaLoaderProvider.overrideWithValue((uri, _, _) {
             loads++;
             return uri.path == '/b' ? pending.future : Future.value(bytes);
           }),
@@ -33,14 +50,18 @@ void main() {
       );
       addTearDown(container.dispose);
       addTearDown(() => PaintingBinding.instance.imageCache.clear());
-      Future<void> mount(String url, String referer) => tester.pumpWidget(
+      // Remove the card, keeping the scope that schedules provider disposal
+      // mounted throughout the list -> detail transition.
+      Future<void> mount([String? url, String? referer]) => tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
           child: themed(
             SizedBox(
               width: 140,
               height: 175,
-              child: CatalogImage(url: url, referer: referer),
+              child: url == null
+                  ? null
+                  : CatalogImage(url: url, referer: referer!),
             ),
           ),
         ),
@@ -75,7 +96,7 @@ void main() {
         isNotNull,
       );
       final initialLoads = loads;
-      await tester.pumpWidget(const SizedBox.shrink());
+      await mount();
       container.invalidate(
         catalogImageProvider((
           url: 'https://images.example.test/a',
@@ -104,7 +125,7 @@ void main() {
         tester.renderObject<RenderImage>(find.byType(RawImage)).image,
         isNull,
       );
-      await tester.pumpWidget(const SizedBox.shrink());
+      await mount();
       pending.complete(bytes);
       await tester.pumpAndSettle();
     },

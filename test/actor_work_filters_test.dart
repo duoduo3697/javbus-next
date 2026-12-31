@@ -231,7 +231,7 @@ void main() {
       );
       expect(
         ProviderScope.containerOf(tester.element(find.byType(ActressDetail)))
-            .read(movieRangeProvider),
+            .read(dbMovieRangeProvider),
         MovieRange.all,
       );
       final container = ProviderScope.containerOf(

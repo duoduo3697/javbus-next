@@ -208,6 +208,7 @@ class _MovieCover extends ConsumerWidget {
                 ),
                 child: CatalogImage(
                   url: url,
+                  priority: true,
                   fallbackUrl: item.coverUrl,
                   referer: item.pageUrl!,
                   aspectRatio: null,
@@ -393,7 +394,8 @@ class _MovieField extends StatelessWidget {
     final content = Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
           SizedBox(
             width:
@@ -403,7 +405,7 @@ class _MovieField extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: 13,
-                height: 1.5,
+                height: 21 / 13,
                 color: context.theme.colors.mutedForeground,
               ),
             ),
@@ -413,7 +415,7 @@ class _MovieField extends StatelessWidget {
               value,
               style: TextStyle(
                 fontSize: 14,
-                height: 1.45,
+                height: 21 / 14,
                 color: link == null && onTap == null
                     ? context.theme.colors.foreground
                     : context.theme.colors.primary,
@@ -421,12 +423,18 @@ class _MovieField extends StatelessWidget {
             ),
           ),
           if (link != null || onTap != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 4, top: 2),
-              child: Icon(
-                FLucideIcons.chevronRight,
-                size: 14,
-                color: context.theme.colors.primary,
+            IgnoreBaseline(
+              child: SizedBox(
+                width: 18,
+                height: MediaQuery.textScalerOf(context).scale(14) * (21 / 14),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Icon(
+                    FLucideIcons.chevronRight,
+                    size: 14,
+                    color: context.theme.colors.primary,
+                  ),
+                ),
               ),
             ),
         ],

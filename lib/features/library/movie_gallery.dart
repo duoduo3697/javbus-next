@@ -32,6 +32,7 @@ class MovieGallery extends StatelessWidget {
       title: coverOnly ? '封面' : null,
       builder: (_, page) => CatalogImage(
         url: images[page].fullSize,
+        priority: true,
         fallbackUrl: images[page].thumbnail,
         referer: item.pageUrl!,
         aspectRatio: null,

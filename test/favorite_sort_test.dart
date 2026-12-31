@@ -90,6 +90,12 @@ void main() {
             .map((e) => e.id)
             .toList();
         expect(order(), items.take(2).map((e) => e.id));
+        ItemGrid grid() => tester.widget(find.byType(ItemGrid));
+        final initial = grid();
+        container.invalidate(loginFavoriteSyncProvider);
+        await tester.pumpAndSettle();
+        expect(grid().items, same(initial.items));
+        expect(grid().badges, same(initial.badges));
         final controller = container.read(favoritesProvider.notifier);
         await controller.toggle(items.last.id, item: items.last, value: true);
         await tester.pumpAndSettle();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -15,11 +16,35 @@ import 'package:jnext/features/local_media/local_media_repository.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/catalog_image_provider.dart';
 import 'package:jnext/shared/widgets/movie_cards.dart';
+import 'package:jnext/shared/widgets/image_retention.dart';
+import 'package:jnext/shared/widgets/zoom_gallery.dart';
 
+import 'image_decode_test.dart' show png;
 import 'local_media_categories_test.dart' show indexed, file, owner;
 import 'local_media_test.dart'
-    show video, other, movie, root, MediaPlatformFixture;
+    show video, other, movie, root, MediaPlatformFixture, MatchingCatalog;
 import 'support.dart';
+
+class _Pictures extends MediaPlatformFixture {
+  _Pictures(this.data);
+  final Uint8List data;
+  final release = Completer<void>();
+  final reads = <String>[];
+  int previews = 0;
+
+  @override
+  Future<Uint8List?> thumbnail(LocalVideo video) async {
+    reads.add(video.file);
+    await release.future;
+    return Uint8List.fromList(data);
+  }
+
+  @override
+  Future<Uint8List?> picture(LocalVideo image) async {
+    if (++previews == 1) throw StateError('temporarily unavailable');
+    return Uint8List.fromList(data);
+  }
+}
 
 Future<void> capture(WidgetTester tester, String name) async {
   if (!const bool.fromEnvironment('JNEXT_CAPTURE_GROUPS')) return;
@@ -165,6 +190,7 @@ void main() {
     bool pending = true,
     bool pictures = false,
     bool dark = false,
+    TestCatalogRepository? catalog,
     ValueNotifier<String?>? account,
   }) async {
     final theme = dark ? AppTheme.dark : AppTheme.light;
@@ -183,9 +209,13 @@ void main() {
           }),
           localStoreProvider.overrideWithValue(media.store),
           preferencesProvider.overrideWithValue(prefs),
-          catalogProvider.overrideWithValue(TestCatalogRepository()),
-          catalogMediaLoaderProvider.overrideWithValue((_, _) async => poster),
-          localVideoThumbnailProvider.overrideWith((_, _) async => poster),
+          catalogProvider.overrideWithValue(catalog ?? TestCatalogRepository()),
+          catalogMediaLoaderProvider.overrideWithValue(
+            (_, _, _) async => poster,
+          ),
+          localMediaPlatformProvider.overrideWithValue(media.platform),
+          if (media.platform is! _Pictures)
+            localVideoThumbnailProvider.overrideWith((_, _) async => poster),
         ],
         child: MaterialApp(
           theme: AppTheme.material(theme),
@@ -210,6 +240,177 @@ void main() {
     });
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'fast picture scrolling abandons queued files and reuses warm tiles',
+    (tester) async {
+      final data = (await tester.runAsync(() => png(100, 100)))!;
+      final platform = _Pictures(data)
+        ..files = List.generate(240, (i) => file('photo-$i.png', 'file$i'));
+      final media = LocalMediaRepository(MemoryStore(), platform);
+      await media.add(root);
+      await media.scan(root);
+      await mount(tester, media, pictures: true);
+      final state = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final position = state.position;
+      final grid = find.byType(LocalMediaPage);
+      final container = ProviderScope.containerOf(tester.element(grid));
+      expect(platform.reads, hasLength(2));
+      for (final t in [.3, .6, 1.0]) {
+        position.jumpTo(position.maxScrollExtent * t);
+        await tester.pumpAndSettle();
+      }
+      expect(platform.reads, hasLength(2));
+      final tiles = find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            (w.properties.label?.startsWith('photo-') ?? false),
+        skipOffstage: false,
+      );
+      final count = tiles.evaluate().length;
+      platform.release.complete();
+      await tester.pumpAndSettle();
+      expect(platform.reads.length, count + 2);
+      expect(platform.reads, contains(media.images.last.file));
+      expect(find.byType(Image), findsWidgets);
+      final last = media.images.last.file;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 150)),
+      );
+      await tester.pumpAndSettle();
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(
+        platform.reads.where((f) => f == media.images.first.file),
+        hasLength(2),
+      );
+      container.read(imageRetentionProvider).clear();
+      await tester.pumpAndSettle();
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(platform.reads.where((f) => f == last), hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'local preview retries, then releases its single-use bitmap on return',
+    (tester) async {
+      final data = (await tester.runAsync(() => png(300, 200)))!;
+      final platform = _Pictures(data)..files = [file('photo.png', 'one')];
+      platform.release.complete();
+      final media = LocalMediaRepository(MemoryStore(), platform);
+      await media.add(root);
+      await media.scan(root);
+      await mount(tester, media, pictures: true);
+      await tester.tap(find.bySemanticsLabel('photo.png'));
+      await tester.pumpAndSettle();
+      expect(platform.previews, 1);
+      await tester.tap(find.text('图片读取失败，点击重试'));
+      // The viewer accepts a second tap to zoom.
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(platform.previews, 2);
+      expect(find.text('图片读取失败，点击重试'), findsNothing);
+      final provider = tester
+          .widget<Image>(
+            find.descendant(
+              of: find.byType(ZoomGallery),
+              matching: find.byType(Image),
+            ),
+          )
+          .image;
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      final cache = PaintingBinding.instance.imageCache;
+      expect(cache.containsKey(key), isTrue);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(cache.containsKey(key), isFalse);
+      expect(platform.previews, 2);
+      expect(find.bySemanticsLabel('photo.png'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('pictures without directories only offer directory management', (
+    tester,
+  ) async {
+    final media = LocalMediaRepository(MemoryStore(), MediaPlatformFixture());
+    await mount(tester, media, pictures: true);
+    expect(find.text('尚未添加本地目录'), findsOneWidget);
+    expect(find.text('目录管理'), findsOneWidget);
+    expect(find.text('重新扫描'), findsNothing);
+    expect(find.text('新建组'), findsNothing);
+  });
+
+  testWidgets(
+    'legacy video-only index can discover pictures from the empty grid and reopen them',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1180, 720);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final store = MemoryStore();
+      await store.writeRecord(
+        'local-media/index-v1',
+        jsonEncode({
+          'directories': [root.toJson()],
+          'videos': [video.toJson()],
+        }),
+      );
+      final photo = file('nested.JPG', 'sub/photo');
+      final platform = MediaPlatformFixture()..files = [video, photo];
+      final media = LocalMediaRepository(store, platform);
+      final catalog = MatchingCatalog();
+      await mount(tester, media, pictures: true, dark: true, catalog: catalog);
+      expect(media.images, isEmpty);
+      expect(find.text('尚未收录图片'), findsOneWidget);
+      expect(find.text('图片 · 0 张'), findsNothing);
+      await capture(tester, 'pictures-rescan');
+      await tester.tap(find.text('重新扫描'));
+      await tester.pumpAndSettle();
+      expect(find.text('图片 · 1 张'), findsOneWidget);
+      expect(find.text('重新扫描'), findsNothing);
+      final reopened = LocalMediaRepository(store, platform);
+      await reopened.load();
+      expect(catalog.requests, 0);
+      expect(reopened.images.single.file, photo.file);
+      expect(reopened.videos.single.file, video.file);
+    },
+  );
+
+  testWidgets(
+    'picture scan failure offers one directory retry and never reports an empty folder',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 740);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final platform = MediaPlatformFixture()..fail = true;
+      final media = LocalMediaRepository(MemoryStore(), platform);
+      await media.add(root);
+      final catalog = MatchingCatalog();
+      await mount(tester, media, pictures: true, catalog: catalog);
+      await tester.tap(find.text('重新扫描'));
+      await tester.pumpAndSettle();
+      expect(find.text('尚未收录图片'), findsNothing);
+      expect(find.text('重新扫描'), findsNothing);
+      expect(find.text('重试此目录'), findsOneWidget);
+      await capture(tester, 'pictures-retry');
+      platform
+        ..fail = false
+        ..files = [video, file('summer.webp', 'summer')];
+      await tester.tap(find.text('重试此目录'));
+      await tester.pumpAndSettle();
+      expect(catalog.requests, 0);
+      expect(find.text('重试此目录'), findsNothing);
+      expect(find.text('图片 · 1 张'), findsOneWidget);
+    },
+  );
 
   test('image groups are local, exclusive, owner scoped and preserved on interrupted scans', () async {
     final store = MemoryStore();
@@ -292,6 +493,171 @@ void main() {
       expect(media.videos, hasLength(1));
     },
   );
+  testWidgets(
+    'scroll reuses local cards until grouping changes their actions',
+    (tester) async {
+      final files = [
+        for (var i = 0; i < 80; i++) file('DEMO-$i.mp4', 'file-$i'),
+      ];
+      final media = await indexed(files);
+      await mount(tester, media);
+      final scroll = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(CustomScrollView).first,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      SliverGrid grid() => tester.widget(find.byType(SliverGrid).first);
+      final initial = grid();
+      for (var i = 1; i <= 30; i++) {
+        scroll.jumpTo(i * 12);
+        await tester.pump();
+      }
+      expect(grid(), same(initial));
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      await media.saveFilmGroup(owner, '新影片组', {files[0].id, files[1].id});
+      await tester.pumpAndSettle();
+      expect(grid().delegate.estimatedChildCount, files.length - 1);
+      expect(find.text('影片组 · 2 个文件'), findsOneWidget);
+      await tester.tap(find.text('新影片组'));
+      await tester.pumpAndSettle();
+      expect(find.text(files[0].name), findsOneWidget);
+      expect(find.text(files[1].name), findsOneWidget);
+      expect(find.text(files[2].name), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'film groups preserve group order, visible member order and account scope',
+    (tester) async {
+      final account = ValueNotifier<String?>(owner);
+      final files = [for (var i = 0; i < 6; i++) file('DEMO-00$i.mp4', 'f$i')];
+      final media = await indexed(files);
+      await media.saveFilmGroup(owner, '先建', {files[4].id, files[2].id});
+      await media.saveFilmGroup(owner, '后建', {files[0].id});
+      await media.saveFilmGroup('javbus:user:two', '其他账号', {files[3].id});
+      await media.bind(files[5].id, owner, movie.id);
+      await media.bind(files[4].id, owner, movie.id);
+      await mount(tester, media, account: account);
+      List<String> titles() => tester
+          .widgetList<MovieCard>(find.byType(MovieCard))
+          .map((card) => card.content.title)
+          .toList();
+      expect(titles(), ['先建', '后建', files[1].name, files[3].name]);
+      expect(find.text('影片组 · 1 个文件'), findsNWidgets(2));
+      await media.bind(files[4].id, owner, null);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('先建'));
+      await tester.pumpAndSettle();
+      expect(titles(), [files[2].name, files[4].name]);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      account.value = 'javbus:user:two';
+      await tester.pumpAndSettle();
+      expect(titles(), [
+        '其他账号',
+        for (final f in files)
+          if (f != files[3]) f.name,
+      ]);
+    },
+  );
+
+  for (final pictures in [false, true]) {
+    testWidgets(
+      'picker keeps the grid and hidden choices, excludes newly owned files (pictures=$pictures)',
+      (tester) async {
+        final ext = pictures ? 'jpg' : 'mp4';
+        final files = [
+          for (var i = 0; i < 60; i++) file('Test-$i.$ext', 'f$i'),
+        ];
+        final media = await indexed(files);
+        await mount(tester, media, pictures: pictures);
+        await tester.tap(find.text('新建组'));
+        await tester.pumpAndSettle();
+        final cards = find.byType(MovieCard);
+        SliverGrid grid() => tester.widget(find.byType(SliverGrid));
+        final initial = grid();
+        final otherCard = tester.widget<MovieCard>(cards.at(1));
+        await tester.tap(cards.first);
+        await tester.pumpAndSettle();
+        expect(tester.widget<MovieCard>(cards.first).selected, isTrue);
+        expect(tester.widget<MovieCard>(cards.at(1)), same(otherCard));
+        final position = Scrollable.of(tester.element(cards.first)).position;
+        position.jumpTo(360);
+        await tester.pump();
+        expect(grid(), same(initial));
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+
+        Future<void> search(String query) async {
+          await tester.enterText(find.byType(TextField), query);
+          await tester.pumpAndSettle();
+        }
+
+        await search('TEST-21.');
+        expect(tester.widget<MovieCard>(cards).id, files[21].id);
+        await tester.tap(cards);
+        await tester.pumpAndSettle();
+        await search('no match');
+        expect(cards, findsNothing);
+        expect(find.text('已选 2 项'), findsOneWidget);
+        await media.saveFilmGroup(owner, '其他组', {
+          files[0].id,
+        }, pictures: pictures);
+        await tester.pumpAndSettle();
+        expect(find.text('已选 1 项'), findsOneWidget);
+        await search('Test-0.');
+        expect(tester.widget<MovieCard>(cards).enabled, isFalse);
+        expect(tester.widget<MovieCard>(cards).selected, isFalse);
+        expect(find.text('已在「其他组」'), findsOneWidget);
+        await search('');
+        expect(grid().delegate.estimatedChildCount, files.length);
+        expect(tester.widget<MovieCard>(cards.first).id, files[1].id);
+        await tester.tap(cards.first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('下一步'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '新组');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('保存'));
+        await tester.pumpAndSettle();
+        final groups = media.groupsFor(owner, pictures: pictures);
+        expect(groups, hasLength(2));
+        expect(groups.first.files, {files[0].id});
+        expect(groups.last.files, {files[1].id, files[21].id});
+      },
+    );
+  }
+
+  testWidgets(
+    'picker finds a film by its second file and selects all segments once',
+    (tester) async {
+      final media = await indexed([video, other]);
+      await media.bind(video.id, owner, movie.id, summary: movie);
+      await media.bind(other.id, owner, movie.id, summary: movie);
+      await mount(tester, media, pending: false);
+      await tester.tap(find.text('新建组'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'cd2.mkv');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(MovieCard));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 1 项'), findsOneWidget);
+      await tester.tap(find.text('下一步'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '分段');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(media.groupsFor(owner).single.files, {video.id, other.id});
+    },
+  );
+
   testWidgets(
     'card selection creates a group, excludes owned items, opens and dissolves without file changes',
     (tester) async {

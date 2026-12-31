@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,8 +40,12 @@ class TimedSnapshots extends SnapshotForum implements ForumClock {
   ], uri: super.saved.uri);
   ForumThreadPage? retryPage;
   @override
-  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) =>
-      retryPage != null
+  Future<ForumThreadPage> thread(
+    String id, {
+    Uri? pageUrl,
+    String? pid,
+    CancelToken? cancelToken,
+  }) => retryPage != null
       ? Future.value(retryPage)
       : super.thread(id, pageUrl: pageUrl, pid: pid);
 

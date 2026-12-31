@@ -73,7 +73,7 @@ class SearchOverview extends ConsumerWidget {
           final movies = session.movies,
               actors = session.actors,
               posts = session.posts;
-          final films = [for (final match in movies.matches) match.display];
+          final films = movies.items;
           final people = actors.items;
           final threads = posts.items;
           final library =

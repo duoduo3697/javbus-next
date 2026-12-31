@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,11 +15,32 @@ import 'package:jnext/features/library/javbus_parser.dart';
 import 'package:jnext/features/library/javbus_repository.dart';
 import 'package:jnext/features/profile/profile_repository.dart';
 import 'package:jnext/shared/data/catalog.dart';
+import 'package:jnext/shared/data/disk_cache.dart';
 import 'package:jnext/shared/data/site_cookie_jar.dart';
 import 'package:jnext/shared/state/app_state.dart';
 
 import 'javbus_test.dart' show fixture, page, body, client, FixtureAdapter;
 import 'support.dart';
+
+// Observe the actual Dio adapter configuration without opening a socket.
+class _OfflineClient implements HttpClient {
+  @override
+  Duration idleTimeout = Duration.zero;
+  @override
+  Duration? connectionTimeout;
+  int attempts = 0;
+  bool closed = false;
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    attempts++;
+    throw const SocketException('offline');
+  }
+
+  @override
+  void close({bool force = false}) => closed = true;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class DelayedAdapter implements HttpClientAdapter {
   final response = Completer<ResponseBody>();
@@ -35,11 +56,13 @@ class DelayedAdapter implements HttpClientAdapter {
 
 class MemorySession implements SessionStore {
   String? value;
+  int writes = 0;
   bool fail = false;
   @override
   Future<String?> read() async => value;
   @override
   Future<void> write(String raw) async {
+    writes++;
     if (fail) throw StateError('secure storage unavailable');
     value = raw;
   }
@@ -217,8 +240,11 @@ class FakeSite {
 class ActorFallbackSite extends FakeSite {
   bool missingAll = false;
   bool onlyUnrelatedWorks = false;
+  ResponseBody? searchResponse;
+  ResponseBody? firstFilmResponse;
   @override
   ResponseBody respond(RequestOptions r) {
+    if (r.uri.path == '/actresses') return body(fixture('actresses'));
     if (r.uri.path == '/star/alpha') {
       if (onlyUnrelatedWorks) {
         return body(fixture('actress').replaceAll('DEMO-001', 'DEMO-002'));
@@ -231,9 +257,13 @@ class ActorFallbackSite extends FakeSite {
       );
     }
     if (r.uri.path.startsWith('/search/')) {
-      return body(fixture('list').replaceAll('/page/7', '/search/fixture/7'));
+      return searchResponse ??
+          body(fixture('list').replaceAll('/page/7', '/search/fixture/7'));
     }
-    if (r.uri.path == '/DEMO-002' ||
+    if (r.uri.path.toUpperCase() == '/DEMO-002' && firstFilmResponse != null) {
+      return firstFilmResponse!;
+    }
+    if (r.uri.path.toUpperCase() == '/DEMO-002' ||
         (missingAll && r.uri.path == '/DEMO-001')) {
       return body(moviePage().replaceAll('/star/alpha', '/star/unrelated'));
     }
@@ -275,6 +305,154 @@ Future<ProviderContainer> containerFor(
 }
 
 void main() {
+  test('only the main transport extends idle reuse and failed reads are not replayed', () async {
+    final clients = <_OfflineClient>[];
+    await HttpOverrides.runZoned(
+      () async {
+        final auth = AuthRepository(store: MemorySession());
+        final public = JavbusClient();
+        try {
+          for (final transport in [auth.client, public, auth.client]) {
+            await expectLater(
+              transport.get(Uri.parse('$javbusOrigin/')),
+              throwsA(isA<CatalogNetworkFailure>()),
+            );
+          }
+          expect(clients.map((c) => c.attempts), [2, 1]);
+          expect(clients.first.idleTimeout, const Duration(seconds: 12));
+          expect(clients.last.idleTimeout, const Duration(seconds: 3));
+          expect(clients.first.connectionTimeout, const Duration(seconds: 12));
+        } finally {
+          auth.dispose();
+          public.close();
+        }
+      },
+      createHttpClient: (_) {
+        final client = _OfflineClient();
+        clients.add(client);
+        return client;
+      },
+    );
+    expect(clients.every((c) => c.closed), isTrue);
+  });
+
+  test(
+    'unchanged verification, pages and same-site media reuse one secure write',
+    () async {
+      final site = FakeSite(), vault = MemorySession();
+      final auth = await authenticated(site, vault);
+      addTearDown(auth.dispose);
+      final home = Uri.parse('$javbusOrigin/forum/');
+      await auth.verify();
+      await Future.wait([
+        for (var i = 0; i < 12; i++) ...[
+          auth.client.get(home),
+          auth.client.media(home.resolve('misc.php'), referer: home),
+        ],
+      ]);
+      expect(vault.writes, 1);
+      await auth.logout();
+      expect(vault.value, isNull);
+      site.expired = false;
+      site.uid = '43';
+      await auth.beginLogin();
+      await auth.login(
+        username: 'fixture',
+        password: 'fixture',
+        captcha: 'fixture',
+      );
+      await auth.verify();
+      expect(vault.writes, 2);
+      expect(vault.value, contains('fake-43'));
+      expect(vault.value, isNot(contains('fake-42')));
+    },
+  );
+
+  test(
+    'redirect, media renewal, deletion and identity changes still persist',
+    () async {
+      final vault = MemorySession();
+      final initial = await authenticated(FakeSite(), vault);
+      initial.dispose();
+      final home = Uri.parse('$javbusOrigin/forum/');
+      final adapter = FixtureAdapter((r) {
+        if (r.uri.path == '/redirect') {
+          return body(
+            '',
+            status: 302,
+            headers: {
+              'location': ['/'],
+              'set-cookie': ['extra=fake; Path=/; Secure; Max-Age=60'],
+            },
+          );
+        }
+        if (r.uri.path == '/renew') {
+          return ResponseBody.fromBytes(
+            [1],
+            200,
+            headers: {
+              'content-type': ['image/png'],
+              'set-cookie': ['extra=fake; Path=/; Secure; Max-Age=120'],
+            },
+          );
+        }
+        if (r.uri.path == '/delete') {
+          return body(
+            '',
+            headers: {
+              'set-cookie': ['extra=; Path=/; Max-Age=0'],
+            },
+          );
+        }
+        return body(userPage('42').replaceAll('虚构用户42', '新名称'));
+      });
+      final auth = AuthRepository(store: vault, client: client(adapter));
+      addTearDown(auth.dispose);
+      await auth.initialize();
+      await auth.client.get(home.resolve('/redirect'));
+      expect(adapter.calls.last.headers['cookie'], contains('extra=fake'));
+      expect(vault.writes, 2);
+      await auth.client.media(home.resolve('/renew'), referer: home);
+      expect(vault.writes, 3);
+      expect(vault.value, contains('Max-Age=120'));
+      await auth.client.get(home.resolve('/delete'));
+      expect(vault.writes, 4);
+      expect(vault.value, isNot(contains('extra=fake')));
+      await auth.verify();
+      expect(vault.writes, 5);
+      expect(vault.value, contains('新名称'));
+    },
+  );
+
+  test(
+    'failed persistence retries unchanged bytes once and expires in order',
+    () async {
+      final vault = MemorySession();
+      final auth = await authenticated(FakeSite(), vault);
+      addTearDown(auth.dispose);
+      final home = Uri.parse('$javbusOrigin/forum/');
+      await auth.client.cookies.saveFromResponse(home, [
+        Cookie.fromSetCookieValue('renewed=fake; Path=/; Max-Age=60'),
+      ]);
+      vault.fail = true;
+      await expectLater(auth.persist(), throwsStateError);
+      expect(vault.value, isNot(contains('renewed=fake')));
+      vault.fail = false;
+      await Future.wait([
+        auth.persist(),
+        auth.persist(),
+        auth.client.get(home),
+      ]);
+      expect(vault.writes, 3);
+      expect(vault.value, contains('renewed=fake'));
+      final pending = auth.persist();
+      await auth.expire();
+      await pending;
+      await auth.persist();
+      expect(vault.value, isNull);
+    },
+  );
+
   test(
     'cancelling login during secure storage cannot leave a restorable session',
     () async {
@@ -542,6 +720,7 @@ void main() {
     expect(auth.user!.uid, '42');
     await auth.verify();
     expect(auth.verified, isTrue);
+    expect(vault.writes, 1);
     expect(site.calls.where((r) => r.uri.path.startsWith('/member/')), isEmpty);
     site.expired = true;
     await expectLater(
@@ -614,6 +793,145 @@ void main() {
     expect(post.uri.queryParameters['code'], 'actress-opaque');
     expect(post.headers['referer'], '$javbusOrigin/DEMO-001');
   });
+  test('actor lookup never requests the directory as a film, including old summaries', () async {
+    final site = ActorFallbackSite();
+    final auth = await authenticated(site, MemorySession());
+    addTearDown(auth.dispose);
+    final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+    final directory = await repo.fetch(const FeedQuery(ContentKind.actress), 0);
+    final entry = directory.items.first;
+    final actor = (await repo.load(entry.id))!;
+    final legacy = CatalogItem(
+      id: actor.id,
+      kind: actor.kind,
+      title: actor.title,
+      subtitle: '',
+      body: '',
+      actressInfo: actor.actressInfo,
+      favoritePageUrl: '$javbusOrigin/actresses',
+    );
+    expect(await SiteFavorites(auth, repo).status(legacy), isFalse);
+    expect(site.calls.where((r) => r.uri.path == '/actresses'), hasLength(1));
+    expect(entry.favoritePageUrl, isNull);
+    expect(repo.find(actor.id)?.favoritePageUrl, isNull);
+    expect(site.posts, 0);
+  });
+
+  test('a saved film supplies the actor source across a directory refresh, never the selected state', () async {
+    final site = ActorFallbackSite();
+    final auth = await authenticated(site, MemorySession());
+    addTearDown(auth.dispose);
+    final root = await Directory.systemTemp.createTemp('actor-source-');
+    addTearDown(() => root.delete(recursive: true));
+    final disk = DiskCache(() async => root);
+    JavbusCatalogRepository open() => JavbusCatalogRepository(
+      MemoryStore(),
+      client: auth.client,
+      cache: disk,
+    );
+    const movie = 'javbus:movie:DEMO-001';
+    const id = 'javbus:actress:alpha';
+    final initial = open();
+    await initial.load(movie);
+    await initial.load(id);
+    final repo = open();
+    await repo.load(movie);
+    await repo.fetch(const FeedQuery(ContentKind.actress), 0);
+    final actor = (await repo.load(id))!;
+    expect(actor.actressInfo?.firstWorks, isNull);
+    site.actress = true;
+    final before = site.calls.toSet();
+    expect(await SiteFavorites(auth, repo).status(actor), isTrue);
+    expect(
+      site.calls.where((r) => !before.contains(r)).map((r) => r.uri.path),
+      ['/DEMO-001'],
+    );
+    expect(site.posts, 0);
+  });
+
+  test(
+    'actor lookup reads each film once across aliases, search and works',
+    () async {
+      final site = ActorFallbackSite()..missingAll = true;
+      final auth = await authenticated(site, MemorySession());
+      addTearDown(auth.dispose);
+      final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+      final actor = (await repo.load('javbus:actress:alpha'))!;
+      final entry = CatalogItem(
+        id: actor.id,
+        kind: actor.kind,
+        title: actor.title,
+        subtitle: '',
+        body: '',
+        actressInfo: actor.actressInfo,
+        favoritePageUrl: '$javbusOrigin/demo-002?from=list#cast',
+      );
+      await expectLater(
+        SiteFavorites(auth, repo).status(entry),
+        throwsA(isA<CatalogFailure>()),
+      );
+      final films = site.calls.where(
+        (r) => r.uri.path.toUpperCase().startsWith('/DEMO-'),
+      );
+      expect(films.map((r) => r.uri.toString()), [
+        '$javbusOrigin/demo-002',
+        '$javbusOrigin/DEMO-001',
+      ]);
+      expect(site.posts, 0);
+    },
+  );
+
+  test(
+    'a missing candidate cannot supply an actor control from its error page',
+    () async {
+      final site = ActorFallbackSite()
+        ..firstFilmResponse = body(moviePage(actress: true), status: 404);
+      final auth = await authenticated(site, MemorySession());
+      addTearDown(auth.dispose);
+      final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+      final actor = (await repo.load('javbus:actress:alpha'))!;
+      expect(await SiteFavorites(auth, repo).status(actor), isFalse);
+      expect(site.calls.where((r) => r.uri.path == '/DEMO-001'), hasLength(1));
+      expect(site.posts, 0);
+    },
+  );
+
+  for (final (status, markup, kind) in [
+    (429, '', CatalogFailureKind.rateLimited),
+    (403, '', CatalogFailureKind.denied),
+    (200, '<form id="challenge-form"></form>', CatalogFailureKind.verification),
+    (200, '<div id="ageVerify"></div>', CatalogFailureKind.verification),
+  ]) {
+    test('actor lookup stops on restricted search ($status $markup)', () async {
+      final site = ActorFallbackSite()
+        ..searchResponse = body(markup, status: status);
+      final auth = await authenticated(site, MemorySession());
+      addTearDown(auth.dispose);
+      final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+      final actor = (await repo.load('javbus:actress:alpha'))!;
+      await expectLater(
+        SiteFavorites(auth, repo).set(actor, true),
+        throwsA(isA<CatalogFailure>().having((e) => e.kind, 'kind', kind)),
+      );
+      expect(site.calls.where((r) => r.uri.path == '/DEMO-001'), isEmpty);
+      expect(site.posts, 0);
+    });
+  }
+
+  test(
+    'actor lookup can still use remaining works when search is unavailable',
+    () async {
+      final site = ActorFallbackSite()..searchResponse = body('', status: 503);
+      final auth = await authenticated(site, MemorySession());
+      addTearDown(auth.dispose);
+      final repo = JavbusCatalogRepository(MemoryStore(), client: auth.client);
+      final actor = (await repo.load('javbus:actress:alpha'))!;
+      expect(await SiteFavorites(auth, repo).status(actor), isFalse);
+      expect(site.calls.where((r) => r.uri.path == '/DEMO-001'), hasLength(1));
+      expect(site.posts, 0);
+    },
+  );
+
   test('actor detail skips a film missing the exact actor control and verifies one write', () async {
     final site = ActorFallbackSite();
     final auth = await authenticated(site, MemorySession());

@@ -161,9 +161,7 @@ abstract final class JavbusForumParser {
         ?.toString();
   }
 
-  static String? userAvatar(String? uid, Document document, Uri base) {
-    if (uid == null || uid.length > 9) return null;
-    final digits = uid.padLeft(9, '0');
+  static Uri? _avatarTemplate(Document document, Uri base) {
     for (final image in document.querySelectorAll(
       '.avatar img,.post_avatar img',
     )) {
@@ -186,12 +184,7 @@ abstract final class JavbusForumParser {
               known.padLeft(9, '0')) {
         continue;
       }
-      return seed
-          .replace(
-            path:
-                '${match[1]}${digits.substring(0, 3)}/${digits.substring(3, 5)}/${digits.substring(5, 7)}/${digits.substring(7)}_avatar_middle.jpg',
-          )
-          .toString();
+      return seed.replace(path: match[1]!);
     }
     return null;
   }
@@ -694,6 +687,22 @@ abstract final class JavbusForumParser {
     if (title.isEmpty || currentBoard == null) {
       throw const CatalogFailure('未能识别帖子资料，请重试');
     }
+    // A missing template is also a page-local result. Never reuse one
+    // across documents or infer it from an unverified author.
+    late final template = _avatarTemplate(page.document, page.uri);
+    String? fallbackAvatar(String? uid) {
+      if (uid == null || uid.length > 9) return null;
+      final prefix = template;
+      if (prefix == null) return null;
+      final digits = uid.padLeft(9, '0');
+      return prefix
+          .replace(
+            path:
+                '${prefix.path}${digits.substring(0, 3)}/${digits.substring(3, 5)}/${digits.substring(5, 7)}/${digits.substring(7)}_avatar_middle.jpg',
+          )
+          .toString();
+    }
+
     final floors = <ForumReply>[];
     final timeAnchors = <(String, String)>[];
     final posts = page.document
@@ -715,6 +724,7 @@ abstract final class JavbusForumParser {
               ? page.document.querySelector('.nthread_other .authi a.au')
               : null);
       final author = text(authorNode);
+      final authorId = userId(authorNode, page.uri);
       final date =
           post.querySelector('#authorposton$pid,#authorposton_$pid') ??
           (firstPost
@@ -762,8 +772,8 @@ abstract final class JavbusForumParser {
                       page.uri,
                     )
                   : null) ??
-              userAvatar(userId(authorNode, page.uri), page.document, page.uri),
-          authorId: userId(authorNode, page.uri),
+              fallbackAvatar(authorId),
+          authorId: authorId,
           signature: signature == null
               ? const []
               : content(signature, page.uri),
@@ -788,7 +798,7 @@ abstract final class JavbusForumParser {
         (firstFloor?.authorId == null || firstFloor?.authorId == publisherId
             ? firstFloor?.avatarUrl
             : null) ??
-        userAvatar(publisherId, page.document, page.uri);
+        fallbackAvatar(publisherId);
     final views = viewCount(
       text(
         page.document.querySelector(

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
@@ -35,6 +36,16 @@ class JavbusPage {
 
 /// Site-only transport. Cookie persistence and account ownership belong to auth.
 class JavbusClient {
+  // Keep the main session's own connections across short reading pauses.
+  // Login challenges and public images still use separate default transports.
+  factory JavbusClient.forSession() => JavbusClient(
+    dio: Dio()
+      ..httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () =>
+            HttpClient()..idleTimeout = const Duration(seconds: 12),
+      ),
+  );
+
   JavbusClient({Dio? dio, DefaultCookieJar? cookies})
     : _dio = dio ?? Dio(),
       _cookies = SiteCookieJar(cookies) {
@@ -79,11 +90,13 @@ class JavbusClient {
     Uri? referer,
     bool allowLogin = false,
     MovieRange? movieRange,
+    CancelToken? cancelToken,
   }) => _request(
     uri,
     referer: referer,
     allowLogin: allowLogin,
     movieRange: movieRange,
+    cancelToken: cancelToken,
   );
   Future<JavbusPage> post(
     Uri uri,
@@ -101,6 +114,7 @@ class JavbusClient {
     Object? data,
     bool allowLogin = false,
     MovieRange? movieRange,
+    CancelToken? cancelToken,
   }) async {
     if (referer != null && !isSiteUri(referer)) {
       throw const CatalogFailure('资源来源页面无效');
@@ -119,6 +133,7 @@ class JavbusClient {
         }
         if (epoch != _epoch) throw const CatalogFailure('账号状态已变化，请重试');
         final cookies = await jar.loadForRequest(target);
+        if (epoch != _epoch) throw const CatalogFailure('账号状态已变化，请重试');
         // Override this read only; do not change the account's catalog preference.
         final range = movieRange;
         final requestCookies = [
@@ -128,7 +143,7 @@ class JavbusClient {
           if (range != null)
             'existmag=${range == MovieRange.all ? 'all' : 'mag'}',
         ];
-        final cancellation = CancelToken();
+        final cancellation = cancelToken ?? CancelToken();
         _pending.add(cancellation);
         Response<String> response;
         try {
@@ -190,7 +205,10 @@ class JavbusClient {
         final document = html.parse(response.data ?? '');
         if (target.path.contains('/doc/driver-verify') ||
             document.querySelector('#ageVerify') != null) {
-          throw const CatalogFailure('网站要求完成成年确认，当前页面暂时无法读取');
+          throw const CatalogFailure(
+            '网站要求完成成年确认，当前页面暂时无法读取',
+            kind: CatalogFailureKind.verification,
+          );
         }
         if (document.querySelector('#challenge-form, #cf-challenge-running') !=
                 null ||
@@ -317,15 +335,20 @@ class JavbusClient {
 
   /// Forum attachments may require the current site cookie. External image hosts
   /// receive only Referer, never site credentials, including across redirects.
-  Future<Uint8List> media(Uri uri, {required Uri referer}) async {
+  Future<Uint8List> media(
+    Uri uri, {
+    required Uri referer,
+    CancelToken? cancelToken,
+  }) async {
     final epoch = _epoch;
     final jar = _cookies;
     var target = uri;
-    final token = CancelToken();
+    final token = cancelToken ?? CancelToken();
     _pending.add(token);
     const limit = 16 * 1024 * 1024;
     try {
       for (var hop = 0; hop < 5; hop++) {
+        if (token.cancelError case final error?) throw error;
         if (!isSiteUri(referer) ||
             target.scheme != 'https' ||
             target.port != 443 ||

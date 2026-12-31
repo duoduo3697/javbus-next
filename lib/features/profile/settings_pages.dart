@@ -134,12 +134,9 @@ class _HistoryBodyState extends ConsumerState<_HistoryBody> {
     final colors = context.theme.colors;
     final ids = kind == null
         ? const <String>[]
-        : ref.watch(browsingProvider(kind)).value ?? const <String>[];
+        : ref.watch(browsingProvider(kind)).value?.ids ?? const <String>[];
     final visible = kind == 'movie'
-        ? _visibleMovies(
-            ids,
-            ref.watch(historySummariesProvider('movie')).value ?? const {},
-          )
+        ? ref.watch(_movieHistoryRowsProvider).ids
         : ids;
     final every = visible.isNotEmpty && visible.every(selected.contains);
     final label = kind == 'movie' ? '影片' : '帖子';
@@ -244,17 +241,23 @@ class _HistoryBodyState extends ConsumerState<_HistoryBody> {
 
 final postReadingPositionsProvider =
     FutureProvider.autoDispose<Map<String, int>>((ref) async {
-      ref.watch(browsingProvider('post'));
-      final values = await ref
-          .read(localStoreProvider)
-          .records('forum-reading/');
+      // Ignore loading transitions that retain the previous history. Opening
+      // an empty history must not read or decode saved positions.
+      final history = ref.watch(
+        browsingProvider('post').select((state) => state.value),
+      );
+      if (history == null || history.ids.isEmpty) return {};
+      const prefix = 'forum-reading/';
+      final values = await ref.read(localStoreProvider).records(prefix);
       final result = <String, int>{};
       for (final entry in values.entries) {
+        final id = entry.key.substring(prefix.length);
+        if (!history.contains(id)) continue;
         try {
           final value = jsonDecode(entry.value) as Map<String, dynamic>;
           final floor = value['floor'];
           if (floor is int && floor > 0 && value['pid'] is String) {
-            result[entry.key.substring('forum-reading/'.length)] = floor;
+            result[id] = floor;
           }
         } on Object {
           /* Older or damaged positions do not invent floor numbers. */
@@ -295,13 +298,14 @@ class HistoryList extends ConsumerWidget {
               onAction: () => ref.invalidate(browsingProvider(kind)),
             ),
           ),
-          data: (ids) {
+          data: (history) {
+            final ids = history.ids;
             if (ids.isEmpty) {
               return const Center(child: StatusView(message: '还没有浏览历史'));
             }
             if (kind == 'movie') {
               return _MovieHistoryGrid(
-                ids: ids,
+                history: history,
                 selected: selected,
                 onToggle: editing ? onToggle : null,
                 onStart: editing ? null : onStart,
@@ -410,112 +414,178 @@ final cacheBytesProvider = FutureProvider.autoDispose<int>(
       await ref.read(platformActionsProvider).cacheBytes(),
 );
 
-final _historyTimesProvider =
-    FutureProvider.family<Map<String, DateTime>, String>((ref, kind) {
-      ref.watch(browsingProvider(kind));
-      return ref.read(localStoreProvider).historyTimes(kind);
-    });
+final _savedSummariesProvider = Provider.autoDispose
+    .family<SavedSummaryCache, String>((ref, kind) => SavedSummaryCache());
 
 final historySummariesProvider = FutureProvider.autoDispose
     .family<Map<String, CatalogItem>, String>((ref, kind) async {
-      final ids = ref.watch(
+      final history = ref.watch(
         browsingProvider(kind).select((value) => value.value),
       );
-      if (ids == null || ids.isEmpty) return {};
-      final items = await ref.watch(catalogProvider).summaries(ids);
+      if (history == null || history.ids.isEmpty) return {};
+      if (history.ids.any(isSupplementCatalogId)) {
+        ref.watch(supplementStatusProvider);
+      }
+      final decoded = ref.watch(_savedSummariesProvider(kind));
+      decoded.retain(
+        history.times.isEmpty ? history.contains : history.times.containsKey,
+      );
+      final items = await ref
+          .watch(catalogProvider)
+          .summaries(history.ids, decoded: decoded);
       return {for (final item in items) item.id: item};
     }, retry: (_, _) => null);
 
-List<String> _visibleMovies(
-  List<String> ids,
-  Map<String, CatalogItem> summaries,
-) => [
-  for (final id in ids)
-    if (summaries[id] == null || !isRemovedOnlineContent(summaries[id]!)) id,
-];
+final _movieHistoryRowsProvider = Provider.autoDispose((ref) {
+  final history = ref.watch(browsingProvider('movie').select((v) => v.value));
+  final saved = ref.watch(historySummariesProvider('movie'));
+  // Dependency reloads retain the previous value inside AsyncLoading. Keep
+  // it for the surviving IDs until the read completes, never after an error.
+  final summaries = saved.hasError ? null : saved.value;
+  final hideSupplement =
+      saved.isLoading && !ref.watch(supplementAvailableProvider);
+  final visible = <String>[];
+  final items = <String, CatalogItem>{};
+  for (final id in history?.ids ?? const <String>[]) {
+    final item = hideSupplement && isSupplementCatalogId(id)
+        ? null
+        : summaries?[id];
+    if (item != null) {
+      if (isRemovedOnlineContent(item)) continue;
+      items[id] = item;
+    }
+    visible.add(id);
+  }
+  return (
+    ids: visible,
+    summaries: items,
+    loading: saved.isLoading && !saved.hasValue,
+  );
+});
 
-class _MovieHistoryGrid extends ConsumerWidget {
+class _MovieHistoryGrid extends ConsumerStatefulWidget {
   const _MovieHistoryGrid({
-    required this.ids,
+    required this.history,
     this.selected,
     this.onToggle,
     this.onStart,
   });
-  final List<String> ids;
+  final BrowsingHistory history;
   final Set<String>? selected;
   final ValueChanged<String>? onToggle, onStart;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_MovieHistoryGrid> createState() => _MovieHistoryGridState();
+}
+
+class _MovieHistoryGridState extends ConsumerState<_MovieHistoryGrid> {
+  Object? _layout;
+  MovieGridMetrics? _metrics;
+  late List<MovieCardContent> _contents;
+
+  @override
+  Widget build(BuildContext context) {
     final size = ref.watch(movieCardSizeProvider);
-    final times = ref.watch(_historyTimesProvider('movie')).asData?.value ?? {};
-    final summaries =
-        ref.watch(historySummariesProvider('movie')).asData?.value ?? {};
+    final times = widget.history.times;
+    final rows = ref.watch(_movieHistoryRowsProvider);
+    // Keep the existing loader through the initial local summary read rather
+    // than laying out a full grid of unavailable cards for a single frame.
+    if (rows.loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final summaries = rows.summaries;
     final showSource = ref.watch(supplementAvailableProvider);
-    final visibleIds = _visibleMovies(ids, summaries);
-    final contents = [
-      for (final id in visibleIds)
-        MovieCardContent(
-          // Keep the same cell height when the menu becomes a check mark.
-          hasAction: true,
-          title: summaries[id]?.displayTitle ?? '内容不可用',
-          code: summaries[id]?.movieCode,
-          date: summaries[id]?.releaseDate,
-          tags: [
-            ...?summaries[id]?.resourceTags,
-            if (showSource && catalogSource(id) != null) catalogSource(id)!,
-          ],
-          history: times[id] == null
-              ? null
-              : movieHistoryTime(times[id]!, compact: true),
-        ),
-    ];
+    final visibleIds = rows.ids;
+    final selected = widget.selected,
+        onToggle = widget.onToggle,
+        onStart = widget.onStart;
     return ScrollToTop(
       child: LayoutBuilder(
-        builder: (context, constraints) => GridView.builder(
-          key: const PageStorageKey('history-movie'),
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
-          gridDelegate: MovieGridMetrics(
-            context,
+        builder: (context, constraints) {
+          // Selecting a card changes its affordance, not its size.
+          final key = (
+            visibleIds,
+            times,
+            summaries,
+            showSource,
+            DateTime.now().year,
             constraints.maxWidth,
             size,
-            contents: contents,
-          ).delegate,
-          itemCount: visibleIds.length,
-          itemBuilder: (context, index) {
-            final id = visibleIds[index];
-            final item = summaries[id];
-            return MovieCard(
-              key: ValueKey(id),
-              id: id,
-              content: contents[index],
-              poster: item?.coverUrl != null && item?.pageUrl != null
-                  ? CatalogImage(
-                      url: item!.coverUrl!,
-                      referer: item.pageUrl!,
-                      aspectRatio: null,
-                      fit: BoxFit.cover,
-                      borderRadius: BorderRadius.zero,
-                      backgroundColor: context.theme.colors.background,
-                    )
-                  : Center(
-                      child: Icon(
-                        FLucideIcons.imageOff,
-                        color: context.theme.colors.mutedForeground,
-                      ),
-                    ),
-              selected: selected?.contains(id),
-              onTap: onToggle != null
-                  ? () => onToggle!(id)
-                  : item == null
-                  ? null
-                  : () => openItem(context, item),
-              onLongPress: onStart == null ? null : () => onStart!(id),
-              metadataAction: selected == null
-                  ? _HistoryMenu(kind: 'movie', id: id, item: item)
-                  : null,
+            movieTablet(context),
+            MediaQuery.textScalerOf(context),
+            Directionality.of(context),
+            Theme.of(context).textTheme.bodyMedium,
+          );
+          if (_layout != key) {
+            _contents = [
+              for (final id in visibleIds)
+                MovieCardContent(
+                  // Keep the same cell height when the menu becomes a check mark.
+                  hasAction: true,
+                  title: summaries[id]?.displayTitle ?? '内容不可用',
+                  code: summaries[id]?.movieCode,
+                  date: summaries[id]?.releaseDate,
+                  tags: [
+                    ...?summaries[id]?.resourceTags,
+                    if (showSource && catalogSource(id) != null)
+                      catalogSource(id)!,
+                  ],
+                  history: times[id] == null
+                      ? null
+                      : movieHistoryTime(times[id]!, compact: true),
+                ),
+            ];
+            _metrics = MovieGridMetrics(
+              context,
+              constraints.maxWidth,
+              size,
+              contents: _contents,
+              ids: visibleIds,
+              previous: _metrics,
             );
-          },
-        ),
+            _layout = key;
+          }
+          final contents = _contents;
+          return GridView.builder(
+            key: const PageStorageKey('history-movie'),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
+            gridDelegate: _metrics!.delegate,
+            itemCount: visibleIds.length,
+            itemBuilder: (context, index) {
+              final id = visibleIds[index];
+              final item = summaries[id];
+              return MovieCard(
+                key: ValueKey(id),
+                id: id,
+                content: contents[index],
+                poster: item?.coverUrl != null && item?.pageUrl != null
+                    ? CatalogImage(
+                        url: item!.coverUrl!,
+                        referer: item.pageUrl!,
+                        aspectRatio: null,
+                        fit: BoxFit.cover,
+                        borderRadius: BorderRadius.zero,
+                        backgroundColor: context.theme.colors.background,
+                      )
+                    : Center(
+                        child: Icon(
+                          FLucideIcons.imageOff,
+                          color: context.theme.colors.mutedForeground,
+                        ),
+                      ),
+                selected: selected?.contains(id),
+                onTap: onToggle != null
+                    ? () => onToggle(id)
+                    : item == null
+                    ? null
+                    : () => openItem(context, item),
+                onLongPress: onStart == null ? null : () => onStart(id),
+                metadataAction: selected == null
+                    ? _HistoryMenu(kind: 'movie', id: id, item: item)
+                    : null,
+              );
+            },
+          );
+        },
       ),
     );
   }

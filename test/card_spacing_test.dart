@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:jnext/features/profile/profile_repository.dart';
 import 'package:jnext/features/profile/settings_pages.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/state/app_state.dart';
@@ -31,7 +33,10 @@ class HistoryCatalog extends TestCatalogRepository {
   );
   int batchReads = 0;
   @override
-  Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  }) async {
     batchReads++;
     return items.where((item) => ids.contains(item.id)).toList();
   }
@@ -41,7 +46,70 @@ class HistoryCatalog extends TestCatalogRepository {
       throw StateError('Use the local batch read');
 }
 
+class _PendingHistoryCatalog extends TestCatalogRepository {
+  var pending = Completer<List<CatalogItem>>();
+  @override
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  }) => pending.future;
+}
+
 void main() {
+  testWidgets(
+    'history waits on first read, retains titles during refresh and falls back on failure',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = MemoryStore(), catalog = _PendingHistoryCatalog();
+      await store.visit('javbus:movie:DEMO-001', 'movie');
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesProvider.overrideWithValue(prefs),
+            localStoreProvider.overrideWithValue(store),
+            catalogProvider.overrideWithValue(catalog),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.material(AppTheme.light),
+            builder: (_, child) => FTheme(data: AppTheme.light, child: child!),
+            home: const Scaffold(body: HistoryList(kind: 'movie')),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(MovieCard), findsNothing);
+      catalog.pending.complete(const [
+        CatalogItem(
+          id: 'javbus:movie:DEMO-001',
+          kind: ContentKind.movie,
+          title: '已有标题',
+          subtitle: '',
+          body: '',
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('已有标题'), findsOneWidget);
+      catalog.pending = Completer<List<CatalogItem>>();
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(HistoryList)),
+      );
+      scope.invalidate(browsingProvider('movie'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(find.text('已有标题'), findsOneWidget);
+        expect(find.text('内容不可用'), findsNothing);
+      }
+      catalog.pending.completeError(StateError('unavailable'));
+      await tester.pumpAndSettle();
+      expect(find.text('内容不可用'), findsOneWidget);
+      expect(find.byTooltip('历史操作'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final kind in [ContentKind.movie, ContentKind.post]) {
     final label = kind == ContentKind.movie ? '影片' : '帖子';
     testWidgets(
@@ -73,8 +141,18 @@ void main() {
         expect(find.text('$label 0'), findsOneWidget);
         if (kind == ContentKind.movie) {
           expect(find.text('高清'), findsOneWidget);
+          for (final item in catalog.items) {
+            expect(
+              find.descendant(
+                of: find.byKey(ValueKey(item.id)),
+                matching: find.textContaining('浏览于'),
+              ),
+              findsOneWidget,
+            );
+          }
+        } else {
+          expect(find.textContaining('浏览于'), findsNothing);
         }
-        expect(find.textContaining('浏览于'), findsNothing);
         await tester.tap(find.byTooltip('历史操作').first);
         await tester.pumpAndSettle();
         await tester.tap(find.text('从历史移除'));

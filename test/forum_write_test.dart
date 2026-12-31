@@ -202,6 +202,14 @@ void main() {
       result.floors.first.comments.single.avatarUrl,
       'https://images.example.test/avatar.png',
     );
+    final mismatched = JavbusForumParser.thread(
+      page(
+        markup.replaceFirst('78_avatar_middle.jpg', '79_avatar_middle.jpg'),
+        path: '/forum/forum.php?mod=viewthread&tid=101&page=2',
+      ),
+      'javbus:post:101',
+    );
+    expect(mismatched.floors.first.avatarUrl, isNull);
   });
   test('dynamic form validates scope, keeps notification fields in memory and parses captcha requirements', () {
     final t = target(ForumWriteKind.reply);

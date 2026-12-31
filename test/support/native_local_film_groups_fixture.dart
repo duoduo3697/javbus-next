@@ -86,7 +86,7 @@ Future<void> main() async {
         localMediaOwnerProvider.overrideWithValue(_owner),
         catalogProvider.overrideWithValue(catalog),
         preferencesProvider.overrideWithValue(prefs),
-        catalogMediaLoaderProvider.overrideWithValue((uri, _) async {
+        catalogMediaLoaderProvider.overrideWithValue((uri, _, _) async {
           final index = int.parse(uri.pathSegments.last);
           return (await rootBundle.load(
             'assets/guest/posters/${_posters[index]}.webp',

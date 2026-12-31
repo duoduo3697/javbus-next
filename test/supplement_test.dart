@@ -223,8 +223,151 @@ supplement({bool restore = true, SupplementSite? fixture}) async {
   return (session: session, site: site, store: store);
 }
 
+class _SummaryReads extends MemoryStore {
+  int reads = 0;
+  @override
+  Future<Map<String, String>> readRecords(Iterable<String> keys) {
+    reads++;
+    return super.readRecords(keys);
+  }
+}
+
+class _DelayedMovie extends SupplementSite {
+  final started = Completer<void>();
+  final response = Completer<ResponseBody>();
+  int reads = 0;
+
+  @override
+  FutureOr<ResponseBody> respond(RequestOptions r) {
+    if (r.uri.path == '/api/v4/movies/sample' && ++reads == 1) {
+      started.complete();
+      return response.future;
+    }
+    return super.respond(r);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('concurrent movie classification, detail and review share one D08 until completion', () async {
+    final site = _DelayedMovie();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    const id = 'javdb:movie:sample';
+    final classification = repo.classifyMovie('sample');
+    await site.started.future;
+    final detail = repo.load(id);
+    final status = repo.review(id);
+    final other = await repo.load('javdb:movie:other');
+    expect(other!.id, 'javdb:movie:other');
+    site.response.complete(jsonBody({'movie': site.movie()}));
+    expect((await classification)['type'], 3);
+    expect((await detail)!.movieInfo, isNotNull);
+    expect(await status, isNull);
+    expect(site.reads, 1);
+    await repo.refreshDetail(id);
+    expect(site.reads, 2);
+  });
+
+  test(
+    'failed shared D08 is removed and a retry can fetch the movie',
+    () async {
+      final site = _DelayedMovie();
+      final f = await supplement(fixture: site);
+      final repo = SupplementCatalog(
+        TestCatalogRepository(),
+        f.session,
+        MemoryStore(),
+      );
+      addTearDown(repo.dispose);
+      final requests = Future.wait([
+        repo.classifyMovie('sample'),
+        repo.classifyMovie('sample'),
+      ]);
+      await site.started.future;
+      site.response.complete(jsonBody(null, status: 503));
+      await expectLater(requests, throwsA(isA<CatalogFailure>()));
+      expect(site.reads, 1);
+      expect((await repo.load('javdb:movie:sample'))!.id, 'javdb:movie:sample');
+      expect(site.reads, 2);
+    },
+  );
+
+  test(
+    'fresh checks around a write do not join or regress to an older D08',
+    () async {
+      final site = _DelayedMovie();
+      final f = await supplement(fixture: site);
+      final repo = SupplementCatalog(
+        TestCatalogRepository(),
+        f.session,
+        MemoryStore(),
+      );
+      addTearDown(repo.dispose);
+      final before = site.movie();
+      final item = SupplementCatalog.movie(before);
+      final detail = repo.refreshDetail(item.id);
+      await site.started.future;
+      await repo.setWanted(item, true).timeout(const Duration(seconds: 3));
+      expect(site.reads, 3);
+      site.response.complete(jsonBody({'movie': before}));
+      expect((await detail)!.id, item.id);
+      expect((await repo.review(item.id))?['status'], 'want_watch');
+      expect(site.adapter.calls.where((r) => r.method == 'POST'), hasLength(1));
+    },
+  );
+
+  test(
+    'a cold supplementary detail checks the local classification once',
+    () async {
+      final f = await supplement();
+      final store = _SummaryReads();
+      final repo = SupplementCatalog(TestCatalogRepository(), f.session, store);
+      addTearDown(repo.dispose);
+      expect((await repo.load('javdb:movie:sample'))!.movieInfo, isNotNull);
+      expect(store.reads, 1);
+    },
+  );
+
+  test(
+    'a late D08 cannot supply a different account or override its review',
+    () async {
+      final site = _DelayedMovie();
+      final f = await supplement(fixture: site);
+      final repo = SupplementCatalog(
+        TestCatalogRepository(),
+        f.session,
+        MemoryStore(),
+      );
+      addTearDown(repo.dispose);
+      const id = 'javdb:movie:sample';
+      final saved = f.store.value;
+      final first = expectLater(
+        repo.load(id),
+        throwsA(isA<CatalogAccessFailure>()),
+      );
+      await site.started.future;
+      final old = site.movie();
+      await f.session.logout();
+      site.user = '202';
+      site.review = {'id': '7', 'status': 'want_watch'};
+      f.store.value = saved;
+      await f.session.initialize();
+      expect(f.session.owner, 'javdb:user:202');
+      final current = await repo.review(id).timeout(const Duration(seconds: 3));
+      expect(current?['status'], 'want_watch');
+      site.response.complete(jsonBody({'movie': old}));
+      await first;
+      expect(await repo.review(id), current);
+      expect(site.reads, 2);
+    },
+  );
 
   test(
     'saved token remains unavailable until the user identity is verified',

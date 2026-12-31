@@ -111,6 +111,7 @@ void expectResultContract(WidgetTester tester, {required bool active}) {
       findsNothing,
     );
     expect(find.text('全部影片'), findsNothing, reason: '默认值只在面板内显示');
+    expect(find.text('已有磁力'), findsNothing, reason: '默认范围不单独占行');
   }
 }
 
@@ -268,11 +269,13 @@ void main() {
           await tap(tester, find.byTooltip('关闭筛选'));
           expectResultContract(tester, active: true);
         }
-        final key = zone == 3 ? 'library.fc2.movieRange' : 'library.movieRange';
+        final key = zone == 3
+            ? 'library.fc2.movieRange'
+            : 'library.db.movieRange';
         expect(prefs.getString(key), 'magnet');
         expect(
           prefs.getString(
-            zone == 3 ? 'library.movieRange' : 'library.fc2.movieRange',
+            zone == 3 ? 'library.db.movieRange' : 'library.fc2.movieRange',
           ),
           isNull,
         );
@@ -298,15 +301,20 @@ void main() {
     'Bus actor production page has one right filter and one draft range summary',
     (tester) async {
       await mountBusActor(tester);
+      final c = ProviderScope.containerOf(
+        tester.element(find.byType(ContentFeed)),
+      );
+      expect(c.read(movieRangeProvider), MovieRange.magnet);
       expectResultContract(tester, active: false);
       await tap(tester, find.byTooltip('筛选影片'));
       expectOneEditor();
-      await tap(tester, find.widgetWithText(ContentTag, '已有磁力'));
+      await tap(tester, find.widgetWithText(ContentTag, '全部影片'));
       await tap(tester, find.byTooltip('关闭筛选'));
       expectResultContract(tester, active: false);
       await tap(tester, find.byTooltip('筛选影片'));
-      await tap(tester, find.widgetWithText(ContentTag, '已有磁力'));
+      await tap(tester, find.widgetWithText(ContentTag, '全部影片'));
       await tap(tester, find.text('应用'));
+      expect(c.read(movieRangeProvider), MovieRange.all);
       expectResultContract(tester, active: true);
       await tap(tester, find.byTooltip('筛选影片'));
       await tap(
@@ -338,7 +346,7 @@ void main() {
       );
       await tester.runAsync(() => c.read(genreDirectoryProvider('bus').future));
       await settle(tester);
-      await tap(tester, find.widgetWithText(ContentTag, '已有磁力'));
+      await tap(tester, find.widgetWithText(ContentTag, '全部影片'));
       await tap(tester, find.widgetWithText(ContentTag, '剧情与旅行'));
       expectOneEditor();
       expect(
@@ -351,7 +359,7 @@ void main() {
         before,
       );
       await tap(tester, find.byTooltip('筛选影片'));
-      await tap(tester, find.widgetWithText(ContentTag, '已有磁力'));
+      await tap(tester, find.widgetWithText(ContentTag, '全部影片'));
       await tester.tapAt(
         Offset(8, tester.getTopLeft(find.byType(BottomSheet)).dy / 2),
       );
@@ -361,16 +369,18 @@ void main() {
         tester.widget<ContentFeed>(find.byType(ContentFeed)).query.filter,
         before,
       );
-      expect(c.read(movieRangeProvider), MovieRange.all);
+      expect(c.read(movieRangeProvider), MovieRange.magnet);
       await tap(tester, find.byTooltip('筛选影片'));
-      await tap(tester, find.widgetWithText(ContentTag, '已有磁力'));
+      await tap(tester, find.widgetWithText(ContentTag, '全部影片'));
       await tap(tester, find.widgetWithText(ContentTag, '剧情与旅行'));
       await tap(tester, find.text('应用'));
       expectResultContract(tester, active: true);
-      expect(find.text('已有磁力'), findsOneWidget);
+      expect(find.text('全部影片'), findsOneWidget);
       expect(find.text('日常、剧情与旅行'), findsOneWidget);
+      expect(c.read(movieRangeProvider), MovieRange.all);
       await tap(tester, find.text('重置').last);
       expectResultContract(tester, active: false);
+      expect(c.read(movieRangeProvider), MovieRange.magnet);
       expect(
         tester.widget<ContentFeed>(find.byType(ContentFeed)).query.filter,
         isNull,
@@ -590,7 +600,7 @@ void main() {
             expect(query.tags.keys, ['42', '43']);
             expect(
               container.read(
-                zone == 3 ? fc2MovieRangeProvider : movieRangeProvider,
+                zone == 3 ? fc2MovieRangeProvider : dbMovieRangeProvider,
               ),
               MovieRange.magnet,
             );

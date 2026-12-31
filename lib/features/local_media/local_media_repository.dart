@@ -26,21 +26,23 @@ const videoExtensions = {
   'm2ts',
   'webm',
 };
-bool isLocalImage(String name) =>
-    name.contains('.') &&
-    const {
-      'jpg',
-      'jpeg',
-      'png',
-      'webp',
-      'gif',
-      'bmp',
-      'heic',
-      'heif',
-    }.contains(name.split('.').last.toLowerCase());
-bool isLocalVideo(String name) =>
-    videoExtensions.contains(name.split('.').last.toLowerCase()) &&
-    name.contains('.');
+const _imageExtensions = {
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'bmp',
+  'heic',
+  'heif',
+};
+String _extension(String name) {
+  final dot = name.lastIndexOf('.');
+  return dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+}
+
+bool isLocalImage(String name) => _imageExtensions.contains(_extension(name));
+bool isLocalVideo(String name) => videoExtensions.contains(_extension(name));
 
 /// Keep the post recognizer conservative; underscores in file names are separators.
 Set<String> localMovieCodes(String name, String parent) {
@@ -295,60 +297,89 @@ class LocalMediaPlatform {
       channel.invokeMethod('forgetDirectory', directory.token);
 }
 
+// Android and iOS each process local files on a serial worker. Keep just
+// one thumbnail ahead of that worker so scrolling and opening a large image
+// cannot leave hundreds of obsolete native calls ahead of the current page.
+final _thumbnailQueueProvider = Provider((ref) => _ThumbnailQueue());
+
+class _ThumbnailQueue {
+  int _active = 0;
+  final _waiting = <Completer<bool>>{};
+
+  Future<Uint8List?> read(Ref ref, LocalVideo file) async {
+    if (_active == 2) {
+      final ready = Completer<bool>();
+      _waiting.add(ready);
+      ref.onDispose(() {
+        if (_waiting.remove(ready)) ready.complete(false);
+      });
+      if (!await ready.future) return null;
+    } else {
+      _active++;
+    }
+    try {
+      if (!ref.mounted) return null;
+      return await ref.read(localMediaPlatformProvider).thumbnail(file);
+    } finally {
+      if (_waiting.isEmpty) {
+        _active--;
+      } else {
+        final next = _waiting.first;
+        _waiting.remove(next);
+        next.complete(true);
+      }
+    }
+  }
+}
+
 /// Derived previews share the existing bounded cache and can be regenerated.
 final localVideoThumbnailProvider = FutureProvider.autoDispose
     .family<Uint8List?, LocalVideo>((ref, video) async {
-      final pending = ref.keepAlive();
-      try {
-        if (!video.available) return null;
-        final cache = ref.watch(diskCacheProvider);
-        final retained = ref.watch(imageRetentionProvider);
-        void retain(Uint8List bytes) {
-          if (!ref.mounted) return;
-          final link = ref.keepAlive();
-          final key = ('local-thumbnail', video);
-          retained.retain(key, bytes.lengthInBytes, link.close);
-          ref.onResume(() => retained.touch(key));
-          ref.onCancel(() {
-            if (!retained.touch(key)) {
-              scheduleMicrotask(() {
-                if (ref.mounted) {
-                  retained.retain(
-                    key,
-                    bytes.lengthInBytes,
-                    ref.keepAlive().close,
-                  );
-                }
-              });
-            }
-          });
-          ref.onDispose(() => retained.forget(key));
-        }
-
-        final generation = cache?.generation;
-        final key =
-            'local-media-thumbnail/v1/${jsonEncode([video.id, video.bytes, video.modified])}';
-        final saved = await cache?.read(key);
-        if (saved != null) {
-          retain(saved);
-          return saved;
-        }
-        try {
-          final bytes = await ref
-              .read(localMediaPlatformProvider)
-              .thumbnail(video);
-          if (bytes != null && bytes.isNotEmpty) {
-            await cache?.write(key, bytes, generation: generation);
-            retain(bytes);
-            return bytes;
+      if (!video.available) return null;
+      final cache = ref.watch(diskCacheProvider);
+      final retained = ref.watch(imageRetentionProvider);
+      void retain(Uint8List bytes) {
+        if (!ref.mounted) return;
+        final link = ref.keepAlive();
+        final key = ('local-thumbnail', video);
+        retained.retain(key, bytes.lengthInBytes, link.close);
+        ref.onResume(() => retained.touch(key));
+        ref.onCancel(() {
+          if (!retained.touch(key)) {
+            scheduleMicrotask(() {
+              if (ref.mounted) {
+                retained.retain(
+                  key,
+                  bytes.lengthInBytes,
+                  ref.keepAlive().close,
+                );
+              }
+            });
           }
-        } catch (_) {
-          // Unsupported codecs or revoked access must not hide the playable file.
-        }
-        return null;
-      } finally {
-        pending.close();
+        });
+        ref.onDispose(() => retained.forget(key));
       }
+
+      final generation = cache?.generation;
+      final key =
+          'local-media-thumbnail/v1/${jsonEncode([video.id, video.bytes, video.modified])}';
+      final saved = await cache?.read(key);
+      if (!ref.mounted) return null;
+      if (saved != null) {
+        retain(saved);
+        return saved;
+      }
+      try {
+        final bytes = await ref.read(_thumbnailQueueProvider).read(ref, video);
+        if (bytes != null && bytes.isNotEmpty) {
+          await cache?.write(key, bytes, generation: generation);
+          retain(bytes);
+          return bytes;
+        }
+      } catch (_) {
+        // Unsupported codecs or revoked access must not hide the playable file.
+      }
+      return null;
     }, retry: (_, _) => null);
 
 final localMediaProvider = Provider<LocalMediaRepository>((ref) {
@@ -431,6 +462,35 @@ class LocalFilmGroup {
   };
 }
 
+// Keep other directories in order, then append the new listing and finally
+// the records that were missing from this completed scan.
+class _DirectoryMerge {
+  _DirectoryMerge(List<LocalVideo> existing, String token) {
+    for (final file in existing) {
+      if (file.directory == token) {
+        _missing[file.file] = file;
+      } else {
+        _files.add(file);
+      }
+    }
+  }
+
+  final _files = <LocalVideo>[];
+  final _missing = <String, LocalVideo>{};
+
+  void add(LocalVideo file) {
+    final previous = _missing.remove(file.file);
+    _files.add(file.copy(bindings: previous?.bindings));
+  }
+
+  List<LocalVideo> finish() {
+    for (final file in _missing.values) {
+      _files.add(file.copy(available: false));
+    }
+    return _files;
+  }
+}
+
 class LocalMediaRepository extends ChangeNotifier {
   LocalMediaRepository(this.store, this.platform);
   final LocalStore store;
@@ -464,13 +524,14 @@ class LocalMediaRepository extends ChangeNotifier {
       directories = (map['directories'] as List)
           .map((e) => MediaDirectory.fromJson(e))
           .toList();
-      videos = (map['videos'] as List)
-          .map((e) => LocalVideo.fromJson(e))
-          .toList();
-      images = [
-        for (final row in map['images'] as List? ?? const [])
-          LocalVideo.fromJson(row),
-      ].where((f) => f.isImage).toList();
+      videos = List.unmodifiable(
+        (map['videos'] as List).map((e) => LocalVideo.fromJson(e)),
+      );
+      images = List.unmodifiable(
+        (map['images'] as List? ?? const [])
+            .map((row) => LocalVideo.fromJson(row))
+            .where((f) => f.isImage),
+      );
       final restored = <String, Map<String, CatalogItem>>{};
       for (final owner
           in (map['matches'] is Map ? map['matches'] as Map : const {})
@@ -561,10 +622,12 @@ class LocalMediaRepository extends ChangeNotifier {
       files,
     );
     final photos = newImages ?? images;
-    final albums = _normalizeGroups(
-      pictures && groups != null ? groups : imageGroups,
-      photos,
-    );
+    final albums = newImages == null && !pictures
+        ? imageGroups
+        : _normalizeGroups(
+            pictures && groups != null ? groups : imageGroups,
+            photos,
+          );
     final used = <String, Set<String>>{};
     for (final file in files) {
       for (final entry in file.bindings.entries) {
@@ -603,8 +666,8 @@ class LocalMediaRepository extends ChangeNotifier {
       }),
     );
     directories = List.unmodifiable(roots);
-    videos = List.unmodifiable(files);
-    images = List.unmodifiable(photos);
+    if (!identical(files, videos)) videos = List.unmodifiable(files);
+    if (newImages != null) images = List.unmodifiable(newImages);
     imageGroups = albums;
     matches = Map.unmodifiable(kept);
     filmGroups = normalized;
@@ -617,6 +680,7 @@ class LocalMediaRepository extends ChangeNotifier {
     Map<String, List<LocalFilmGroup>> groups,
     List<LocalVideo> videos,
   ) {
+    if (groups.isEmpty) return const {};
     final byFile = {for (final video in videos) video.id: video};
     final result = <String, List<LocalFilmGroup>>{};
     for (final entry in groups.entries) {
@@ -739,25 +803,12 @@ class LocalMediaRepository extends ChangeNotifier {
     }
     await _write(() async {
       if (!directories.any((d) => d.token == directory.token)) return;
-      List<LocalVideo> merge(List<LocalVideo> existing, bool pictures) {
-        final old = {
-          for (final f in existing)
-            if (f.directory == directory.token) f.file: f,
-        };
-        return [
-          ...existing.where((f) => f.directory != directory.token),
-          for (final f in found)
-            if (f.isImage == pictures)
-              f.copy(bindings: old.remove(f.file)?.bindings),
-          for (final f in old.values) f.copy(available: false),
-        ];
+      final films = _DirectoryMerge(videos, directory.token);
+      final photos = _DirectoryMerge(images, directory.token);
+      for (final file in found) {
+        (file.isImage ? photos : films).add(file);
       }
-
-      await _save(
-        directories,
-        merge(videos, false),
-        newImages: merge(images, true),
-      );
+      await _save(directories, films.finish(), newImages: photos.finish());
       issues.remove(directory.token);
       _changed();
     });

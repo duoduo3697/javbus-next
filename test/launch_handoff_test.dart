@@ -17,13 +17,39 @@ import 'package:jnext/shared/widgets/launch_mark.dart';
 import 'auth_test.dart' show MemorySession;
 import 'session_gate_test.dart' show GateAuth;
 
-Widget waiting(bool dark) => MaterialApp(
-  theme: AppTheme.material(dark ? AppTheme.dark : AppTheme.light),
-  home: const Scaffold(body: Center(child: LaunchMark())),
-);
+Widget waiting(bool dark) =>
+    LaunchMark(mode: dark ? ThemeMode.dark : ThemeMode.light);
 
 void main() {
   const channel = MethodChannel('io.github.jnext/actions');
+
+  testWidgets('standalone launch follows platform brightness and safe area', (
+    tester,
+  ) async {
+    final platform = tester.platformDispatcher;
+    addTearDown(platform.clearPlatformBrightnessTestValue);
+    final scale = tester.view.devicePixelRatio;
+    tester.view.padding = FakeViewPadding(top: 40 * scale, bottom: 20 * scale);
+    addTearDown(tester.view.resetPadding);
+    platform.platformBrightnessTestValue = Brightness.light;
+    await tester.pumpWidget(const LaunchMark(mode: ThemeMode.system));
+    expect(find.byType(Navigator), findsNothing);
+    expect(find.bySemanticsLabel('正在启动'), findsOneWidget);
+    final mark = find.byType(CustomPaint);
+    expect(tester.getSize(mark), const Size.square(288));
+    expect(tester.getCenter(mark), const Offset(400, 310));
+    expect(
+      tester.widget<ColoredBox>(find.byType(ColoredBox)).color,
+      AppTheme.light.colors.background,
+    );
+    platform.platformBrightnessTestValue = Brightness.dark;
+    await tester.pump();
+    expect(
+      tester.widget<ColoredBox>(find.byType(ColoredBox)).color,
+      AppTheme.dark.colors.background,
+    );
+  });
+
   for (final dark in [false, true]) {
     testWidgets(
       'launch cover is released once after the destination frame, not during login/profile waiting; dark=$dark',
@@ -69,12 +95,19 @@ void main() {
         );
         await tester.pump(const Duration(seconds: 1));
         expect(signals, 0);
+        expect(auth.verifies, 1);
+        expect(find.byType(MaterialApp), findsNothing);
         expect(find.byType(LaunchMark), findsOneWidget);
+        expect(
+          tester.widget<ColoredBox>(find.byType(ColoredBox)).color,
+          (dark ? AppTheme.dark : AppTheme.light).colors.background,
+        );
         expect(find.byType(CircularProgressIndicator), findsNothing);
         auth.verification.complete();
         await tester.pumpAndSettle();
         expect(signals, 0);
         expect(find.byType(LaunchMark), findsOneWidget);
+        expect(find.byType(MaterialApp), findsNothing);
         profile.complete(const SiteProfile('42', '虚构用户', {'里程': '12'}));
         await tester.pumpAndSettle();
         expect(signals, 1);
@@ -85,6 +118,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(signals, 1);
+        expect(auth.verifies, 1);
         expect(tester.takeException(), isNull);
       },
     );

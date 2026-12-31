@@ -35,7 +35,7 @@ void main() {
         site,
         MemoryStore(),
         const Size(1280, 800),
-        media: (uri, _) => uri.path.endsWith('jump-1.png')
+        media: (uri, _, _) => uri.path.endsWith('jump-1.png')
             ? delayed.future
             : Future.value(bytes),
       );
@@ -156,7 +156,7 @@ void main() {
       site,
       MemoryStore(),
       const Size(1280, 800),
-      media: (_, _) async => bytes,
+      media: (_, _, _) async => bytes,
     );
     await tester.tap(find.byType(PostTile).first);
     await tester.pumpAndSettle();

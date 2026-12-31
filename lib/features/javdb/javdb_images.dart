@@ -29,9 +29,11 @@ Uint8List decodeJavdbImage(Uint8List bytes) {
 
   if (recognized(bytes)) return bytes;
   if (bytes.length >= 2) {
-    final decoded = Uint8List.fromList([
-      for (final byte in bytes.skip(1)) byte ^ bytes.first,
-    ]);
+    final mask = bytes.first;
+    final decoded = Uint8List(bytes.length - 1);
+    for (var i = 0; i < decoded.length; i++) {
+      decoded[i] = bytes[i + 1] ^ mask;
+    }
     if (recognized(decoded)) return decoded;
   }
   throw const JavdbFailure('JavDB 图片格式异常');
@@ -45,7 +47,7 @@ class JavdbImages {
       receiveTimeout: const Duration(seconds: 15),
       followRedirects: false,
       validateStatus: (_) => true,
-      responseType: ResponseType.bytes,
+      responseType: ResponseType.stream,
       headers: {
         'User-Agent': 'Dart/3.4 (dart:io)',
         'Referer': 'https://javdb.com/',
@@ -53,6 +55,8 @@ class JavdbImages {
     );
   }
   final Dio _dio;
+  static const _limit = 16 * 1024 * 1024;
+
   Future<Uint8List> fetch(Uri uri, {CancelToken? cancelToken}) async {
     if (uri.scheme != 'https' ||
         uri.userInfo.isNotEmpty ||
@@ -60,20 +64,42 @@ class JavdbImages {
         !const {'tp.mllsh.com', 'c0.jdbstatic.com'}.contains(uri.host)) {
       throw const JavdbFailure('JavDB 图片地址不受信任');
     }
+    // A caller may share its token across images. Abort only this download
+    // when the declared or actual size exceeds the limit.
+    final request = CancelToken();
+    final cancellation = cancelToken?.whenCancel.asStream().listen((error) {
+      if (!request.isCancelled) request.cancel(error.error);
+    });
     try {
-      final response = await _dio.getUri<List<int>>(
+      if (cancelToken?.cancelError case final error?) throw error;
+      final response = await _dio.getUri<ResponseBody>(
         uri,
-        cancelToken: cancelToken,
+        cancelToken: request,
       );
       final status = response.statusCode ?? 0;
-      if (status != 200 ||
-          response.data == null ||
-          response.data!.length > 16 * 1024 * 1024) {
+      final body = response.data;
+      Never reject() {
+        if (!request.isCancelled) request.cancel();
         throw JavdbFailure('JavDB 图片读取失败', status: status);
       }
-      return decodeJavdbImage(Uint8List.fromList(response.data!));
-    } on DioException {
+
+      if (status != 200 || body == null || body.contentLength > _limit) {
+        reject();
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in body.stream) {
+        if (bytes.length + chunk.length > _limit) reject();
+        bytes.add(chunk);
+      }
+      return decodeJavdbImage(bytes.takeBytes());
+    } on JavdbFailure {
+      rethrow;
+    } on Exception {
+      // Stream errors after the headers can bypass Dio's exception wrapping.
+      if (!request.isCancelled) request.cancel();
       throw const JavdbFailure('JavDB 图片连接失败');
+    } finally {
+      await cancellation?.cancel();
     }
   }
 

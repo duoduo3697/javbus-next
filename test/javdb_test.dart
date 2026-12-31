@@ -517,8 +517,9 @@ void main() {
     () {
       final jpeg = Uint8List.fromList([255, 216, 255, 224, 0, 16]);
       final wrapped = Uint8List.fromList([151, ...jpeg.map((b) => b ^ 151)]);
-      expect(decodeJavdbImage(jpeg), jpeg);
+      expect(decodeJavdbImage(jpeg), same(jpeg));
       expect(decodeJavdbImage(wrapped), jpeg);
+      expect(wrapped, [151, ...jpeg.map((b) => b ^ 151)]);
       expect(
         () => decodeJavdbImage(
           Uint8List.fromList(utf8.encode('<html>login</html>')),
@@ -529,6 +530,82 @@ void main() {
         () => decodeJavdbImage(Uint8List(0)),
         throwsA(isA<JavdbFailure>()),
       );
+    },
+  );
+
+  for (final declared in [true, false]) {
+    test(
+      'oversized image stops the response stream (declared: $declared)',
+      () async {
+        const limit = 16 * 1024 * 1024;
+        final closed = Completer<void>();
+        final stream = StreamController<Uint8List>(onCancel: closed.complete);
+        final adapter = Adapter(
+          (_) => ResponseBody(
+            stream.stream,
+            200,
+            headers: {
+              if (declared) 'content-length': ['${limit + 1}'],
+            },
+          ),
+        );
+        final images = JavdbImages(dio: Dio()..httpClientAdapter = adapter);
+        addTearDown(images.close);
+        addTearDown(() => stream.close());
+        final shared = CancelToken();
+        final request = images.fetch(
+          Uri.parse('https://tp.mllsh.com/large.jpg'),
+          cancelToken: shared,
+        );
+        if (!declared) {
+          stream.add(Uint8List(limit)..setAll(0, [255, 216, 255]));
+          stream.add(Uint8List(1));
+        }
+        await expectLater(
+          request,
+          throwsA(isA<JavdbFailure>().having((e) => e.status, 'status', 200)),
+        );
+        await closed.future;
+        expect(shared.isCancelled, isFalse);
+      },
+    );
+  }
+
+  test(
+    'streamed image accepts the exact limit and honors caller cancellation',
+    () async {
+      const limit = 16 * 1024 * 1024;
+      final ready = Completer<void>(), closed = Completer<void>();
+      final stream = StreamController<Uint8List>(
+        onListen: ready.complete,
+        onCancel: closed.complete,
+      );
+      final adapter = Adapter((r) {
+        if (r.uri.path == '/cancel') return ResponseBody(stream.stream, 200);
+        return ResponseBody(
+          Stream.fromIterable([
+            Uint8List.fromList([255, 216]),
+            Uint8List(limit - 2)..first = 255,
+          ]),
+          200,
+          headers: {
+            'content-length': ['$limit'],
+          },
+        );
+      });
+      final images = JavdbImages(dio: Dio()..httpClientAdapter = adapter);
+      addTearDown(images.close);
+      addTearDown(() => stream.close());
+      final uri = Uri.parse('https://c0.jdbstatic.com/exact.jpg');
+      final result = await images.fetch(uri);
+      expect(result.length, limit);
+      expect(result.take(3), [255, 216, 255]);
+      final token = CancelToken();
+      final request = images.fetch(uri.resolve('/cancel'), cancelToken: token);
+      await ready.future;
+      token.cancel();
+      await expectLater(request, throwsA(isA<JavdbFailure>()));
+      await closed.future;
     },
   );
 

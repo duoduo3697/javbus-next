@@ -32,17 +32,31 @@ class FeedController extends ChangeNotifier {
   int _failedPage = 0;
   Uri? _failedUrl;
   bool _failedRefresh = true;
-  List<CatalogItem>? _failedBase;
+
+  // Only confirmed rows belong to the next page's base. A preview may
+  // temporarily replace or add rows, including while a retry is pending.
+  Map<String, CatalogItem>? _confirmed;
+
+  void _publish(ContentPage page, {required bool preview}) {
+    final base = _confirmed;
+    final rows = preview && base != null
+        ? Map.of(base)
+        : base ?? <String, CatalogItem>{};
+    for (final item in page.items) {
+      rows[item.id] = item;
+    }
+    // Consumers compare list identities. Never mutate a published snapshot.
+    items = rows.values.toList(growable: false);
+    nextPage = page.nextPage;
+    _nextUrl = page.nextUrl;
+    if (!preview) _confirmed = nextPage == null ? null : rows;
+  }
+
   int get failureRevision => _generation;
   bool get failedPagination => error != null && !_failedRefresh;
   Future<void> retry() async {
     if (loading) return;
-    await _load(
-      _failedPage,
-      refresh: _failedRefresh,
-      pageUrl: _failedUrl,
-      baseItems: _failedBase,
-    );
+    await _load(_failedPage, refresh: _failedRefresh, pageUrl: _failedUrl);
   }
 
   Future<void> refresh() => _load(0, refresh: true);
@@ -60,11 +74,15 @@ class FeedController extends ChangeNotifier {
     Uri? pageUrl,
     bool preview = false,
     Future<ContentPage?> Function(MovieRange)? first,
-    List<CatalogItem>? baseItems,
   }) async {
     if (_disposed || (loading && !refresh)) return;
     final generation = ++_generation;
-    final previousItems = List<CatalogItem>.of(baseItems ?? items);
+    if (refresh) {
+      _confirmed = null;
+    } else {
+      // An embedded initial page has no index until the user paginates.
+      _confirmed ??= {for (final item in items) item.id: item};
+    }
     loading = true;
     error = null;
     notifyListeners();
@@ -77,13 +95,7 @@ class FeedController extends ChangeNotifier {
         );
         if (_disposed || generation != _generation) return;
         if (saved != null) {
-          items = <String, CatalogItem>{
-            if (!refresh)
-              for (final item in items) item.id: item,
-            for (final item in saved.items) item.id: item,
-          }.values.toList();
-          nextPage = saved.nextPage;
-          _nextUrl = saved.nextUrl;
+          _publish(saved, preview: true);
           notifyListeners();
         }
       }
@@ -92,25 +104,20 @@ class FeedController extends ChangeNotifier {
       final result =
           embedded ?? await repository.fetch(query, page, pageUrl: pageUrl);
       if (_disposed || generation != _generation) return;
-      items = <String, CatalogItem>{
-        if (!refresh)
-          for (final item in previousItems) item.id: item,
-        for (final item in result.items) item.id: item,
-      }.values.toList();
-      nextPage = result.nextPage;
-      _nextUrl = result.nextUrl;
+      _publish(result, preview: false);
       if (page == 0) onFirstPage?.call(result.items);
     } catch (exception) {
       if (_disposed || generation != _generation) return;
       if (exception is CatalogAccessFailure) {
+        _confirmed = null;
         items = [];
         nextPage = null;
+        _nextUrl = null;
       }
       error = exception;
       _failedPage = page;
       _failedUrl = pageUrl;
       _failedRefresh = refresh;
-      _failedBase = previousItems;
     } finally {
       if (!_disposed && generation == _generation) {
         loading = false;
@@ -122,6 +129,8 @@ class FeedController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _confirmed = null;
+    items = [];
     super.dispose();
   }
 }

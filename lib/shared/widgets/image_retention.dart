@@ -10,17 +10,26 @@ final imageRetentionProvider = Provider((ref) {
     ),
   );
   final cache = ImageRetention();
-  ref.onDispose(cache.clear);
+  WidgetsBinding.instance.addObserver(cache);
+  ref.onDispose(() {
+    WidgetsBinding.instance.removeObserver(cache);
+    cache.clear();
+  });
   return cache;
 });
 
 /// Retain recent compressed images, independently of the decoded bitmap cache.
-class ImageRetention {
+class ImageRetention with WidgetsBindingObserver {
   // A real multi-GIF first floor can exceed 40 MB of compressed bytes.
   ImageRetention({this.maxBytes = 64 * 1024 * 1024, this.maxEntries = 64});
   final int maxBytes, maxEntries;
   final _items = <Object, ({int bytes, VoidCallback release})>{};
   int bytes = 0;
+
+  // Flutter clears decoded bitmaps itself. Drop only the extra keep-alives
+  // on the encoded bytes, leaving active consumers and disk entries intact.
+  @override
+  void didHaveMemoryPressure() => clear();
 
   void retain(Object key, int size, VoidCallback release) {
     forget(key);

@@ -14,6 +14,9 @@ import 'genre_picker.dart';
 import '../../shared/widgets/filter_panel.dart';
 import '../javdb/supplement_state.dart';
 
+MovieRange _defaultRange(MovieSource source) =>
+    source == MovieSource.regular ? MovieRange.busDefault : MovieRange.all;
+
 class LibraryFilterButton extends ConsumerWidget {
   const LibraryFilterButton({super.key, this.onlyRegular = false});
   final bool onlyRegular;
@@ -32,7 +35,7 @@ class LibraryFilterButton extends ConsumerWidget {
         : ref.watch(movieRangeProvider);
     final count =
         (source == MovieSource.fc2 ? 1 : 0) +
-        (range == MovieRange.magnet ? 1 : 0) +
+        (range != _defaultRange(source) ? 1 : 0) +
         (source == MovieSource.regular
             ? (selected != null ? 1 : ref.watch(busGenresProvider).tags.length)
             : 0);
@@ -92,7 +95,7 @@ class LibraryFilterSummary extends ConsumerWidget {
     final state = ref.watch(makerFollowsProvider).asData?.value;
     final signed =
         ref.watch(profileProvider).asData?.value.sessionValid == true;
-    final source = this.source ?? ref.watch(librarySourceProvider);
+    final MovieSource source = this.source ?? ref.watch(librarySourceProvider);
     final selected = signed && source == MovieSource.regular
         ? state?.selected
         : null;
@@ -113,8 +116,11 @@ class LibraryFilterSummary extends ConsumerWidget {
       conditions: [
         if (source == MovieSource.fc2 && !onlyFc2)
           (label: 'FC2', onPressed: () => open(LibraryFilterSection.source)),
-        if (range == MovieRange.magnet)
-          (label: '已有磁力', onPressed: () => open(LibraryFilterSection.range)),
+        if (range != _defaultRange(source))
+          (
+            label: range.label,
+            onPressed: () => open(LibraryFilterSection.range),
+          ),
         if (tags.isNotEmpty)
           (
             label: tags.join('、'),
@@ -138,7 +144,7 @@ class LibraryFilterSummary extends ConsumerWidget {
                     : movieRangeProvider.notifier,
               )
               .select(
-                MovieRange.all,
+                _defaultRange(source),
                 beforePublish: source == MovieSource.regular
                     ? () => ref
                           .read(busGenresProvider.notifier)
@@ -320,7 +326,7 @@ class _LibraryFiltersState extends ConsumerState<_LibraryFilters> {
         }
       },
       onReset: () => setState(() {
-        range = MovieRange.all;
+        range = _defaultRange(source);
         genreKeyword = '';
         genreSearch.clear();
         resetRevision++;

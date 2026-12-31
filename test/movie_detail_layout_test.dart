@@ -14,6 +14,7 @@ import 'package:jnext/shared/widgets/catalog_image_provider.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
 
 import 'support.dart';
+import 'support/detail_alignment.dart';
 import 'javbus_test.dart' show fixture, page;
 
 CatalogItem movieLayoutFixture({int count = 6}) => CatalogItem(
@@ -126,7 +127,7 @@ Future<void> mountMovie(
         preferencesProvider.overrideWithValue(prefs),
         localStoreProvider.overrideWithValue(MemoryStore()),
         catalogProvider.overrideWithValue(repo),
-        catalogMediaLoaderProvider.overrideWithValue((uri, referer) async {
+        catalogMediaLoaderProvider.overrideWithValue((uri, referer, _) async {
           images.add(uri.path);
           if (uri.path == '/actor3.jpg') {
             throw Exception('fixture image unavailable');
@@ -190,6 +191,9 @@ void main() {
           final repo = MovieLayoutRepository();
           final images = <String>[];
           await mountMovie(tester, repo, size, scale, images);
+          expectDetailBaseline(tester, '发行日期', '2026-12-01');
+          expectDetailBaseline(tester, '时长', '120 分钟');
+          expectDetailBaseline(tester, '制作商', '虚构工作室名称很长也能完整换行');
           final dateRow = find.byKey(const ValueKey('movie-field-发行日期'));
           final durationRow = find.byKey(const ValueKey('movie-field-时长'));
           final seriesRow = find.byKey(const ValueKey('movie-field-系列'));

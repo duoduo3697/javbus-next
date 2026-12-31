@@ -1,4 +1,5 @@
 // Visual inventory only: production pages/panels, fictional data, no site access.
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -161,13 +162,18 @@ class CaptureForum implements ForumReadRepository {
   Future<ContentPage> fetch(FeedQuery q, int p, {Uri? pageUrl}) async =>
       const ContentPage([], null);
   @override
-  Future<ForumCommentPage> comments(String id, String pid, Uri pageUrl) async =>
-      const ForumCommentPage([]);
+  Future<ForumCommentPage> comments(
+    String id,
+    String pid,
+    Uri pageUrl, {
+    CancelToken? cancelToken,
+  }) async => const ForumCommentPage([]);
   @override
   Future<ForumThreadPage> thread(
     String id, {
     Uri? pageUrl,
     String? pid,
+    CancelToken? cancelToken,
   }) async => ForumThreadPage(
     item,
     [
@@ -306,7 +312,7 @@ class CurrentFilterCapture extends StatelessWidget {
         preferencesProvider.overrideWithValue(prefs),
         localStoreProvider.overrideWithValue(store),
         catalogProvider.overrideWithValue(repo),
-        catalogMediaLoaderProvider.overrideWithValue((uri, referer) async {
+        catalogMediaLoaderProvider.overrideWithValue((uri, referer, _) async {
           if (uri.host != 'example.invalid') {
             throw StateError('Local fixtures only');
           }

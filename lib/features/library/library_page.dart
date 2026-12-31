@@ -31,9 +31,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
   List<_LibraryTab> visible = [];
   final visited = <_LibraryTab>{};
   static const labels = ['发现', '有码', 'FC2', '演员'];
-  _LibraryTab get selected => visible[controller!.index];
+  late _LibraryTab selected;
   void changed() {
-    if (mounted) setState(() => visited.add(selected));
+    final next = visible[controller!.index];
+    if (!mounted || next == selected) return;
+    setState(() {
+      selected = next;
+      visited.add(next);
+    });
   }
 
   @override
@@ -64,6 +69,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
         vsync: this,
         initialIndex: index,
       )..addListener(changed);
+      selected = next[index];
       visited.add(selected);
       if (!available) visited.removeWhere((v) => !next.contains(v));
     }
@@ -135,7 +141,13 @@ class MovieCollectionPage extends ConsumerWidget {
     // The original FC2 links omit the zone suffix.
     final fc2 =
         parts.first == 'javdb' && (parts.length == 3 || parts.last == '3');
-    final provider = fc2 ? fc2MovieRangeProvider : movieRangeProvider;
+    final bus = parts.first == 'javbus';
+    final provider = fc2
+        ? fc2MovieRangeProvider
+        : bus
+        ? movieRangeProvider
+        : dbMovieRangeProvider;
+    final defaultRange = bus ? MovieRange.busDefault : MovieRange.all;
     final range = ref.watch(provider);
 
     Future<void> select(MovieRange value) async {
@@ -178,14 +190,13 @@ class MovieCollectionPage extends ConsumerWidget {
         fixedMovieRange: range,
         movieControls: FilterSummary(
           conditions: [
-            if (range == MovieRange.magnet) (label: '已有磁力', onPressed: edit),
+            if (range != defaultRange) (label: range.label, onPressed: edit),
           ],
-          onReset: () => select(MovieRange.all),
+          onReset: () => select(defaultRange),
         ),
         groupMoviesByDate:
             filter.startsWith('javbus:studio:') ||
-            filter.startsWith('javbus:label:') ||
-            filter.startsWith('javbus:series:'),
+            filter.startsWith('javbus:label:'),
         emptyMessage: emptyMessage,
       ),
     );

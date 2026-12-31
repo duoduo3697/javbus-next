@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
 
 import '../../shared/data/catalog.dart';
@@ -6,16 +7,24 @@ import '../../shared/data/cache_snapshots.dart';
 import 'forum_read_repository.dart';
 import 'javbus_forum_parser.dart';
 
-class FloorComments {
+class FloorComments extends ChangeNotifier {
   FloorComments(ForumReply floor)
-    : items = List.of(floor.comments),
+    : _pid = floor.id,
+      items = List.of(floor.comments),
       next = floor.commentNext,
       total = floor.commentTotal;
+  final String _pid;
   List<ForumComment> items;
   Uri? next;
   int? total;
   int visible = 2;
-  bool loading = false;
+  bool _loading = false;
+  bool get loading => _loading;
+  void _setLoading(bool value) {
+    _loading = value;
+    notifyListeners();
+  }
+
   Object? error;
   final visited = <Uri>{};
   bool get hasMore => visible < items.length || next != null;
@@ -33,29 +42,26 @@ class ForumThreadController extends ChangeNotifier {
   String? authorId;
   List<ForumReply> floors = [];
   final comments = <String, FloorComments>{};
-  Uri? next, current, authorOnly;
+  Uri? next, authorOnly;
+  Uri? _current, _previous;
+  Uri? get current => _current;
+  Uri? get previous => _previous;
   final _pages = <int, ForumThreadPage>{};
   int _pageNumber(Uri uri) => int.parse(
     JavbusForumParser.canonicalThreadUri(uri).queryParameters['page']!,
   );
-  Uri? get previous {
-    final first = current;
-    if (first == null || _pageNumber(first) <= 1) return null;
-    final canonical = JavbusForumParser.canonicalThreadUri(first);
-    return canonical.replace(
-      queryParameters: {
-        ...canonical.queryParameters,
-        'page': '${_pageNumber(first) - 1}',
-        'authorid': ?first.queryParameters['authorid'],
-      },
-    );
+  void _clearComments() {
+    for (final state in comments.values) {
+      state.dispose();
+    }
+    comments.clear();
   }
 
   void _applyPage(ForumThreadPage page, {required bool replace}) {
     _relativeTime ??= siteNow != null;
     if (replace) {
       _pages.clear();
-      comments.clear();
+      _clearComments();
     }
     _pages[_pageNumber(page.uri)] = page;
     final numbers = _pages.keys.toList()..sort();
@@ -66,11 +72,27 @@ class ForumThreadController extends ChangeNotifier {
       }
     }
     floors = merged.values.toList();
-    comments.removeWhere((id, _) => !merged.containsKey(id));
+    comments.removeWhere((id, state) {
+      if (merged.containsKey(id)) return false;
+      state.dispose();
+      return true;
+    });
     for (final floor in page.floors) {
+      comments[floor.id]?.dispose();
       comments[floor.id] = FloorComments(floor);
     }
-    current = _pages[numbers.first]!.uri;
+    _current = _pages[numbers.first]!.uri;
+    // Both scroll direction and the first-floor action use this boundary.
+    _previous = null;
+    if (numbers.first > 1) {
+      final uri = JavbusForumParser.threadUri(id, page: numbers.first - 1);
+      final author = current!.queryParameters['authorid'];
+      _previous = author == null
+          ? uri
+          : uri.replace(
+              queryParameters: {...uri.queryParameters, 'authorid': author},
+            );
+    }
     next = _pages[numbers.last]!.next;
     item = page.item;
     authorOnly = page.authorOnly ?? authorOnly;
@@ -87,6 +109,34 @@ class ForumThreadController extends ChangeNotifier {
   Object? error;
   int _generation = 0;
   bool _disposed = false;
+  final _pending = <CancelToken, FloorComments?>{};
+
+  Future<T> _read<T>(
+    Future<T> Function(CancelToken) start, {
+    FloorComments? floor,
+  }) async {
+    final token = CancelToken();
+    _pending[token] = floor;
+    try {
+      return await start(token);
+    } finally {
+      _pending.remove(token);
+    }
+  }
+
+  void _cancelPending() {
+    _generation++;
+    for (final entry in _pending.entries) {
+      entry.key.cancel();
+      // A page refresh can retain the floor whose comments were loading.
+      final floor = entry.value;
+      if (!_disposed && floor != null && comments[floor._pid] == floor) {
+        floor._setLoading(false);
+      }
+    }
+    _pending.clear();
+  }
+
   DateTime? _siteTime;
   final _clock = Stopwatch();
   DateTime? get siteNow =>
@@ -165,7 +215,8 @@ class ForumThreadController extends ChangeNotifier {
     List<ForumReply>? baseFloors,
   }) async {
     if (_disposed || (!replace && !update && loading)) return;
-    final ticket = replace || update ? ++_generation : _generation;
+    if (replace || update) _cancelPending();
+    final ticket = _generation;
     loading = true;
     _loadingPrepend = prepend;
     error = null;
@@ -189,7 +240,10 @@ class ForumThreadController extends ChangeNotifier {
           if (_disposed || ticket != _generation) return;
         }
       }
-      final page = await repository.thread(id, pageUrl: uri, pid: pid);
+      final page = await _read(
+        (token) =>
+            repository.thread(id, pageUrl: uri, pid: pid, cancelToken: token),
+      );
       if (_disposed || ticket != _generation) return;
       beforeFresh?.call();
       if (!replace &&
@@ -215,9 +269,10 @@ class ForumThreadController extends ChangeNotifier {
         if (e is CatalogAccessFailure) {
           item = null;
           floors = [];
-          comments.clear();
+          _clearComments();
           next = null;
-          current = null;
+          _current = null;
+          _previous = null;
           _pages.clear();
         }
         error = e;
@@ -238,19 +293,23 @@ class ForumThreadController extends ChangeNotifier {
 
   Future<void> moreComments(String pid) async {
     final state = comments[pid];
-    if (state == null || state.loading || !state.hasMore) return;
+    if (_disposed || state == null || state.loading || !state.hasMore) return;
     final ticket = _generation, target = state.visible + 5;
-    state.loading = true;
+    bool active() =>
+        !_disposed && ticket == _generation && comments[pid] == state;
     state.error = null;
-    _notify();
+    state._setLoading(true);
     try {
       while (state.items.length < target && state.next != null) {
         final uri = state.next!;
         if (state.visited.contains(uri)) {
           throw const CatalogFailure('点评分页重复，已有点评已保留');
         }
-        final page = await repository.comments(id, pid, uri);
-        if (_disposed || ticket != _generation) return;
+        final page = await _read(
+          (token) => repository.comments(id, pid, uri, cancelToken: token),
+          floor: state,
+        );
+        if (!active()) return;
         final merged = <String, ForumComment>{
           for (final c in state.items) c.id: c,
           for (final c in page.items) c.id: c,
@@ -265,18 +324,17 @@ class ForumThreadController extends ChangeNotifier {
       }
       state.visible = target.clamp(0, state.items.length);
     } catch (e) {
-      if (!_disposed && ticket == _generation) state.error = e;
+      if (active()) state.error = e;
     } finally {
-      if (!_disposed && ticket == _generation) {
-        state.loading = false;
-        _notify();
-      }
+      if (active()) state._setLoading(false);
     }
   }
 
   Future<void> refreshFloor(String pid, Uri pageUrl) async {
-    final ticket = ++_generation;
+    if (_disposed) return;
+    _cancelPending();
     loading = false;
+    final ticket = _generation;
     final page = await repository.thread(id, pageUrl: pageUrl);
     if (_disposed || ticket != _generation) return;
     _readClock(page);
@@ -304,16 +362,24 @@ class ForumThreadController extends ChangeNotifier {
     final state = FloorComments(updated);
     if (previous != null) {
       state.visible = previous.visible.clamp(0, state.items.length);
+      previous.dispose();
     }
     comments[pid] = state;
     _notify();
   }
 
+  /// The route can be popped before its exit animation disposes the widgets.
+  void stopReading() {
+    if (_disposed) return;
+    _disposed = true;
+    _cancelPending();
+    _clock.stop();
+  }
+
   @override
   void dispose() {
-    _disposed = true;
-    _generation++;
-    _clock.stop();
+    stopReading();
+    _clearComments();
     super.dispose();
   }
 }

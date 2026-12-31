@@ -10,4 +10,5 @@ interface IShizukuMediaService {
     ParcelFileDescriptor openVideo(String root, String relative) = 4;
     void forget(String root) = 5;
     void initialize(String storage) = 6;
+    void endScan() = 7;
 }

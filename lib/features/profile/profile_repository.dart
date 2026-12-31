@@ -21,7 +21,9 @@ final profileProvider = AsyncNotifierProvider<ProfileController, ProfileState>(
 
 class ProfileController extends AsyncNotifier<ProfileState> {
   @override
-  Future<ProfileState> build() async {
+  // SessionGate has already verified a restored account. Expose its snapshot
+  // synchronously so the first site frame can start the shared profile read.
+  FutureOr<ProfileState> build() {
     final auth = ref.watch(authRepositoryProvider);
     if (auth != null) {
       ProfileState current() => auth.user == null
@@ -52,7 +54,25 @@ final localDraftsProvider = FutureProvider.autoDispose
     .family<Map<String, String>, String>(
       (ref, owner) => ref.read(localStoreProvider).listDrafts('$owner:'),
     );
+
+/// One ordered history per provider refresh. Forum selectors share the ID
+/// set, while the movie grid gets its order and labels from the same rows.
+class BrowsingHistory {
+  BrowsingHistory._ids(this.ids) : times = const {};
+  BrowsingHistory._timed(this.times) : ids = times.keys.toList(growable: false);
+
+  final List<String> ids;
+  final Map<String, DateTime> times;
+  late final Set<String> _membership = ids.toSet();
+
+  bool contains(String id) => _membership.contains(id);
+}
+
 final browsingProvider = FutureProvider.autoDispose
-    .family<List<String>, String>(
-      (ref, kind) => ref.read(localStoreProvider).history(kind),
-    );
+    .family<BrowsingHistory, String>((ref, kind) async {
+      final store = ref.watch(localStoreProvider);
+      if (kind == 'movie') {
+        return BrowsingHistory._timed(await store.historyTimes(kind));
+      }
+      return BrowsingHistory._ids(await store.history(kind));
+    });

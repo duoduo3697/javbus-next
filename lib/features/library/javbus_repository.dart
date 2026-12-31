@@ -10,6 +10,15 @@ import 'javbus_parser.dart';
 import '../forum/forum_read_repository.dart';
 import '../forum/javbus_forum_parser.dart';
 
+typedef _CatalogSession = (String, int);
+typedef _PageRead = ({
+  Uri uri,
+  MovieRange? range,
+  _CatalogSession session,
+  int favorites,
+  CacheGeneration? generation,
+});
+
 /// Site catalog and saved summaries; failures never fall back to fictional data.
 class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   JavbusCatalogRepository(
@@ -27,11 +36,36 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   final DiskCache? cache;
   final Future<void> Function(JavbusPage)? observePage;
   String get _owner => client.accountOwner ?? 'public';
-  (String, int) get _session => (_owner, client.sessionRevision);
+  _CatalogSession get _session => (_owner, client.sessionRevision);
+  final _pending = <_PageRead, Future<JavbusPage>>{};
   final Map<String, CatalogItem> _recent = {};
   // A freshly parsed page without resource controls must not trigger a second
   // immediate detail request. A manual retry or a disk snapshot may fetch it.
   final _missingControls = Expando<bool>();
+
+  void _checkSession(_CatalogSession session) {
+    if (session != _session) throw const CatalogAccessFailure('账号状态已变化');
+  }
+
+  // Only catalog reads share a pending response. Each consumer still validates
+  // its own results, e.g. an actor profile and the first page of their works.
+  Future<JavbusPage> _readPage(Uri uri, {MovieRange? range}) async {
+    final key = (
+      uri: uri,
+      range: range,
+      session: _session,
+      favorites: client.favoriteRevision,
+      generation: cache?.generation,
+    );
+    final request = _pending.putIfAbsent(key, () {
+      return client.get(uri, movieRange: range).whenComplete(() {
+        _pending.remove(key);
+      });
+    });
+    final page = await request;
+    _checkSession(key.session);
+    return page;
+  }
 
   @override
   Future<List<CatalogGenre>> fetchGenres() async =>
@@ -47,7 +81,7 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   Future<List<CatalogGenre>> _refreshGenres() async {
     final generation = cache?.generation;
     final result = JavbusParser.genres(
-      await client.get(Uri.parse('$javbusOrigin/genre')),
+      await _readPage(Uri.parse('$javbusOrigin/genre')),
     );
     await cache?.writeJson('v1/genres', {
       'items': result.map(CacheSnapshots.genre).toList(),
@@ -107,7 +141,10 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
         item.favoritePageUrl ?? _recent[item.id]?.favoritePageUrl;
     _recent.remove(item.id);
     // Keep summaries only: an actress profile must not retain entire work pages.
-    _recent[item.id] = item.movieInfo == null && item.actressInfo == null
+    _recent[item.id] =
+        item.movieInfo == null &&
+            item.actressInfo == null &&
+            item.favoritePageUrl == favoritePageUrl
         ? item
         : CatalogItem(
             id: item.id,
@@ -125,6 +162,17 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
           );
     while (_recent.length > 128) {
       _recent.remove(_recent.keys.first);
+    }
+  }
+
+  void _keepDetail(CatalogItem item) {
+    _keep(item);
+    for (final actor in item.movieInfo?.actresses ?? const <CatalogItem>[]) {
+      _keep(actor);
+    }
+    for (final movie
+        in item.actressInfo?.firstWorks?.items ?? const <CatalogItem>[]) {
+      _keep(movie);
     }
   }
 
@@ -187,15 +235,17 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
           )) {
       throw const CatalogFailure('分页地址与当前列表不匹配，请刷新后重试');
     }
-    final response = await client.get(
+    final session = _session;
+    final response = await _readPage(
       uri,
-      movieRange: directory ? null : query.movieRange,
+      range: directory ? null : query.movieRange,
     );
     try {
       await observePage?.call(response);
     } on Object {
       // Alias persistence must not prevent reading the movie list.
     }
+    _checkSession(session);
     final result = directory
         ? JavbusParser.actresses(response, page, keyword: keyword)
         : JavbusParser.listing(
@@ -219,10 +269,12 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
   @override
   Future<CatalogItem?> load(String id) async {
     if (isRemoteCatalogId(id)) {
+      final session = _session;
       final saved = await cache?.decode(
         'v1/detail/$id',
         CacheSnapshots.decodeItem,
       );
+      _checkSession(session);
       if (saved != null && saved.id == id) {
         if (saved.kind == ContentKind.movie &&
             saved.movieInfo?.relatedMovies == null) {
@@ -232,7 +284,7 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
             // Enrich legacy snapshots once online; keep their stable data offline.
           }
         }
-        _keep(saved);
+        _keepDetail(saved);
         return saved;
       }
     }
@@ -259,9 +311,11 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
             id) {
       throw const CatalogFailure('内容标识无效');
     }
+    final session = _session;
     final saved = actress ? null : await summary(id);
-    final range = selectedRange?.call() ?? MovieRange.all;
-    final page = await client.get(uri, movieRange: actress ? range : null);
+    _checkSession(session);
+    final range = selectedRange?.call() ?? MovieRange.busDefault;
+    final page = await _readPage(uri, range: actress ? range : null);
     final item = actress
         ? JavbusParser.actressDetail(page, id, worksRange: range)
         : JavbusParser.detail(
@@ -273,31 +327,29 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
     if (!actress && item.movieInfo?.resourcesUri == null) {
       _missingControls[item] = true;
     }
-    _keep(item);
-    for (final actor in item.movieInfo?.actresses ?? <CatalogItem>[]) {
-      _keep(actor);
-    }
-    for (final movie
-        in item.actressInfo?.firstWorks?.items ?? <CatalogItem>[]) {
-      _keep(movie);
-    }
-    await cache?.writeJson(
-      'v1/detail/$id',
-      CacheSnapshots.item(item),
-      generation: generation,
-    );
-    final works = item.actressInfo?.firstWorks;
-    if (works != null) {
-      await cache?.writeJson(
-        feedCacheKey(
-          owner,
-          FeedQuery(ContentKind.movie, filter: id, movieRange: range),
-          0,
-          null,
+    _keepDetail(item);
+    final disk = cache;
+    if (disk != null) {
+      final works = item.actressInfo?.firstWorks;
+      // Enqueue both snapshots before waiting so they share an index flush.
+      await Future.wait([
+        disk.writeJson(
+          'v1/detail/$id',
+          CacheSnapshots.item(item),
+          generation: generation,
         ),
-        CacheSnapshots.page(works),
-        generation: generation,
-      );
+        if (works != null)
+          disk.writeJson(
+            feedCacheKey(
+              owner,
+              FeedQuery(ContentKind.movie, filter: id, movieRange: range),
+              0,
+              null,
+            ),
+            CacheSnapshots.page(works),
+            generation: generation,
+          ),
+      ]);
     }
     return item;
   }
@@ -307,7 +359,10 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
       (await summaries([id])).firstOrNull;
 
   @override
-  Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  }) async {
     final selected = ids.toList();
     if (selected.isEmpty) return [];
     final session = _session;
@@ -345,6 +400,11 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
       try {
         final raw = saved['catalog-summary/$id'];
         if (raw != null) {
+          final previous = decoded?.lookup(id, session, raw);
+          if (previous != null) {
+            result.add(recent?.withPostFallback(previous) ?? previous);
+            continue;
+          }
           final json = jsonDecode(raw) as Map<String, dynamic>;
           final uri = Uri.parse(json['page'] as String);
           if (identity(uri) == id) {
@@ -387,6 +447,8 @@ class JavbusCatalogRepository implements CatalogRepository, CatalogSnapshots {
                     '浏览 $views',
               ],
             );
+            // Only remember the validated local record, never a live byline.
+            decoded?.remember(cached, session, raw);
             result.add(recent?.withPostFallback(cached) ?? cached);
             continue;
           }

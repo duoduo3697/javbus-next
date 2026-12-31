@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -26,9 +27,8 @@ class UpdatePlatform extends PlatformActions {
     bool requireNewer = true,
   }) async {
     verified++;
-    if (await File(path).readAsBytes() != [1, 2, 3, 4]) {
-      final bytes = await File(path).readAsBytes();
-      if (bytes.join() != '1234') throw StateError('wrong bytes');
+    if (!listEquals(await File(path).readAsBytes(), [1, 2, 3, 4])) {
+      throw StateError('wrong bytes');
     }
   }
 
@@ -39,8 +39,126 @@ class UpdatePlatform extends PlatformActions {
   }
 }
 
+class _ChunkPlatform extends UpdatePlatform {
+  _ChunkPlatform(super.path);
+  @override
+  Future<void> verifyApk(
+    String path, {
+    String? sha256,
+    bool requireNewer = true,
+  }) async {
+    verified++;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  group('APK progress', () {
+    const size = 512;
+    late ProviderContainer container;
+    late AppUpdateController controller;
+    late Directory temp;
+    late File target;
+    late _ChunkPlatform platform;
+    late Stream<Uint8List> chunks;
+
+    setUp(() async {
+      temp = await Directory.systemTemp.createTemp('jnext-progress-');
+      target = File('${temp.path}/update.apk');
+      platform = _ChunkPlatform(temp.path);
+      final adapter = FixtureAdapter((request) {
+        if (request.uri.host != 'api.github.com') {
+          return ResponseBody(chunks, 200);
+        }
+        return body(
+          jsonEncode({
+            'tag_name': 'v0.2.0',
+            'assets': [
+              {
+                'name': 'jnext-arm64.apk',
+                'size': size,
+                'browser_download_url': 'https://github.com/duoduo3697/javbus-next/releases/download/v0.2.0/jnext-arm64.apk',
+              },
+            ],
+          }),
+          headers: {
+            'content-type': ['application/json'],
+          },
+        );
+      });
+      container = ProviderContainer(
+        overrides: [
+          platformActionsProvider.overrideWithValue(platform),
+          updateHttpFactoryProvider.overrideWithValue(
+            () => Dio()..httpClientAdapter = adapter,
+          ),
+        ],
+      );
+      controller = container.read(appUpdateProvider.notifier);
+      await controller.check();
+    });
+    tearDown(() async {
+      container.dispose();
+      await temp.delete(recursive: true);
+    });
+
+    test(
+      'a burst of small chunks keeps every byte and coalesces notifications',
+      () async {
+        final bytes = Uint8List.fromList(List.generate(size, (i) => i % 256));
+        chunks = Stream.fromIterable(bytes.map((b) => Uint8List.fromList([b])));
+        final progress = <int>[];
+        container.listen(appUpdateProvider, (_, next) {
+          if (next.busy && next.received > 0) progress.add(next.received);
+        });
+        await controller.start();
+        expect(await target.readAsBytes(), bytes);
+        expect(platform.verified, 1);
+        expect(container.read(appUpdateProvider).complete, isTrue);
+        expect(progress.first, 1);
+        expect(progress.last, size);
+        expect(progress.length, lessThan(32));
+      },
+    );
+
+    test(
+      'background pause reports the file length even between notifications',
+      () async {
+        final stream = StreamController<Uint8List>();
+        chunks = stream.stream;
+        final downloading = controller.start();
+        stream.add(Uint8List.fromList([1]));
+        stream.add(Uint8List.fromList([2, 3]));
+        for (var i = 0; i < 200; i++) {
+          if (await target.exists() && await target.length() == 3) break;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        controller.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await downloading;
+        await stream.close();
+        final paused = container.read(appUpdateProvider);
+        expect(paused.busy, isFalse);
+        expect(paused.message, contains('暂停'));
+        expect(paused.received, 3);
+        expect(await target.readAsBytes(), [1, 2, 3]);
+        expect(platform.verified, 0);
+      },
+    );
+
+    test(
+      'a truncated stream reports its exact offset without verifying',
+      () async {
+        chunks = Stream.fromIterable([Uint8List(1), Uint8List(100)]);
+        await controller.start();
+        final failed = container.read(appUpdateProvider);
+        expect(failed.received, 101);
+        expect(failed.message, contains('未完整'));
+        expect(failed.complete, isFalse);
+        expect(platform.verified, 0);
+      },
+    );
+  });
+
   test('manual update resumes from confirmed Range, verifies then exposes installer', () async {
     final temp = await Directory.systemTemp.createTemp('jnext-update-test');
     addTearDown(() => temp.delete(recursive: true));

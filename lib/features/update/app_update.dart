@@ -331,6 +331,7 @@ class AppUpdateController extends Notifier<UpdateState>
         mode: offset > 0 ? FileMode.append : FileMode.write,
       );
       var received = offset;
+      final progress = Stopwatch();
       await for (final chunk in response.data!.stream) {
         if (cancel.isCancelled || !foreground) break;
         if (received + chunk.length > release.size) {
@@ -338,6 +339,16 @@ class AppUpdateController extends Notifier<UpdateState>
         }
         await file.writeFrom(chunk);
         received += chunk.length;
+        // Keep the exact file offset on every write. Publish the first and
+        // last chunks immediately, and avoid rebuilding About per packet.
+        if (progress.isRunning &&
+            progress.elapsedMilliseconds < 100 &&
+            received < release.size) {
+          continue;
+        }
+        progress
+          ..reset()
+          ..start();
         state = UpdateState(
           checked: true,
           release: release,

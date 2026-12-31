@@ -87,6 +87,32 @@ const movie = CatalogItem(
   body: '',
 );
 
+class _MatchClock extends Stopwatch {
+  @override
+  Duration elapsed = Duration.zero;
+  @override
+  void reset() => elapsed = Duration.zero;
+}
+
+class _SlowMatches extends TestCatalogRepository {
+  final clock = _MatchClock();
+  int requests = 0;
+  @override
+  Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async {
+    requests++;
+    clock.elapsed += const Duration(seconds: 2);
+    return ContentPage([
+      CatalogItem(
+        id: 'javbus:movie:${query.keyword}',
+        title: '虚构影片',
+        subtitle: query.keyword,
+        body: '',
+        kind: ContentKind.movie,
+      ),
+    ], null);
+  }
+}
+
 class _CountingStore extends MemoryStore {
   int writes = 0, characters = 0;
   @override
@@ -100,6 +126,58 @@ class _CountingStore extends MemoryStore {
 }
 
 void main() {
+  test(
+    'slow distinct matches bound full writes and keep picture groups intact',
+    () async {
+      const owner = 'javbus:user:one';
+      final store = _CountingStore();
+      final platform = MediaPlatformFixture()
+        ..files = [
+          for (var i = 0; i < 48; i++)
+            LocalVideo(
+              directory: root.token,
+              file: 'v$i',
+              name: 'DEMO-${100 + i}.mp4',
+              parent: '',
+              bytes: 42,
+            ),
+          for (var i = 0; i < 2304; i++)
+            LocalVideo(
+              directory: root.token,
+              file: 'p$i',
+              name: 'image-$i.JPG',
+              parent: '',
+              bytes: 32,
+            ),
+        ];
+      final media = LocalMediaRepository(store, platform);
+      await media.add(root);
+      await media.scan(root);
+      final members = media.images.take(12).map((f) => f.id).toSet();
+      await media.saveFilmGroup(owner, 'Photos', members, pictures: true);
+      final albums = media.imageGroups;
+      final catalog = _SlowMatches();
+      store.writes = store.characters = 0;
+      await matchLocalVideos(
+        media: media,
+        catalog: catalog,
+        owner: owner,
+        isCurrent: () => true,
+        stopwatch: catalog.clock,
+      );
+      expect(catalog.requests, 48);
+      expect(store.writes, 10);
+      expect(media.imageGroups, same(albums));
+      final reopened = LocalMediaRepository(store, platform);
+      await reopened.load();
+      expect(reopened.images, hasLength(2304));
+      expect(reopened.groupsFor(owner, pictures: true).single.files, members);
+      expect(reopened.videos.map((v) => v.bindings[owner]).toSet(), {
+        for (var i = 0; i < 48; i++) 'javbus:movie:DEMO-${100 + i}',
+      });
+    },
+  );
+
   test(
     'fast scans checkpoint large repeated matches in bounded batches',
     () async {
@@ -193,6 +271,59 @@ void main() {
     expect(localMovieCodes('1080p.HEVC-265.MP4', ''), isEmpty);
     expect(localMovieCodes('FC2-PPV-1234567.mp4', ''), {'FC2-PPV-1234567'});
   });
+  test(
+    'mixed rescan preserves directory boundaries, order and missing records',
+    () async {
+      final store = MemoryStore();
+      final platform = MediaPlatformFixture();
+      final media = LocalMediaRepository(store, platform);
+      const second = MediaDirectory('tree:second', '影片');
+      LocalVideo file(MediaDirectory directory, String name) => LocalVideo(
+        directory: directory.token,
+        file: name,
+        name: name,
+        parent: '',
+        bytes: 10,
+      );
+      final a = file(root, 'a.mp4'), b = file(root, 'b.mp4');
+      final x = file(root, 'x.jpg'), y = file(root, 'y.png');
+      final adjacentVideo = file(second, a.name);
+      final adjacentImage = file(second, x.name);
+      await media.add(root);
+      await media.add(second);
+      platform.files = [a, x, b, y];
+      await media.scan(root);
+      const owner = 'javbus:user:one';
+      await media.bind(a.id, owner, movie.id);
+      platform.files = [adjacentVideo, adjacentImage];
+      await media.scan(second);
+      final oldA = media.videos.first;
+      final c = file(root, 'c.mkv'), z = file(root, 'z.WebP');
+      platform.files = [c, z, a, y];
+      await media.scan(root);
+      expect(media.videos.singleWhere((v) => v.id == a.id), isNot(same(oldA)));
+
+      final restored = LocalMediaRepository(store, platform);
+      await restored.load();
+      expect(restored.videos.map((v) => v.id), [
+        adjacentVideo.id,
+        c.id,
+        a.id,
+        b.id,
+      ]);
+      expect(restored.images.map((v) => v.id), [
+        adjacentImage.id,
+        z.id,
+        y.id,
+        x.id,
+      ]);
+      expect(restored.videos.last.available, isFalse);
+      expect(restored.images.last.available, isFalse);
+      expect(restored.forMovie(owner, movie.id).single.id, a.id);
+      expect(() => restored.videos.clear(), throwsUnsupportedError);
+      expect(() => restored.images.clear(), throwsUnsupportedError);
+    },
+  );
   test(
     'rescan retains bindings, missing files, progress and unrelated data',
     () async {

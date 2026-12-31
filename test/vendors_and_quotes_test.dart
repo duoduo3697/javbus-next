@@ -162,7 +162,19 @@ void main() {
           await tester.tap(field);
           await tester.pumpAndSettle();
           expect(find.text('$role · 同名厂商'), findsOneWidget);
-          expect(find.byType(MovieDateGroups), findsOneWidget);
+          void checkLayout() {
+            expect(
+              find.byType(MovieDateGroups),
+              role == '系列' ? findsNothing : findsOneWidget,
+            );
+            if (role == '系列') {
+              final card = tester.widget<ItemCard>(find.byType(ItemCard).first);
+              expect(card.showReleaseDate, isTrue);
+              expect(card.item.releaseDate, '2026-01-01');
+            }
+          }
+
+          checkLayout();
           final scope = {
             '制作商': 'studio',
             '发行商': 'label',
@@ -185,17 +197,23 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(FilterPanel), findsOneWidget);
           expect(find.text('应用'), findsNothing);
-          await tester.tap(find.text('已有磁力'));
+          await tester.tap(find.text('全部影片'));
           await tester.pumpAndSettle();
           expect(find.byType(FilterPanel), findsNothing);
           expect(
             tester
                 .widget<ContentFeed>(find.byType(ContentFeed))
                 .fixedMovieRange,
-            MovieRange.magnet,
+            MovieRange.all,
           );
-          expect(find.text('已有磁力'), findsOneWidget);
-          expect(find.byType(MovieDateGroups), findsOneWidget);
+          expect(find.text('全部影片'), findsOneWidget);
+          expect(
+            adapter.calls
+                .lastWhere((r) => r.uri.path == '/$scope/SameCode')
+                .headers['cookie'],
+            contains('existmag=all'),
+          );
+          checkLayout();
           await tester.tap(find.text('重置'));
           await tester.pumpAndSettle();
           expect(tester.getSize(summary).height, 0);
@@ -203,8 +221,9 @@ void main() {
             tester
                 .widget<ContentFeed>(find.byType(ContentFeed))
                 .fixedMovieRange,
-            MovieRange.all,
+            MovieRange.magnet,
           );
+          checkLayout();
           await tester.drag(
             find.byType(CustomScrollView).last,
             const Offset(0, -1800),
@@ -213,6 +232,12 @@ void main() {
           expect(
             adapter.calls.any((r) => r.uri.path == '/$scope/SameCode/7'),
             isTrue,
+          );
+          expect(
+            adapter.calls
+                .lastWhere((r) => r.uri.path == '/$scope/SameCode/7')
+                .headers['cookie'],
+            contains('existmag=mag'),
           );
           expect(find.text('厂商后页作品'), findsOneWidget);
           await tester.tap(find.byType(BackButton));

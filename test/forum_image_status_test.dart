@@ -93,7 +93,7 @@ void main() {
           await tester.pumpWidget(
             ProviderScope(
               overrides: [
-                forumMediaLoaderProvider.overrideWithValue((_, _) async {
+                forumMediaLoaderProvider.overrideWithValue((_, _, _) async {
                   reads++;
                   return removed ? removalFingerprintFixture() : normalImage();
                 }),
@@ -146,7 +146,7 @@ void main() {
             localStoreProvider.overrideWithValue(store),
             platformActionsProvider.overrideWithValue(platform),
             forumMediaLoaderProvider.overrideWithValue(
-              (_, _) async => removalFingerprintFixture(),
+              (_, _, _) async => removalFingerprintFixture(),
             ),
           ],
           child: FTheme(

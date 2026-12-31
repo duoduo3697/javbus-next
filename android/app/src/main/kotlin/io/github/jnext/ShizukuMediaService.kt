@@ -12,6 +12,7 @@ class ShizukuMediaService : IShizukuMediaService.Stub() {
     private lateinit var paths: LocalMediaPaths
     private var storage: String? = null
     private val roots = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var pending: LocalMediaScan? = null
     private val extensions = LocalMediaPaths.MEDIA_EXTENSIONS
 
     override fun destroy() { kotlin.system.exitProcess(0) }
@@ -28,47 +29,58 @@ class ShizukuMediaService : IShizukuMediaService.Stub() {
         roots.add(root.path)
         return root.path
     }
-    override fun forget(root: String) { roots.remove(root) }
+    @Synchronized override fun forget(root: String) {
+        roots.remove(root)
+        pending = null
+    }
+    @Synchronized override fun endScan() { pending = null }
     private fun root(path: String): File {
         check(roots.contains(path)) { "目录未授权" }
         return paths.root(path).also { require(it.path == path) { "目录路径已改变，请重新授权" } }
     }
     override fun folders(path: String, offset: Int): String {
         val parent = paths.browse(path)
-        return page(parent, offset, null, directoriesOnly = true)
+        return page(parent, offset, null, LocalMediaScan(parent, parent))
     }
-    override fun entries(root: String, relative: String, offset: Int): String {
+    @Synchronized override fun entries(root: String, relative: String, offset: Int): String {
+        val cursor = pending
+        pending = null
         val selected = root(root)
-        return page(paths.child(selected, relative), offset, selected, directoriesOnly = false)
+        val parent = paths.child(selected, relative)
+        val scan = if (offset == 0) LocalMediaScan(selected, parent) else {
+            checkNotNull(cursor) { "目录扫描已中断，请重新扫描" }
+            cursor.resume(selected, parent, offset)
+            cursor
+        }
+        return page(parent, offset, selected, scan)
     }
-    private fun page(parent: File, offset: Int, root: File?, directoriesOnly: Boolean): String {
-        require(offset >= 0)
-        val children = parent.listFiles() ?: error("目录不可读")
-        require(children.size <= 20000) { "目录过大，请选择更小的目录" }
-        val ordered = children.sortedBy { it.name }
-        require(offset <= ordered.size)
+    private fun page(parent: File, offset: Int, root: File?, scan: LocalMediaScan): String {
+        require(offset in 0..scan.size())
         val values = JSONArray()
         var next = offset
         var length = 0
-        while (next < ordered.size && values.length() < 64 && length < 160000) {
-            val original = ordered[next++]
+        while (next < scan.size() && values.length() < 64 && length < 160000) {
+            val original = File(parent, scan.name(next++))
             val file = if (root == null) {
                 // Browsing must not follow a symlink outside shared storage.
                 try { paths.browse(original.path) } catch (_: Exception) { continue }
             } else paths.child(root, original.relativeTo(root).path)
-            if (directoriesOnly && !file.isDirectory) continue
             val directory = file.isDirectory
+            if (root == null && !directory) continue
             if (!directory && file.extension.lowercase() !in extensions) continue
-            if (!directory && (!file.isFile || file.length() == 0L)) continue
+            if (!directory && !file.isFile) continue
+            val bytes = if (directory) 0L else file.length()
+            if (!directory && bytes == 0L) continue
             val item = JSONObject().put("name", original.name).put("directory", directory)
                 .put("file", if (root == null) file.path else file.relativeTo(root).path)
-                .put("bytes", if (directory) 0L else file.length()).put("modified", file.lastModified())
+                .put("bytes", bytes).put("modified", file.lastModified())
             length += item.toString().length
             values.put(item)
         }
+        if (root != null && scan.finishPage(next)) pending = scan
         return JSONObject().put("items", values).put("visited", next - offset)
-            .put("snapshot", "${parent.lastModified()}:${children.size}")
-            .put("next", if (next < ordered.size) next else JSONObject.NULL).toString()
+            .put("snapshot", scan.snapshot())
+            .put("next", if (next < scan.size()) next else JSONObject.NULL).toString()
     }
     override fun openVideo(root: String, relative: String): ParcelFileDescriptor {
         val selected = root(root)

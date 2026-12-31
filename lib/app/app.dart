@@ -288,8 +288,10 @@ class _JNextAppState extends ConsumerState<JNextApp> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(siteDailyCheckProvider);
-    ref.watch(loginFavoriteSyncProvider);
+    // Start both tasks with the site session. Only their consumers need to
+    // rebuild as the checks progress.
+    ref.listen(siteDailyCheckProvider, (_, _) {});
+    ref.listen(loginFavoriteSyncProvider, (_, _) {});
     return MaterialApp.router(
       title: 'JNext',
       scrollBehavior: appScrollBehavior,

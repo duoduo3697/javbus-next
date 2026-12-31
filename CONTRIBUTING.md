@@ -8,6 +8,8 @@ JNext 使用 Flutter / Dart。产品边界见 [产品范围](docs/product-scope.
 
 使用 `.flutter-version` 指定的 Flutter 3.50.0 / Dart 3.14.0，以及 Android SDK 和兼容 JDK；CI 使用 Java 25。Android 最低为 API 24。iOS 构建需要 macOS 与 Xcode，目前尚未完成 iOS 验收。
 
+全量 `flutter test` 需要带标准库 `sqlite3` 的 Python 3（Windows 调用 `python`，其他系统调用 `python3`）。[备份合并回归](test/local_backup_merge_test.dart)用独立内存库执行 sqflite 发出的 SQL。应用构建和运行无需 Python。
+
 ```sh
 flutter pub get --enforce-lockfile
 flutter run -t lib/main.dart -d <android-device-id>

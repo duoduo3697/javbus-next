@@ -45,6 +45,9 @@ class _AccountAvatarPreviewState extends ConsumerState<AccountAvatarPreview> {
         body: const Center(child: StatusView(message: '账号状态已变化，请返回重试')),
       );
     }
+    ref.watch(
+      forumImagePriorityProvider(privateImageKey(widget.owner, widget.url)),
+    );
     final provider = forumImageProvider((
       url: widget.url,
       referer: widget.referer,

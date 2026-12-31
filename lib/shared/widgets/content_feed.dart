@@ -210,7 +210,11 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
                       else if (widget.groupMoviesByDate)
                         MovieDateGroups(items: feed.items)
                       else
-                        ItemGrid(items: feed.items, showRank: widget.showRank),
+                        ItemGrid(
+                          items: feed.items,
+                          showRank: widget.showRank,
+                          resizeAnchor: const MovieGridAnchor(),
+                        ),
                     SliverToBoxAdapter(
                       child: Center(
                         child: Padding(

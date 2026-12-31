@@ -57,6 +57,8 @@ abstract interface class LocalStore {
   Future<void> removeHistories(String kind, List<String> ids);
   Future<Map<String, String>> listDrafts(String prefix);
   Future<List<String>> history(String kind);
+
+  /// The same IDs in the same order as history(kind), newest first.
   Future<Map<String, DateTime>> historyTimes(String kind);
   Future<void> visit(String id, String kind, {CatalogItem? summary});
   Future<void> removeHistory(String kind, {String? id});
@@ -202,7 +204,7 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
       columns: ['id', 'visited'],
       where: 'kind = ?',
       whereArgs: [kind],
-      orderBy: 'visited DESC',
+      orderBy: 'visited DESC, rowid DESC',
       limit: 500,
     ))
       row['id']! as String: DateTime.fromMicrosecondsSinceEpoch(
@@ -212,17 +214,22 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
   @override
   Future<void> visit(String id, String kind, {CatalogItem? summary}) async {
     await (await _db).transaction((db) async {
-      await _saveSummary(db, summary);
-      await db.insert('history', {
+      final batch = db.batch();
+      _saveSummary(batch, summary, skipUnchanged: true);
+      batch.insert('history', {
         'id': id,
         'kind': kind,
         'visited': DateTime.now().microsecondsSinceEpoch,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
-      // Only the evicted IDs can have lost their last reference.
-      final evicted = await db.rawQuery(
-        'SELECT id FROM history WHERE kind = ? ORDER BY visited DESC, rowid DESC LIMIT -1 OFFSET 500',
-        [kind],
+      // Count on history_time. Only order the overflow, oldest first, using
+      // the exact reverse of history() for rows with the same timestamp.
+      batch.rawQuery(
+        'SELECT id FROM history WHERE kind = ? ORDER BY visited ASC, rowid ASC '
+        'LIMIT (SELECT MAX(COUNT(*) - 500, 0) FROM history WHERE kind = ?)',
+        [kind, kind],
       );
+      final results = await batch.commit();
+      final evicted = results.last as List;
       if (evicted.isNotEmpty) {
         await _removeRows(db, kind, [
           for (final row in evicted) row['id']! as String,
@@ -256,11 +263,21 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
   }
 
   Future<void> _removeUnused(DatabaseExecutor db, List<String> ids) async {
-    final slots = List.filled(ids.length, '?').join(',');
-    await db.rawDelete(
-      "DELETE FROM feature_data WHERE key IN ($slots) AND substr(key, 17) NOT IN (SELECT id FROM history UNION SELECT id FROM favorites)",
-      [for (final id in ids) 'catalog-summary/$id'],
-    );
+    if (ids.isEmpty) return;
+    // Bind each ID once so 500 candidates fit even with a 999-variable limit.
+    // A summary can be shared by any account or history kind.
+    final values = List.filled(ids.length, '(?)').join(',');
+    await db.rawDelete('''
+      DELETE FROM feature_data WHERE key IN (
+        WITH candidates(id) AS (VALUES $values)
+        SELECT 'catalog-summary/' || id FROM candidates
+        WHERE id NOT IN (
+          SELECT id FROM history WHERE id IN (SELECT id FROM candidates)
+          UNION ALL
+          SELECT id FROM favorites WHERE id IN (SELECT id FROM candidates)
+        )
+      )
+    ''', ids);
   }
 
   @override
@@ -390,12 +407,7 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
           );
         }
 
-        await _saveSummary(
-          db,
-          entities[id],
-          batch: batch,
-          favoriteOwner: value ? owner : null,
-        );
+        _saveSummary(batch, entities[id], favoriteOwner: value ? owner : null);
         if (!value) removed.add(id);
       }
       await batch.commit(noResult: true);
@@ -453,39 +465,26 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
             'data': PostFavoriteId.encode(owner, item.id, favid),
           });
         }
-        await _saveSummary(db, item, batch: batch, favoriteOwner: owner);
+        _saveSummary(batch, item, favoriteOwner: owner);
       }
       await batch.commit(noResult: true);
       await _pruneSummaries(db);
     });
   }
 
-  Future<void> _saveSummary(
-    DatabaseExecutor db,
+  void _saveSummary(
+    Batch batch,
     CatalogItem? item, {
-    Batch? batch,
     String? favoriteOwner,
-  }) async {
+    bool skipUnchanged = false,
+  }) {
     if (item == null || !item.isRemote) return;
     // Collection dates belong to an account, never to a shared content summary.
     if (favoriteOwner != null && item.collectedAt != null) {
-      final values = <String, Object?>{
+      batch.insert('feature_data', {
         'key': 'favorite-time/$favoriteOwner/${item.id}',
         'data': item.collectedAt,
-      };
-      if (batch != null) {
-        batch.insert(
-          'feature_data',
-          values,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      } else {
-        await db.insert(
-          'feature_data',
-          values,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
     final values = <String, Object?>{
       'key': 'catalog-summary/${item.id}',
@@ -507,19 +506,33 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
       }),
     };
     // The favorites page has no byline. Keep a richer history summary intact.
-    final conflict = item.isRemotePost && item.subtitle == '站内帖子收藏'
-        ? ConflictAlgorithm.ignore
-        : ConflictAlgorithm.replace;
-    if (batch != null) {
-      batch.insert('feature_data', values, conflictAlgorithm: conflict);
+    if (item.isRemotePost && item.subtitle == '站内帖子收藏') {
+      batch.insert(
+        'feature_data',
+        values,
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    } else if (skipUnchanged) {
+      // Revisit timestamps must advance, but identical JSON needs no rewrite.
+      // Compare in SQLite so other readers and backup restores remain visible.
+      batch.execute(
+        'INSERT OR REPLACE INTO feature_data (key, data) '
+        'SELECT k, v FROM (SELECT ? AS k, ? AS v) '
+        'WHERE NOT EXISTS (SELECT 1 FROM feature_data WHERE key = k AND data = v)',
+        [values['key'], values['data']],
+      );
     } else {
-      await db.insert('feature_data', values, conflictAlgorithm: conflict);
+      batch.insert(
+        'feature_data',
+        values,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
   }
 
   Future<void> _pruneSummaries(DatabaseExecutor db) async {
     await db.execute(
-      "DELETE FROM feature_data WHERE substr(key, 1, 16) = 'catalog-summary/' AND substr(key, 17) NOT IN (SELECT id FROM history UNION SELECT id FROM favorites)",
+      "DELETE FROM feature_data WHERE substr(key, 1, 16) = 'catalog-summary/' AND substr(key, 17) NOT IN (SELECT id FROM history UNION ALL SELECT id FROM favorites)",
     );
     await db.execute(
       "DELETE FROM feature_data WHERE substr(key, 1, 14) = 'forum-reading/' AND substr(key, 15) NOT IN (SELECT id FROM history WHERE kind = 'post')",
@@ -556,92 +569,155 @@ class SqliteLocalStore implements LocalStore, LocalBackupStore {
         );
       });
 
+  // Each text comparison binds two parameters. Leave room below the 999
+  // variable limit and send unusually large indexes in a batch of their own.
+  Iterable<List<String>> _restoreChunks(
+    Iterable<String> keys, {
+    int Function(String)? valueLength,
+  }) sync* {
+    var chunk = <String>[];
+    var length = 0;
+    for (final key in keys) {
+      final size = key.length + (valueLength?.call(key) ?? 0);
+      if (chunk.isNotEmpty &&
+          (chunk.length == 400 || length + size > 256 * 1024)) {
+        yield chunk;
+        chunk = <String>[];
+        length = 0;
+      }
+      chunk.add(key);
+      length += size;
+    }
+    if (chunk.isNotEmpty) yield chunk;
+  }
+
   @override
   Future<LocalBackupMerge> mergeBackup(LocalBackupSnapshot snapshot) async =>
       (await _db).transaction((db) async {
         var added = 0, duplicates = 0, conflicts = 0;
-        for (final e in snapshot.replacements.entries) {
-          final old = await db.query(
-            'feature_data',
-            columns: ['data'],
-            where: 'key = ?',
-            whereArgs: [e.key],
-          );
-          if (old.firstOrNull?['data'] != e.value.before) {
-            throw StateError('本机记录在恢复期间发生变化，请重试');
-          }
-          await db.insert('feature_data', {
-            'key': e.key,
-            'data': e.value.after,
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
-        }
+
         Future<void> mergeValues(
           String table,
-          Map<String, String> values,
-        ) async {
-          for (final entry in values.entries) {
-            final old = await db.query(
-              table,
-              columns: ['data'],
-              where: 'key = ?',
-              whereArgs: [entry.key],
+          Iterable<String> keys,
+          String Function(String) value, {
+          String? Function(String)? expected,
+        }) async {
+          final chunks = _restoreChunks(
+            keys,
+            valueLength: (key) =>
+                value(key).length + (expected?.call(key)?.length ?? 0),
+          );
+          for (final chunk in chunks) {
+            // Compare in SQLite. Never transfer a batch of old draft or index
+            // bodies back to Dart. Absence is distinct from a mismatched value.
+            final slots = List.filled(chunk.length, '(?,?)').join(',');
+            final rows = await db.rawQuery(
+              '''
+              WITH incoming(k, v) AS (VALUES $slots)
+              SELECT k, stored.data IS v AS same
+              FROM incoming JOIN $table AS stored ON stored.key = k
+            ''',
+              [
+                for (final key in chunk) ...[key, (expected ?? value)(key)],
+              ],
             );
-            if (old.isNotEmpty) {
-              if (old.single['data'] == entry.value) {
+            final matches = {
+              for (final row in rows) row['k'] as String: row['same'] == 1,
+            };
+            final batch = db.batch();
+            for (final key in chunk) {
+              final same = matches[key];
+              if (expected != null) {
+                final unchanged = same ?? (expected(key) == null);
+                if (!unchanged) {
+                  throw StateError('本机记录在恢复期间发生变化，请重试');
+                }
+                batch.insert(table, {
+                  'key': key,
+                  'data': value(key),
+                }, conflictAlgorithm: ConflictAlgorithm.replace);
+              } else if (same == null) {
+                batch.insert(table, {'key': key, 'data': value(key)});
+                added++;
+              } else if (same) {
                 duplicates++;
               } else {
                 conflicts++;
                 if (snapshot.preferBackup) {
-                  await db.update(
+                  batch.update(
                     table,
-                    {'data': entry.value},
+                    {'data': value(key)},
                     where: 'key = ?',
-                    whereArgs: [entry.key],
+                    whereArgs: [key],
                   );
                 }
               }
-              continue;
             }
-            await db.insert(table, {'key': entry.key, 'data': entry.value});
-            added++;
+            if (batch.length > 0) await batch.commit(noResult: true);
           }
         }
 
-        await mergeValues('feature_data', snapshot.records);
-        await mergeValues('drafts', snapshot.drafts);
-        for (final owner in snapshot.favorites.entries) {
-          for (final id in owner.value) {
-            final old = await db.query(
-              'favorites',
-              where: 'owner = ? AND id = ?',
-              whereArgs: [owner.key, id],
+        Future<void> mergeIds(
+          String table,
+          String column,
+          String group,
+          Iterable<String> ids, {
+          Map<String, int>? times,
+        }) async {
+          for (final chunk in _restoreChunks(ids)) {
+            final slots = List.filled(chunk.length, '?').join(',');
+            final rows = await db.query(
+              table,
+              columns: ['id'],
+              where: '$column = ? AND id IN ($slots)',
+              whereArgs: [group, ...chunk],
             );
-            if (old.isNotEmpty) {
-              duplicates++;
-              continue;
+            final existing = {for (final row in rows) row['id'] as String};
+            duplicates += existing.length;
+            final batch = db.batch();
+            for (final id in chunk) {
+              if (existing.contains(id)) continue;
+              batch.insert(table, {
+                column: group,
+                'id': id,
+                if (times != null) 'visited': times[id]!,
+              });
+              added++;
             }
-            await db.insert('favorites', {'owner': owner.key, 'id': id});
-            added++;
+            if (batch.length > 0) await batch.commit(noResult: true);
           }
         }
+
+        // The ordinary record pass must see the merged indexes, even when a
+        // replacement and a record have the same key.
+        final replacements = snapshot.replacements;
+        await mergeValues(
+          'feature_data',
+          replacements.keys,
+          (key) => replacements[key]!.after,
+          expected: (key) => replacements[key]!.before,
+        );
+        await mergeValues(
+          'feature_data',
+          snapshot.records.keys,
+          (key) => snapshot.records[key]!,
+        );
+        await mergeValues(
+          'drafts',
+          snapshot.drafts.keys,
+          (key) => snapshot.drafts[key]!,
+        );
+        for (final owner in snapshot.favorites.entries) {
+          await mergeIds('favorites', 'owner', owner.key, owner.value);
+        }
         for (final kind in snapshot.history.entries) {
-          for (final entry in kind.value.entries) {
-            final old = await db.query(
-              'history',
-              where: 'kind = ? AND id = ?',
-              whereArgs: [kind.key, entry.key],
-            );
-            if (old.isNotEmpty) {
-              duplicates++;
-              continue;
-            }
-            await db.insert('history', {
-              'kind': kind.key,
-              'id': entry.key,
-              'visited': entry.value,
-            });
-            added++;
-          }
+          await mergeIds(
+            'history',
+            'kind',
+            kind.key,
+            kind.value.keys,
+            times: kind.value,
+          );
         }
         return LocalBackupMerge(added, duplicates, conflicts);
       });

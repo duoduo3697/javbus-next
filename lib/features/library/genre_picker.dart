@@ -164,7 +164,7 @@ class _BusGenreFilterSheetState extends State<BusGenreFilterSheet> {
     initialGroup: widget.initialGroup,
     onReset: () => setState(() {
       tags = {};
-      range = MovieRange.all;
+      range = MovieRange.busDefault;
       keyword = '';
       search.clear();
     }),

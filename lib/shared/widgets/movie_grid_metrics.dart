@@ -18,7 +18,29 @@ class MovieGridMetrics extends _CardGridMetrics {
     double width,
     MovieCardSize size, {
     required List<MovieCardContent> contents,
+    List<String>? ids,
+    MovieGridMetrics? previous,
+  }) : this.indexed(
+         context,
+         width,
+         size,
+         count: contents.length,
+         contentAt: (i) => contents[i],
+         ids: ids,
+         previous: previous,
+       );
+
+  MovieGridMetrics.indexed(
+    BuildContext context,
+    double width,
+    MovieCardSize size, {
+    required int count,
+    required MovieCardContent Function(int) contentAt,
+    List<String>? ids,
+    MovieGridMetrics? previous,
+    int unchanged = 0,
   }) {
+    _count = count;
     final scale = math.max(
       1.0,
       MediaQuery.textScalerOf(context).scale(14) / 14,
@@ -123,8 +145,61 @@ class MovieGridMetrics extends _CardGridMetrics {
           math.max(CardAffordance.metadataMinHeight, infoHeight);
     }
 
-    setRows(contents.map(contentHeight).toList());
+    if (ids == null) {
+      final start = _reuseRows(previous, unchanged);
+      setRows([
+        for (var i = start; i < count; i++) contentHeight(contentAt(i)),
+      ]);
+      return;
+    }
+    // A grid can reorder or remove any item. Reuse individual measurements
+    // by ID, then regroup the surviving cards into their new rows.
+    assert(ids.length == count && unchanged == 0);
+    _style = (
+      cell,
+      MediaQuery.textScalerOf(context),
+      Directionality.of(context),
+      Theme.of(context).textTheme.bodyMedium,
+    );
+    final old = previous?._style == _style ? previous?._cards : null;
+    final cards = <String, (MovieCardContent, double)>{};
+    for (var i = 0; i < count; i++) {
+      final content = contentAt(i);
+      final saved = old?[ids[i]];
+      final height = saved != null && saved.$1.sameLayout(content)
+          ? saved.$2
+          : contentHeight(content);
+      cards[ids[i]] = (content, height);
+    }
+    _cards = cards;
+    setRows([for (final id in ids) cards[id]!.$2]);
   }
+
+  late final int _count;
+
+  int _rowSize(int row) => math.min(columns, _count - row * columns);
+
+  // Project an offset through the fractional item at that point. A date
+  // group can end with just one card even on a six-column tablet.
+  double remapOffset(MovieGridMetrics old, double y) {
+    assert(_count == old._count);
+    if (y <= 0) return y;
+    if (y >= old.rowOffsets.last - MovieCardLayout.rowGap) {
+      return y + rowOffsets.last - old.rowOffsets.last;
+    }
+    final row = old.rowAt(y);
+    final fraction =
+        (y - old.rowOffsets[row]) /
+        (old.rowHeights[row] + MovieCardLayout.rowGap);
+    final item = row * old.columns + fraction * old._rowSize(row);
+    final target = item ~/ columns;
+    final nextFraction = (item - target * columns) / _rowSize(target);
+    return rowOffsets[target] +
+        nextFraction * (rowHeights[target] + MovieCardLayout.rowGap);
+  }
+
+  Object? _style;
+  Map<String, (MovieCardContent, double)>? _cards;
 }
 
 /// Actor names and optional source tags share the same row geometry rules.
@@ -136,6 +211,8 @@ class ActorGridMetrics extends _CardGridMetrics {
     required bool showSource,
     bool showRank = false,
     Map<String, String> annotations = const {},
+    ActorGridMetrics? previous,
+    int unchanged = 0,
   }) {
     final scale = math.max(
       1.0,
@@ -144,8 +221,9 @@ class ActorGridMetrics extends _CardGridMetrics {
     columns = ((width - 32) / (112 * scale)).floor().clamp(1, 10);
     spacing = 16;
     cell = math.max(0, (width - 32 - spacing * (columns - 1)) / columns);
+    final start = _reuseRows(previous, unchanged);
     setRows([
-      for (var index = 0; index < items.length; index++)
+      for (var index = start; index < items.length; index++)
         (() {
           final item = items[index];
           double captionHeight(String text) {
@@ -223,6 +301,20 @@ Size _compactTagSize(BuildContext context, String text, double width) {
 }
 
 abstract class _CardGridMetrics {
+  // The caller compares the layout inputs and the immutable item prefix.
+  // An incomplete row can grow on append, so always measure it again.
+  int _reuseRows(_CardGridMetrics? previous, int unchanged) {
+    if (previous == null ||
+        previous.columns != columns ||
+        previous.cell != cell) {
+      return 0;
+    }
+    final count = unchanged ~/ columns;
+    rowHeights.addAll(previous.rowHeights.getRange(0, count));
+    rowOffsets.addAll(previous.rowOffsets.getRange(1, count + 1));
+    return count * columns;
+  }
+
   void setRows(List<double> heights) {
     for (var i = 0; i < heights.length; i += columns) {
       var height = 0.0;
@@ -290,13 +382,18 @@ class _CardGridLayout extends SliverGridLayout {
       (metrics.rowAt(scrollOffset) + 1) * metrics.columns - 1;
   @override
   SliverGridGeometry getGeometryForChildIndex(int index) {
+    // A shrink-wrapped sliver probes one child past the end before the
+    // builder reports that it has no more children. It has no measured row.
+    final row = index ~/ metrics.columns;
     final column = reverse
         ? metrics.columns - 1 - index % metrics.columns
         : index % metrics.columns;
     return SliverGridGeometry(
       scrollOffset: metrics.offsetForIndex(index),
       crossAxisOffset: column * (metrics.cell + metrics.spacing),
-      mainAxisExtent: metrics.rowHeights[index ~/ metrics.columns],
+      mainAxisExtent: row < metrics.rowHeights.length
+          ? metrics.rowHeights[row]
+          : 0,
       crossAxisExtent: metrics.cell,
     );
   }

@@ -6,6 +6,8 @@ import '../../shared/widgets/movie_cards.dart';
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';

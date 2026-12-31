@@ -16,7 +16,6 @@ import 'shared/widgets/launch_mark.dart';
 import 'app/session_gate.dart';
 import 'app/startup_profile_gate.dart';
 import 'app/theme.dart';
-import 'app/scroll_behavior.dart';
 import 'features/guest/guest_app.dart';
 import 'features/activation/zip_activation_app.dart';
 import 'features/activation/activation_code.dart';
@@ -60,43 +59,50 @@ Future<void> startJNext({String? initialLocation}) async {
     ..maximumSize = 160
     ..maximumSizeBytes = 48 * 1024 * 1024;
   final preferences = await SharedPreferences.getInstance();
-  final savedTheme = preferences.getString('theme');
+  final savedTheme = AppTheme.mode(preferences.getString('theme'));
   // Updating Android configuration while its splash is visible can dismiss it.
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(
-      const PlatformActions().syncTheme(
-        savedTheme == 'light' || savedTheme == 'dark' ? savedTheme! : 'system',
-      ),
-    );
+    unawaited(const PlatformActions().syncTheme(savedTheme.name));
   });
   if (preferences.getBool(zipActivationKey) != true) {
     runApp(
       LaunchReady(
         child: ZipActivationApp(
           preferences: preferences,
-          onActivated: () =>
-              _startActivated(preferences, initialLocation: initialLocation),
+          onActivated: () => _startActivated(
+            preferences,
+            savedTheme,
+            initialLocation: initialLocation,
+          ),
         ),
       ),
     );
     return;
   }
-  await _startActivated(preferences, initialLocation: initialLocation);
+  await _startActivated(
+    preferences,
+    savedTheme,
+    initialLocation: initialLocation,
+  );
 }
 
 Future<void> _startActivated(
-  SharedPreferences preferences, {
+  SharedPreferences preferences,
+  ThemeMode mode, {
   String? initialLocation,
 }) async {
   final auth = AuthRepository(store: const SecureSessionStore());
+  // Only after activation. The independent supplement must not delay the
+  // main session gate, including when either secure store is slow.
+  final restoring = auth.initialize();
+  final supplement = SupplementSession();
+  unawaited(supplement.initialize());
   try {
-    await auth.initialize();
+    await restoring;
   } catch (_) {
     auth.status = '安全存储暂不可用，无法恢复会话';
   }
   final localStore = SqliteLocalStore();
-  final supplement = SupplementSession();
-  unawaited(supplement.initialize());
   final siteLinks = SiteLinks(preferences, auth.client);
   final cache = DiskCache(
     () async => Directory(await const PlatformActions().cacheDirectory()),
@@ -104,6 +110,7 @@ Future<void> _startActivated(
         (preferences.getInt('cache.limitGb') ?? 1).clamp(1, 10) * cacheGigabyte,
   );
   final restoringSession = auth.user != null;
+  final waiting = LaunchMark(mode: mode);
   CatalogRepository catalog(Ref ref, {bool forum = false}) {
     final base = JavbusCatalogRepository(
       localStore,
@@ -119,7 +126,7 @@ Future<void> _startActivated(
       localStore,
       cache: cache,
       actorRange: (fc2) =>
-          ref.read(fc2 ? fc2MovieRangeProvider : movieRangeProvider),
+          ref.read(fc2 ? fc2MovieRangeProvider : dbMovieRangeProvider),
     );
     ref.onDispose(repo.dispose);
     return repo;
@@ -140,11 +147,7 @@ Future<void> _startActivated(
         ],
         child: const LaunchReady(child: GuestApp()),
       ),
-      waiting: () => ProviderScope(
-        key: const ValueKey('session-check'),
-        overrides: [preferencesProvider.overrideWithValue(preferences)],
-        child: const _SessionWaiting(),
-      ),
+      waiting: () => waiting,
       site: () => ProviderScope(
         key: ValueKey('site-mode/${auth.user!.owner}'),
         overrides: [
@@ -169,28 +172,13 @@ Future<void> _startActivated(
         ],
         child: restoringSession && auth.loginRevision == null
             ? StartupProfileGate(
-                waiting: const _SessionWaiting(),
+                waiting: waiting,
                 child: LaunchReady(
                   child: JNextApp(initialLocation: initialLocation),
                 ),
               )
             : LaunchReady(child: JNextApp(initialLocation: initialLocation)),
       ),
-    ),
-  );
-}
-
-class _SessionWaiting extends ConsumerWidget {
-  const _SessionWaiting();
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => MaterialApp(
-    scrollBehavior: appScrollBehavior,
-    debugShowCheckedModeBanner: false,
-    theme: AppTheme.material(AppTheme.light),
-    darkTheme: AppTheme.material(AppTheme.dark),
-    themeMode: ref.watch(themeProvider),
-    home: const Scaffold(
-      body: SafeArea(child: Center(child: LaunchMark())),
     ),
   );
 }

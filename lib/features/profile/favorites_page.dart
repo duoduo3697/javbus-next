@@ -37,7 +37,10 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage>
   final visited = <_FavoriteTab>{};
   _FavoriteTab get selected => visible[controller!.index];
   void changed() {
-    if (mounted) setState(() => visited.add(selected));
+    // TabBar and TabBarView follow the controller themselves after first use.
+    if (mounted && !visited.contains(selected)) {
+      setState(() => visited.add(selected));
+    }
   }
 
   @override
@@ -126,6 +129,100 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage>
   }
 }
 
+// Both movie tabs share one sorted snapshot. A sync notice, a pending
+// removal or a theme change must not sort and group the saved items again.
+final _orderedFavoritesProvider = Provider.autoDispose.family((
+  Ref ref,
+  (String, ContentKind) scope,
+) {
+  final kind = scope.$2;
+  final saved = ref.watch(
+    favoriteItemsProvider(scope).select((state) => state.value),
+  );
+  final entries = (saved ?? const [])
+      .where(
+        (entry) =>
+            entry.item.kind == kind && !isRemovedOnlineContent(entry.item),
+      )
+      .toList();
+  if (entries.length < 2 ||
+      (kind != ContentKind.post &&
+          !entries.any((entry) => entry.recentOrder != null))) {
+    return entries;
+  }
+  final dates = {
+    if (kind == ContentKind.post)
+      for (final entry in entries)
+        entry.item.id: ForumTime.parse(
+          RegExp(r'^\d{4}-\d{1,2}-\d{1,2}$').hasMatch(entry.collectedAt ?? '')
+              ? '${entry.collectedAt} 00:00'
+              : entry.collectedAt,
+        ),
+  };
+  final positions = {
+    if (kind != ContentKind.post)
+      for (final (index, entry) in entries.indexed) entry.item.id: index,
+  };
+  entries.sort((a, b) {
+    final firstOrder = a.recentOrder, secondOrder = b.recentOrder;
+    if (firstOrder != null || secondOrder != null) {
+      if (firstOrder == null) return 1;
+      if (secondOrder == null) return -1;
+      return firstOrder.compareTo(secondOrder);
+    }
+    if (kind != ContentKind.post) {
+      return positions[a.item.id]!.compareTo(positions[b.item.id]!);
+    }
+    final first = dates[a.item.id], second = dates[b.item.id];
+    if (first == null && second != null) return 1;
+    if (second == null && first != null) return -1;
+    final time = first == null ? 0 : second!.compareTo(first);
+    return time != 0 ? time : a.item.id.compareTo(b.item.id);
+  });
+  return entries;
+});
+
+final _favoriteRowsProvider = Provider.autoDispose.family((
+  Ref ref,
+  (String, ContentKind, MovieSource?) scope,
+) {
+  final (owner, kind, source) = scope;
+  final entries = ref.watch(_orderedFavoritesProvider((owner, kind)));
+  final items = <CatalogItem>[];
+  final duplicates = <String, List<CatalogItem>>{};
+  final badges = <String, String>{};
+  var needsClassification = false;
+  if (kind == ContentKind.movie) {
+    final visible = entries
+        .map((entry) => entry.item)
+        .where((item) => item.resolvedMovieSource == source);
+    final groups = groupFavoriteMovies(visible);
+    for (final records in groups.values) {
+      final first = records.first;
+      items.add(first);
+      if (records.length > 1) {
+        duplicates[first.id] = records;
+        badges[first.id] = '${records.length} 条收藏';
+      }
+      if (source == MovieSource.regular && !needsClassification) {
+        needsClassification = records.any(
+          (item) =>
+              item.id.startsWith('javdb:movie:') && item.movieSource == null,
+        );
+      }
+    }
+  } else {
+    items.addAll(entries.map((entry) => entry.item));
+  }
+  return (
+    entries: entries,
+    items: items,
+    duplicates: duplicates,
+    badges: badges,
+    needsClassification: needsClassification,
+  );
+});
+
 class _FavoriteList extends ConsumerStatefulWidget {
   const _FavoriteList({required this.kind, this.source});
   final ContentKind kind;
@@ -193,61 +290,8 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     final sync = ref.watch(loginFavoriteSyncProvider);
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
     final savedItems = ref.watch(favoriteItemsProvider((owner, kind)));
-    final entries = (savedItems.value ?? [])
-        .where(
-          (entry) =>
-              entry.item.kind == kind && !isRemovedOnlineContent(entry.item),
-        )
-        .toList();
-    final dates = {
-      if (kind == ContentKind.post)
-        for (final entry in entries)
-          entry.item.id: ForumTime.parse(
-            RegExp(r'^\d{4}-\d{1,2}-\d{1,2}$').hasMatch(entry.collectedAt ?? '')
-                ? '${entry.collectedAt} 00:00'
-                : entry.collectedAt,
-          ),
-    };
-    final positions = {
-      for (final (index, entry) in entries.indexed) entry.item.id: index,
-    };
-    entries.sort((a, b) {
-      final firstOrder = a.recentOrder, secondOrder = b.recentOrder;
-      if (firstOrder != null || secondOrder != null) {
-        if (firstOrder == null) return 1;
-        if (secondOrder == null) return -1;
-        return firstOrder.compareTo(secondOrder);
-      }
-      if (kind != ContentKind.post) {
-        return positions[a.item.id]!.compareTo(positions[b.item.id]!);
-      }
-      final first = dates[a.item.id], second = dates[b.item.id];
-      if (first == null && second != null) return 1;
-      if (second == null && first != null) return -1;
-      final time = first == null ? 0 : second!.compareTo(first);
-      return time != 0 ? time : a.item.id.compareTo(b.item.id);
-    });
-    final visible = entries
-        .map((entry) => entry.item)
-        .where(
-          (item) =>
-              kind != ContentKind.movie ||
-              item.resolvedMovieSource == widget.source,
-        )
-        .toList();
-    final needsClassification =
-        kind == ContentKind.movie &&
-        visible.any(
-          (item) =>
-              item.id.startsWith('javdb:movie:') &&
-              item.movieSource == null &&
-              item.resolvedMovieSource == MovieSource.regular,
-        );
-    final groups = kind == ContentKind.movie
-        ? groupFavoriteMovies(visible)
-        : null;
-    final items =
-        groups?.values.map((rows) => rows.first).toList() ?? visible.toList();
+    final rows = ref.watch(_favoriteRowsProvider((owner, kind, widget.source)));
+    final items = rows.items;
     Future<void> refresh() async {
       try {
         await Future.wait([
@@ -293,7 +337,7 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
             ),
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              if (needsClassification)
+              if (rows.needsClassification)
                 const SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.all(12),
@@ -340,30 +384,24 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
                             ),
                           )
                         : null,
-                    collectedAt: entries[index].collectedAt,
+                    collectedAt: rows.entries[index].collectedAt,
                   ),
                 )
               else
                 ItemGrid(
+                  resizeAnchor: const MovieGridAnchor(),
                   items: items,
-                  onOpen: groups == null
+                  onOpen: rows.duplicates.isEmpty
                       ? null
                       : (item) {
-                          final records = groups.values.firstWhere(
-                            (rows) => rows.first.id == item.id,
-                          );
-                          if (records.length == 1) {
+                          final records = rows.duplicates[item.id];
+                          if (records == null) {
                             openItem(context, item);
                           } else {
                             _showFavoriteRecords(context, records);
                           }
                         },
-                  badges: {
-                    if (groups != null)
-                      for (final records in groups.values)
-                        if (records.length > 1)
-                          records.first.id: '${records.length} 条收藏',
-                  },
+                  badges: rows.badges,
                 ),
               if (items.isNotEmpty)
                 const SliverToBoxAdapter(child: SizedBox(height: 80)),

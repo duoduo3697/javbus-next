@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/data/catalog.dart';
+import '../../shared/data/disk_cache.dart';
 import '../../shared/data/local_store.dart';
 import '../../shared/data/cache_snapshots.dart';
 import '../../shared/state/app_state.dart';
@@ -19,6 +21,7 @@ final siteFavoritesProvider = Provider<SiteFavorites?>((ref) {
       : SiteFavorites(
           auth,
           ref.read(catalogProvider),
+          cache: ref.read(diskCacheProvider),
           store: ref.read(localStoreProvider),
         );
 });
@@ -31,33 +34,75 @@ typedef FavoriteBatch = (
 );
 
 class SiteFavorites {
-  SiteFavorites(this.auth, this.catalog, {this.store});
+  SiteFavorites(this.auth, this.catalog, {this.store, this.cache});
   final LocalStore? store;
+  final DiskCache? cache;
   final AuthRepository auth;
   final CatalogRepository catalog;
 
   // A hint for finding fresh controls, never a token or a selected state.
   final _actorPages = <String, String>{};
-  int? _sourceRevision;
+  (int, int?)? _sourceRevision;
 
-  Future<JavbusFavoriteControl> _control(CatalogItem item, int ticket) async {
-    auth.check(ticket);
-    final sources = <Uri>{};
-    Future<JavbusFavoriteControl?> read(String? url) async {
-      final source = Uri.tryParse(url ?? '');
-      if (source == null ||
-          JavbusParser.movieId(source) == null ||
-          !sources.add(source)) {
-        return null;
-      }
-      final page = await auth.client.get(source);
+  static String _movieSource(Map<String, dynamic> data) {
+    final code = data['movie'] as String;
+    final uri = Uri.tryParse('$javbusOrigin/$code');
+    if (uri == null ||
+        JavbusParser.movieId(uri) == null ||
+        uri.pathSegments.single != code) {
+      throw const FormatException('Invalid movie source');
+    }
+    return uri.toString();
+  }
+
+  Future<JavbusFavoriteControl> _control(
+    CatalogItem item,
+    int ticket, {
+    CancelToken? cancelToken,
+  }) async {
+    // Only the private film GET can be aborted. Actor profiles and search
+    // results may have other readers, so stop here after each shared await.
+    void check() {
       auth.check(ticket);
+      if (cancelToken?.cancelError case final error?) throw error;
+    }
+
+    check();
+    final sources = <String>{};
+    final disk = item.isRemoteActress ? cache : null;
+    final generation = disk?.generation;
+    final clearRevision = disk?.clearRevision;
+    late final key = 'v1/actor-source/${auth.user!.owner}/${item.id}';
+    var saveSource = false;
+
+    Future<JavbusFavoriteControl?> read(String? url) async {
+      if (url == null) return null;
+      final source = Uri.tryParse(url);
+      if (source == null) return null;
+      final movie = JavbusParser.movieId(source);
+      if (movie == null || !sources.add(movie)) return null;
+      check();
+      final page = await auth.client.get(
+        source.resolve(source.path),
+        cancelToken: cancelToken,
+      );
+      check();
+      final actual = JavbusParser.movieId(page.uri);
+      if (page.status != 200 || actual == null) return null;
+      sources.add(actual);
       final control = JavbusParser.favoriteControls(page)[item.id];
       if (item.isRemoteActress &&
           control != null &&
-          JavbusParser.movieId(page.uri) != null) {
+          clearRevision == disk?.clearRevision) {
+        _actorPages.remove(item.id);
         _actorPages[item.id] = page.uri.resolve(page.uri.path).toString();
         if (_actorPages.length > 64) _actorPages.remove(_actorPages.keys.first);
+        if (saveSource && disk != null) {
+          await disk.writeJson(key, {
+            'movie': page.uri.pathSegments.single,
+          }, generation: generation);
+          check();
+        }
       }
       return control;
     }
@@ -66,12 +111,15 @@ class SiteFavorites {
       final control = await read(item.pageUrl);
       if (control != null) return control;
     } else if (item.isRemoteActress) {
-      if (_sourceRevision != ticket) {
+      final scope = (ticket, clearRevision);
+      if (_sourceRevision != scope) {
         _actorPages.clear();
-        _sourceRevision = ticket;
+        _sourceRevision = scope;
       }
-      final previous = _actorPages.remove(item.id);
-      if (previous != null) {
+      final previous =
+          _actorPages[item.id] ?? await disk?.decode(key, _movieSource);
+      check();
+      if (previous != null && clearRevision == disk?.clearRevision) {
         try {
           final control = await read(previous);
           if (control != null) return control;
@@ -81,6 +129,10 @@ class SiteFavorites {
             rethrow;
           }
         }
+        check();
+        _actorPages.remove(item.id);
+        // A missing or mismatched source can be replaced by any exact match.
+        saveSource = true;
       }
       for (final url in [
         item.favoritePageUrl,
@@ -89,28 +141,37 @@ class SiteFavorites {
         final control = await read(url);
         if (control != null) return control;
       }
+      check();
       final full = item.actressInfo?.firstWorks == null
           ? catalog is CatalogSnapshots
                 ? await (catalog as CatalogSnapshots).refreshDetail(item.id)
                 : await catalog.load(item.id)
           : item;
-      auth.check(ticket);
+      check();
       final works = full?.actressInfo?.firstWorks?.items ?? <CatalogItem>[];
       final first = await read(works.firstOrNull?.pageUrl);
       if (first != null) return first;
+      // Only persist hits that otherwise require rediscovering an actor's film.
+      saveSource = true;
       // Actor pages can mix aliases and compilations without the exact control.
       // Search supplies candidates only; stable identity still comes from HTML.
       if (full != null && full.title.trim().isNotEmpty) {
+        check();
         ContentPage? matches;
         try {
           matches = await catalog.fetch(
             FeedQuery(ContentKind.movie, keyword: full.title),
             0,
           );
-        } on CatalogFailure {
+        } on CatalogFailure catch (error) {
+          if (error is CatalogAccessFailure ||
+              error.kind == CatalogFailureKind.rateLimited ||
+              error.kind == CatalogFailureKind.verification) {
+            rethrow;
+          }
           // Existing works remain usable when the optional search is unavailable.
         }
-        auth.check(ticket);
+        check();
         for (final work in matches?.items ?? <CatalogItem>[]) {
           final control = await read(work.pageUrl);
           if (control != null) return control;
@@ -120,6 +181,10 @@ class SiteFavorites {
         final control = await read(work.pageUrl);
         if (control != null) return control;
       }
+      check();
+      if (previous != null && disk != null && disk.generation == generation) {
+        await disk.remove(key);
+      }
     }
     if (sources.isEmpty) {
       throw const CatalogFailure('网站未提供可验证的收藏入口，暂时无法修改');
@@ -127,11 +192,14 @@ class SiteFavorites {
     throw const CatalogFailure('未能读取此内容的站内收藏控件，请刷新详情后重试');
   }
 
-  Future<bool> status(CatalogItem item) async {
-    if (item.isRemotePost) return ForumFavorites(auth).status(item);
+  Future<bool> status(CatalogItem item, {CancelToken? cancelToken}) async {
+    if (cancelToken?.cancelError case final error?) throw error;
+    if (item.isRemotePost) {
+      return ForumFavorites(auth).status(item, cancelToken: cancelToken);
+    }
     await auth.requireSession();
     final ticket = auth.revision;
-    final value = await _control(item, ticket);
+    final value = await _control(item, ticket, cancelToken: cancelToken);
     auth.check(ticket);
     return value.selected;
   }

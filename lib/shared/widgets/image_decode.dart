@@ -20,9 +20,37 @@ ResizeImage boundedImage(
   ImageProvider source,
   int width, {
   int? maxHeight = 1920,
-}) => ResizeImage(
-  source,
-  width: width,
-  height: maxHeight,
-  policy: ResizeImagePolicy.fit,
-);
+}) {
+  // Only full-screen viewers opt out of the preview height limit.
+  if (maxHeight == null) return _ViewerImage(source, width);
+  return ResizeImage(
+    source,
+    width: width,
+    height: maxHeight,
+    policy: ResizeImagePolicy.fit,
+  );
+}
+
+class _ViewerImage extends ResizeImage {
+  const _ViewerImage(super.imageProvider, int width)
+    : super(width: width, policy: ResizeImagePolicy.fit);
+
+  @override
+  void resolveStreamForKey(
+    ImageConfiguration configuration,
+    ImageStream stream,
+    ResizeImageKey key,
+    ImageErrorListener handleError,
+  ) {
+    super.resolveStreamForKey(configuration, stream, key, handleError);
+    // Register after ImageCache so it has updated its live tracking first.
+    // A retry may already own this key when an old stream loses its reader.
+    stream.completer?.addOnLastListenerRemovedCallback(() {
+      final cache = PaintingBinding.instance.imageCache;
+      final status = cache.statusForKey(key);
+      if (status.keepAlive && !status.live) {
+        cache.evict(key, includeLive: false);
+      }
+    });
+  }
+}

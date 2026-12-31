@@ -46,7 +46,7 @@ Future<void> mountWriter(
           JavbusCatalogRepository(f.store, client: f.transport, forum: read),
         ),
         forumMediaLoaderProvider.overrideWithValue(
-          (_, _) async => base64Decode(
+          (_, _, _) async => base64Decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==',
           ),
         ),

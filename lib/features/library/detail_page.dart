@@ -27,8 +27,11 @@ class DetailPage extends ConsumerStatefulWidget {
 class _DetailPageState extends ConsumerState<DetailPage> {
   Future<CatalogItem?>? refreshing;
   Future<CatalogItem?> refreshActor({bool includeActorWorks = true}) {
+    if (refreshing case final current?) return current;
     final id = widget.id;
-    return refreshing ??= ref
+    cancelLookup?.call();
+    cancelLookup = null;
+    return refreshing = ref
         .read(catalogDetailProvider(id).notifier)
         .refresh(includeActorWorks: includeActorWorks)
         .then((item) {
@@ -54,6 +57,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
   }
 
   ProviderSubscription<AsyncValue<CatalogItem?>>? subscription;
+  VoidCallback? cancelLookup;
   bool visited = false;
   @override
   void initState() {
@@ -70,22 +74,25 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     }
   }
 
-  void observe() {
+  void stopObserving() {
     subscription?.close();
+    subscription = null;
+    cancelLookup?.call();
+    cancelLookup = null;
+  }
+
+  void observe() {
+    stopObserving();
     visited = false;
     subscription = ref.listenManual(catalogDetailProvider(widget.id), (
       _,
       next,
     ) {
       final item = next.asData?.value;
-      if (item != null) {
-        unawaited(
-          ref
-              .read(favoritesProvider.notifier)
-              .observe(item)
-              .catchError((Object _) {}),
-        );
-      }
+      cancelLookup?.call();
+      cancelLookup = item == null
+          ? null
+          : ref.read(favoritesProvider.notifier).observeDetail(item);
       if (item?.kind == ContentKind.movie && !visited) {
         visited = true;
         unawaited(recordVisit(item!));
@@ -106,13 +113,25 @@ class _DetailPageState extends ConsumerState<DetailPage> {
 
   @override
   void dispose() {
-    subscription?.close();
+    stopObserving();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final detail = ref.watch(catalogDetailProvider(widget.id));
+    final body = content(detail);
+    if (!widget.id.startsWith('javbus:actress:')) return body;
+    // Stop even if the profile arrives during the exit animation.
+    return PopScope<Object?>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) stopObserving();
+      },
+      child: body,
+    );
+  }
+
+  Widget content(AsyncValue<CatalogItem?> detail) {
     final item = detail.asData?.value;
     if (item == null) {
       return Scaffold(

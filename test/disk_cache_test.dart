@@ -17,6 +17,66 @@ void main() {
   });
 
   test(
+    'cold writes yield to unrelated hits without crossing a read or removal',
+    () async {
+      await cache.write('a', [1]);
+      await cache.writeJson('b', {'value': 2});
+      final cold = DiskCache(() async => root);
+      final order = <String>[];
+      final writing = cold.write('a', [3]).then((_) => order.add('write'));
+      final hit = cold.readJson('b').then((data) {
+        order.add('hit');
+        return data;
+      });
+      final sameKey = cold.read('a');
+      final remove = cold.removePrefix('b');
+      final after = cold.read('b');
+      expect(await hit, {'value': 2});
+      expect(await sameKey, [3]);
+      await Future.wait([writing, remove]);
+      expect(order, ['hit', 'write']);
+      expect(await after, isNull);
+    },
+  );
+
+  test('a corrupt cold hit cannot discard the queued replacement', () async {
+    await cache.write('b', [0]);
+    final cold = DiskCache(() async => root);
+    final writing = cold.write('a', [1]);
+    final corrupt = cold.readJson('b');
+    final replacement = cold.writeJson('b', {'valid': true});
+    expect(await corrupt, isNull);
+    await Future.wait([writing, replacement]);
+    expect(await DiskCache(() async => root).readJson('b'), {'valid': true});
+  });
+
+  test('cold read and write both settle after a directory error', () async {
+    final broken = DiskCache(() async => throw const FileSystemException());
+    final writing = broken.write('a', [1]);
+    expect(await broken.read('b'), isNull);
+    await writing;
+  });
+
+  test(
+    'usage includes the index and reflects external eviction on large caches',
+    () async {
+      final large = DiskCache(() async => root);
+      await Future.wait([
+        for (var i = 0; i < 130; i++) large.write('k$i', [i]),
+      ]);
+      final index = File('${root.path}/index.json');
+      final bytes = await index.length() + 130;
+      await File('${root.path}/unused.bin').writeAsBytes([42]);
+      final cold = DiskCache(() async => root);
+      expect(await cold.size(), bytes);
+      expect(await File('${root.path}/unused.bin').exists(), isFalse);
+      await (await root.list().firstWhere((f) => f.path.endsWith('.bin')))
+          .delete();
+      expect(await cold.size(), bytes - 1);
+    },
+  );
+
+  test(
     'batched writes respect read barriers and discard stale image saves',
     () async {
       final writes = [
@@ -29,7 +89,7 @@ void main() {
       expect(await cache.read('same'), [100]);
       await cache.load(
         'preview',
-        () async => Uint8List.fromList([2]),
+        (_) async => Uint8List.fromList([2]),
         waitForDisk: false,
       );
       await cache.clear();
@@ -56,7 +116,7 @@ void main() {
     () async {
       var calls = 0;
       final result = Completer<Uint8List>();
-      Future<Uint8List> load() {
+      Future<Uint8List> load(Object _) {
         calls++;
         return result.future;
       }
@@ -69,7 +129,7 @@ void main() {
       expect(calls, 1);
       expect(
         await DiskCache(() async => root)
-            .load(key, () async => throw StateError('must not download')),
+            .load(key, (_) async => throw StateError('must not download')),
         [1, 2, 3],
       );
       expect(privateImageKey('a', 'x'), isNot(privateImageKey('b', 'x')));
@@ -84,7 +144,7 @@ void main() {
       final collection = File('${root.path}/saved-image.gif');
       await collection.writeAsBytes([7]);
       final pending = Completer<Uint8List>();
-      final load = cache.load('late', () => pending.future);
+      final load = cache.load('late', (_) => pending.future);
       await cache.read('barrier');
       await cache.clear();
       pending.complete(Uint8List.fromList([1]));
@@ -146,7 +206,7 @@ void main() {
     () async {
       final started = Completer<void>();
       final bytes = Completer<Uint8List>();
-      final loading = cache.load('avatar/one', () {
+      final loading = cache.load('avatar/one', (_) {
         started.complete();
         return bytes.future;
       });
@@ -162,7 +222,7 @@ void main() {
     await cache.write('a', [1]);
     final started = Completer<void>();
     final bytes = Completer<Uint8List>();
-    final loading = cache.load('b', () {
+    final loading = cache.load('b', (_) {
       started.complete();
       return bytes.future;
     });
@@ -175,10 +235,10 @@ void main() {
 
   test('an older load cannot replace a fresh load of the same key', () async {
     final old = Completer<Uint8List>();
-    final pending = cache.load('avatar/1', () => old.future);
+    final pending = cache.load('avatar/1', (_) => old.future);
     await cache.read('barrier');
     final removed = cache.removePrefix('avatar/');
-    final fresh = cache.load('avatar/1', () async => Uint8List.fromList([2]));
+    final fresh = cache.load('avatar/1', (_) async => Uint8List.fromList([2]));
     await removed;
     expect(await fresh, [2]);
     old.complete(Uint8List.fromList([1]));

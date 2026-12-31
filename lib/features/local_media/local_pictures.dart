@@ -12,11 +12,19 @@ extension _Pictures on _LocalMediaPageState {
         child: Center(child: Text('图片组已不可用')),
       );
     }
-    final grouped = {for (final group in albums) ...group.files};
-    final visible = photos
-        .where((f) => current?.files.contains(f.id) ?? !grouped.contains(f.id))
-        .toList();
-    final byId = {for (final f in photos) f.id: f};
+    final hasDirectories = repository.directories.isNotEmpty;
+    final grouped = {
+      if (current == null)
+        for (final group in albums) ...group.files,
+    };
+    final visible = albums.isEmpty
+        ? photos
+        : photos
+              .where(
+                (f) => current?.files.contains(f.id) ?? !grouped.contains(f.id),
+              )
+              .toList();
+    late final byId = {for (final f in photos) f.id: f};
     List<_FilmEntry> entries() => [
       for (final f in photos)
         _FilmEntry(
@@ -142,29 +150,30 @@ extension _Pictures on _LocalMediaPageState {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (busy) const ListProgress.linear(),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          current == null
-                              ? '图片 · ${photos.length} 张'
-                              : '${visible.length} 张',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: colors.mutedForeground,
+                  if (photos.isNotEmpty)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            current == null
+                                ? '图片 · ${photos.length} 张'
+                                : '${visible.length} 张',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: colors.mutedForeground,
+                            ),
                           ),
                         ),
-                      ),
-                      if (current == null)
-                        TextButton.icon(
-                          onPressed: busy || photos.isEmpty
-                              ? null
-                              : () => _editFilmGroup(entries()),
-                          icon: const Icon(FLucideIcons.folderPlus, size: 18),
-                          label: const Text('新建组'),
-                        ),
-                    ],
-                  ),
+                        if (current == null)
+                          TextButton.icon(
+                            onPressed: busy
+                                ? null
+                                : () => _editFilmGroup(entries()),
+                            icon: const Icon(FLucideIcons.folderPlus, size: 18),
+                            label: const Text('新建组'),
+                          ),
+                      ],
+                    ),
                   _feedback(),
                 ],
               ),
@@ -204,8 +213,19 @@ extension _Pictures on _LocalMediaPageState {
                 ),
               ),
           ],
-          if (!busy && photos.isEmpty)
-            const SliverToBoxAdapter(child: StatusView(message: '授权目录中暂无图片')),
+          if (!busy &&
+              photos.isEmpty &&
+              repository.issues.isEmpty &&
+              message == null)
+            SliverToBoxAdapter(
+              child: StatusView(
+                message: hasDirectories ? '尚未收录图片' : '尚未添加本地目录',
+                action: hasDirectories ? '重新扫描' : '目录管理',
+                onAction: hasDirectories
+                    ? _scan
+                    : () => context.push('/me/local-media'),
+              ),
+            ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
             sliver: SliverGrid.builder(
@@ -239,42 +259,49 @@ extension _Pictures on _LocalMediaPageState {
   }
 }
 
-class _LocalPicturePreview extends ConsumerStatefulWidget {
+// Each platform read returns a fresh byte array. Its MemoryImage key can
+// never hit on the next opening, so keep it only while the page is in use.
+final _picturePreviewProvider = FutureProvider.autoDispose
+    .family<MemoryImage?, (LocalVideo, String?)>((ref, key) async {
+      final (file, owner) = key;
+      if (!file.available || ref.watch(localMediaOwnerProvider) != owner) {
+        return null;
+      }
+      final bytes = await ref.watch(localMediaPlatformProvider).picture(file);
+      if (!ref.mounted || bytes == null) return null;
+      final image = MemoryImage(bytes);
+      ref.onDispose(() => unawaited(image.evict()));
+      return image;
+    }, retry: (_, _) => null);
+
+class _LocalPicturePreview extends ConsumerWidget {
   const _LocalPicturePreview({required this.file, required this.owner});
   final LocalVideo file;
   final String? owner;
-  @override
-  ConsumerState<_LocalPicturePreview> createState() =>
-      _LocalPicturePreviewState();
-}
 
-class _LocalPicturePreviewState extends ConsumerState<_LocalPicturePreview> {
-  Future<Uint8List?> load() => widget.file.available
-      ? ref.read(localMediaPlatformProvider).picture(widget.file)
-      : Future.value();
-  late Future<Uint8List?> request = load();
   @override
-  Widget build(BuildContext context) {
-    if (ref.watch(localMediaOwnerProvider) != widget.owner) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(localMediaOwnerProvider) != owner) {
       return const SizedBox.shrink();
     }
+    final source = _picturePreviewProvider((file, owner));
     Widget failed() => TextButton(
-      onPressed: () => setState(() => request = load()),
+      onPressed: () => ref.invalidate(source),
       child: const Text('图片读取失败，点击重试'),
     );
-    return FutureBuilder<Uint8List?>(
-      future: request,
-      builder: (_, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const CircularProgressIndicator();
-        }
-        if (!snapshot.hasData) return failed();
-        return Image.memory(
-          snapshot.data!,
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => failed(),
+    return ref
+        .watch(source)
+        .when(
+          skipLoadingOnRefresh: false,
+          loading: () => const CircularProgressIndicator(),
+          error: (_, _) => failed(),
+          data: (image) => image == null
+              ? failed()
+              : Image(
+                  image: image,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => failed(),
+                ),
         );
-      },
-    );
   }
 }

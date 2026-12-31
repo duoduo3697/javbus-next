@@ -7,13 +7,56 @@ ButtonStyle _filmGroupActionStyle(BuildContext context) =>
     );
 
 class _FilmEntry {
-  const _FilmEntry(this.files, this.content, this.poster, {this.group});
+  _FilmEntry(this.files, this.content, this.poster, {this.group});
   final List<LocalVideo> files;
   final MovieCardContent content;
   final Widget poster;
   final LocalFilmGroup? group;
-  Set<String> get ids => files.map((v) => v.id).toSet();
-  String get id => group?.id ?? files.first.id;
+  late final ids = files.map((v) => v.id).toSet();
+  late final String id = group?.id ?? files.first.id;
+
+  LocalFilmGroup? groupIn(Map<String, LocalFilmGroup> owners) {
+    for (final file in files) {
+      final owner = owners[file.id];
+      if (owner != null) return owner;
+    }
+    return null;
+  }
+}
+
+Map<String, LocalFilmGroup> _fileOwners(List<LocalFilmGroup> groups) => {
+  for (final group in groups)
+    for (final id in group.files) id: group,
+};
+
+List<_FilmEntry> _groupedFilms(
+  List<_FilmEntry> entries,
+  List<LocalFilmGroup> groups, {
+  required bool pending,
+}) {
+  if (groups.isEmpty || entries.isEmpty) return entries;
+  // The repository keeps every segment of a film in one group. Bucket in
+  // visible film order, then emit groups in their original creation order.
+  final owners = _fileOwners(groups);
+  final buckets = <LocalFilmGroup?, List<_FilmEntry>>{};
+  for (final entry in entries) {
+    (buckets[entry.groupIn(owners)] ??= []).add(entry);
+  }
+  return [
+    for (final group in groups)
+      if (buckets[group] case final members?)
+        _FilmEntry(
+          [for (final e in members) ...e.files],
+          MovieCardContent(
+            hasAction: true,
+            title: group.name,
+            history: '影片组 · ${members.length} ${pending ? '个文件' : '部影片'}',
+          ),
+          _FilmGroupCover([for (final e in members.take(4)) e.poster]),
+          group: group,
+        ),
+    ...?buckets[null],
+  ];
 }
 
 /// Selection, group details and the root list all use MovieCard / MovieGridMetrics.
@@ -36,13 +79,45 @@ class _FilmSelectionPage extends ConsumerStatefulWidget {
   ConsumerState<_FilmSelectionPage> createState() => _FilmSelectionPageState();
 }
 
+// An entry can represent several files. Keep the choice on the entry even
+// while search hides it, and expand it to file IDs only when saving.
+class _FilmSelection extends ChangeNotifier {
+  _FilmSelection(this.chosen);
+  final Set<_FilmEntry> chosen;
+
+  void toggle(_FilmEntry entry) {
+    if (!chosen.remove(entry)) chosen.add(entry);
+    notifyListeners();
+  }
+}
+
 class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
-  late final selected = {...widget.initial};
-  String query = '';
+  late final selection = _FilmSelection({
+    for (final entry in widget.entries)
+      if (entry.ids.any(widget.initial.contains)) entry,
+  });
+  final query = ValueNotifier('');
+  final _searchText = <_FilmEntry, String>{};
+
+  @override
+  void dispose() {
+    selection.dispose();
+    query.dispose();
+    super.dispose();
+  }
+
+  bool _matches(_FilmEntry entry, String search) {
+    final text = _searchText.putIfAbsent(entry, () {
+      final content = entry.content;
+      final names = entry.files.map((file) => file.name).join(' ');
+      return "${content.title} ${content.code ?? ''} $names".toLowerCase();
+    });
+    return text.contains(search);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final current = ref.watch(localMediaOwnerProvider) == widget.owner;
-    if (!current) {
+    if (ref.watch(localMediaOwnerProvider) != widget.owner) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.pictures ? '选择图片' : '选择影片')),
         body: const Center(child: Text('账号已切换，请返回后重新选择')),
@@ -51,54 +126,42 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
     return ListenableBuilder(
       listenable: widget.repository,
       builder: (context, _) {
-        final ownership = <String, LocalFilmGroup>{
-          for (final group in widget.repository.groupsFor(
-            widget.owner,
-            pictures: widget.pictures,
-          ))
-            for (final id in group.files) id: group,
-        };
+        final ownership = _fileOwners(
+          widget.repository.groupsFor(widget.owner, pictures: widget.pictures),
+        );
         final validIds =
             (widget.pictures
                     ? widget.repository.images
                     : widget.repository.videos)
                 .map((v) => v.id)
                 .toSet();
-        LocalFilmGroup? owned(_FilmEntry e) => e.ids
-            .map((id) => ownership[id])
-            .whereType<LocalFilmGroup>()
-            .firstOrNull;
-        bool disabled(_FilmEntry e) =>
-            !current ||
-            (owned(e) != null && owned(e)!.id != widget.group?.id) ||
-            !validIds.containsAll(e.ids);
-        final filtered = widget.entries
-            .where(
-              (e) =>
-                  '${e.content.title} ${e.content.code ?? ''} ${e.files.map((f) => f.name).join(' ')}'
-                      .toLowerCase()
-                      .contains(query.toLowerCase()),
-            )
-            .toList();
-        final entries = [
-          ...filtered.where((e) => !disabled(e)),
-          ...filtered.where(disabled),
-        ];
-        final chosen = widget.entries
-            .where((e) => !disabled(e) && e.ids.any(selected.contains))
-            .toList();
-        final contents = [
-          for (final e in entries)
-            MovieCardContent(
-              title: e.content.title,
-              code: e.content.code,
-              date: e.content.date,
-              tags: e.content.tags,
-              history: disabled(e) && owned(e) != null
-                  ? '已在「${owned(e)!.name}」'
-                  : e.content.history,
-            ),
-        ];
+        final entries = <_FilmEntry>[];
+        final blocked = <_FilmEntry>{};
+        final contents = <_FilmEntry, MovieCardContent>{};
+        for (final entry in widget.entries) {
+          final owner = entry.groupIn(ownership);
+          final disabled =
+              (owner != null && owner.id != widget.group?.id) ||
+              !validIds.containsAll(entry.ids);
+          if (disabled) {
+            blocked.add(entry);
+          } else {
+            entries.add(entry);
+          }
+          final content = entry.content;
+          contents[entry] = MovieCardContent(
+            title: content.title,
+            code: content.code,
+            date: content.date,
+            tags: content.tags,
+            history: disabled && owner != null
+                ? '已在「${owner.name}」'
+                : content.history,
+          );
+        }
+        entries.addAll(blocked);
+        // Only a repository update can change which choices are blocked.
+        final blockedChoices = blocked.where(selection.chosen.contains).length;
         return Scaffold(
           appBar: AppBar(
             title: Text(
@@ -117,7 +180,8 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                           child: TextField(
-                            onChanged: (value) => setState(() => query = value),
+                            onChanged: (value) =>
+                                query.value = value.toLowerCase(),
                             decoration: InputDecoration(
                               prefixIcon: const Icon(FLucideIcons.search),
                               hintText: widget.pictures
@@ -127,60 +191,33 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
                           ),
                         ),
                       ),
-                      if (entries.isEmpty)
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: Center(
-                            child: Text(
-                              widget.pictures ? '没有符合条件的图片' : '没有符合条件的影片',
-                            ),
-                          ),
-                        )
-                      else
-                        SliverLayoutBuilder(
-                          builder: (context, constraints) {
-                            final geometry = MovieGridMetrics(
-                              context,
-                              constraints.crossAxisExtent,
-                              movieTablet(context)
-                                  ? ref.watch(movieCardSizeProvider)
-                                  : MovieCardSize.medium,
-                              contents: contents,
-                            );
-                            return SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                              sliver: SliverGrid(
-                                gridDelegate: geometry.delegate,
-                                delegate: SliverChildBuilderDelegate((
-                                  context,
-                                  index,
-                                ) {
-                                  final entry = entries[index];
-                                  final checked = entry.ids.any(
-                                    selected.contains,
-                                  );
-                                  final unavailable = disabled(entry);
-                                  void toggle() => setState(() {
-                                    if (checked) {
-                                      selected.removeAll(entry.ids);
-                                    } else {
-                                      selected.addAll(entry.ids);
-                                    }
-                                  });
-                                  return MovieCard(
-                                    id: entry.id,
-                                    content: contents[index],
-                                    trimPosterBorder: false,
-                                    poster: entry.poster,
-                                    selected: checked && !unavailable,
-                                    enabled: !unavailable,
-                                    onTap: toggle,
-                                  );
-                                }, childCount: entries.length),
-                              ),
-                            );
-                          },
-                        ),
+                      ValueListenableBuilder(
+                        valueListenable: query,
+                        builder: (context, search, _) {
+                          final visible = search.isEmpty
+                              ? entries
+                              : entries
+                                    .where((e) => _matches(e, search))
+                                    .toList();
+                          return _LocalFilmGrid(
+                            entries: visible,
+                            filtered: search.isNotEmpty,
+                            emptyMessage: widget.pictures
+                                ? '没有符合条件的图片'
+                                : '没有符合条件的影片',
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            contentAt: (i) => contents[visible[i]]!,
+                            itemBuilder: (context, i) {
+                              final entry = visible[i];
+                              return _card(
+                                entry,
+                                contents[entry]!,
+                                !blocked.contains(entry),
+                              );
+                            },
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -189,24 +226,33 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
                 top: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text('已选 ${chosen.length} 项'),
-                        ),
-                      ),
-                      FilledButton(
-                        style: _filmGroupActionStyle(context),
-                        onPressed: chosen.isEmpty || !current
-                            ? null
-                            : () => Navigator.pop(context, <String>{
-                                for (final e in chosen) ...e.ids,
-                              }),
-                        child: Text(widget.group == null ? '下一步' : '保存'),
-                      ),
-                    ],
+                  child: ListenableBuilder(
+                    listenable: selection,
+                    builder: (context, _) {
+                      final count = selection.chosen.length - blockedChoices;
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text('已选 $count 项'),
+                            ),
+                          ),
+                          FilledButton(
+                            style: _filmGroupActionStyle(context),
+                            onPressed: count == 0
+                                ? null
+                                : () => Navigator.pop(context, <String>{
+                                    for (final e in widget.entries)
+                                      if (selection.chosen.contains(e) &&
+                                          !blocked.contains(e))
+                                        ...e.ids,
+                                  }),
+                            child: Text(widget.group == null ? '下一步' : '保存'),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
@@ -214,6 +260,21 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _card(_FilmEntry entry, MovieCardContent content, bool enabled) {
+    return StatefulBuilder(
+      key: ValueKey(entry.id),
+      builder: (context, update) => MovieCard(
+        id: entry.id,
+        content: content,
+        trimPosterBorder: false,
+        poster: entry.poster,
+        selected: enabled && selection.chosen.contains(entry),
+        enabled: enabled,
+        onTap: enabled ? () => update(() => selection.toggle(entry)) : null,
+      ),
     );
   }
 }

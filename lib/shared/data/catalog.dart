@@ -2,7 +2,14 @@ import 'forum_models.dart';
 
 enum ContentKind { movie, actress, post }
 
-enum MovieRange { all, magnet }
+enum MovieRange {
+  all('全部影片'),
+  magnet('已有磁力');
+
+  const MovieRange(this.label);
+  final String label;
+  static const busDefault = magnet;
+}
 
 // anime is decode-only compatibility for existing records.
 enum MovieSource { regular, fc2, anime }
@@ -299,12 +306,38 @@ class ContentPage {
   final Uri? nextUrl;
 }
 
+/// Owned by one open history tab. A hit still requires a fresh storage read,
+/// an exact match of the saved JSON and the same repository session.
+class SavedSummaryCache {
+  final _entries = <String, ({Object session, String raw, CatalogItem item})>{};
+
+  CatalogItem? lookup(String id, Object session, String raw) {
+    final entry = _entries[id];
+    return entry != null && entry.session == session && entry.raw == raw
+        ? entry.item
+        : null;
+  }
+
+  void remember(CatalogItem item, Object session, String raw) {
+    if (_entries.length < 500 || _entries.containsKey(item.id)) {
+      _entries[item.id] = (session: session, raw: raw, item: item);
+    }
+  }
+
+  void retain(bool Function(String) contains) {
+    _entries.removeWhere((id, _) => !contains(id));
+  }
+}
+
 abstract interface class CatalogRepository {
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl});
   CatalogItem? find(String id);
   Future<CatalogItem?> load(String id);
   Future<CatalogItem?> summary(String id);
-  Future<List<CatalogItem>> summaries(Iterable<String> ids);
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  });
   Future<List<CatalogGenre>> fetchGenres();
   Future<List<MovieResource>> fetchResources(CatalogItem movie);
 }

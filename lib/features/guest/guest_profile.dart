@@ -109,6 +109,16 @@ class _GuestSaved extends StatelessWidget {
 class _GuestFavorites extends StatelessWidget {
   const _GuestFavorites(this.library);
   final GuestLibrary library;
+
+  Widget _favoriteFilms(GuestCatalog catalog) {
+    final films = catalog.films
+        .where((f) => library.entry(f.id).favorite)
+        .toList();
+    return films.isEmpty
+        ? const Center(child: StatusView(message: '还没有收藏电影'))
+        : _FilmGrid(films);
+  }
+
   @override
   Widget build(BuildContext context) => _libraryBody(
     library,
@@ -119,14 +129,7 @@ class _GuestFavorites extends StatelessWidget {
         bottom: centerTabs(['电影', '人物', '片单']),
         child: TabBarView(
           children: [
-            if (catalog.films.any((f) => library.entry(f.id).favorite))
-              _FilmGrid(
-                catalog.films
-                    .where((f) => library.entry(f.id).favorite)
-                    .toList(),
-              )
-            else
-              const Center(child: StatusView(message: '还没有收藏电影')),
+            _favoriteFilms(catalog),
             if (library.savedPeople.isEmpty)
               const Center(child: StatusView(message: '还没有收藏人物'))
             else
@@ -234,7 +237,8 @@ class _GuestMeState extends ConsumerState<_GuestMe>
     child: TabBarView(
       controller: tabs,
       children: [
-        _libraryBody(library, (catalog) {
+        _libraryBody(library, (_) {
+          final counts = library.counts;
           final auth = ref.read(authRepositoryProvider);
           return ListView(
             padding: const EdgeInsets.all(20),
@@ -272,29 +276,9 @@ class _GuestMeState extends ConsumerState<_GuestMe>
                 runSpacing: 12,
                 children: [
                   for (final section in [
-                    (
-                      '收藏',
-                      '/favorites',
-                      catalog.films
-                              .where((f) => library.entry(f.id).favorite)
-                              .length +
-                          library.savedPeople.length +
-                          library.savedCollections.length,
-                    ),
-                    (
-                      '评分',
-                      '/me/ratings',
-                      catalog.films
-                          .where((f) => library.entry(f.id).rating != 0)
-                          .length,
-                    ),
-                    (
-                      '笔记',
-                      '/me/notes',
-                      catalog.films
-                          .where((f) => library.entry(f.id).note.isNotEmpty)
-                          .length,
-                    ),
+                    ('收藏', '/favorites', counts.favorites),
+                    ('评分', '/me/ratings', counts.ratings),
+                    ('笔记', '/me/notes', counts.notes),
                   ])
                     TextButton(
                       onPressed: () => context.push(section.$2),

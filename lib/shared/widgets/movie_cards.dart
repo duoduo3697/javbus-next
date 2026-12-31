@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -96,6 +97,15 @@ class MovieCardContent {
 
   double textWidth(double cell) =>
       math.max(0, cell - (hasAction ? CardAffordance.actionExtent : 0));
+
+  bool sameLayout(MovieCardContent other) =>
+      title == other.title &&
+      code == other.code &&
+      date == other.date &&
+      history == other.history &&
+      rank == other.rank &&
+      hasAction == other.hasAction &&
+      listEquals(tags, other.tags);
 
   String? get displayCode =>
       code?.trim().toUpperCase() == title.trim().toUpperCase() ? null : code;

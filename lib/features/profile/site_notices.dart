@@ -357,6 +357,7 @@ class SiteNoticeFeed extends ChangeNotifier {
   List<SiteNotice> items = [];
   bool busy = false, loaded = false, _disposed = false;
   String? error;
+  bool _badgeError = false;
   int? _revision;
   int _requestsRemaining = 48;
   bool get hasMore => _streams.values.any(
@@ -438,8 +439,12 @@ class SiteNoticeFeed extends ChangeNotifier {
     return batch;
   }
 
-  Future<void> load({bool refresh = false}) async {
+  Future<void> load({bool refresh = false}) => _load(refresh: refresh);
+  Future<void> retry() => _load(badgeOnly: _badgeError);
+
+  Future<void> _load({bool refresh = false, bool badgeOnly = false}) async {
     if (busy || _disposed) return;
+    _badgeError = false;
     busy = true;
     _requestsRemaining = 48;
     error = null;
@@ -449,6 +454,10 @@ class SiteNoticeFeed extends ChangeNotifier {
       await repo.account.auth.requireForumSession();
       _check();
       _revision ??= repo.account.auth.revision;
+      if (badgeOnly) {
+        await _readBadge();
+        return;
+      }
       final failed = <String>{};
       if (refresh || !loaded) {
         _streams.clear();
@@ -477,29 +486,23 @@ class SiteNoticeFeed extends ChangeNotifier {
           await _fetch(entry.value, failed);
         }
         final first = await _take(failed);
+        _check();
         items = first;
         if (failed.isNotEmpty) {
           items = [...first, ...previous.where((n) => _seen.add(n.id))];
         }
       } else {
-        items = [...items, ...await _take(failed)];
+        final next = await _take(failed);
+        _check();
+        items = [...items, ...next];
       }
-      _check();
       loaded = true;
       final errors = _streams.values.where((s) => s.error != null).toList();
       if (errors.isNotEmpty) error = '部分提醒读取失败，已保留现有内容，请重试';
-      try {
-        final unread = await repo.unread();
-        _check();
-        if (unread != null) {
-          onUnread?.call(unread);
-        } else {
-          error ??= '网站未读状态暂未确认，消息红点保留上次结果';
-        }
-      } catch (_) {
-        _check();
-        error ??= '网站未读状态核对失败，消息红点保留上次结果';
-      }
+      // Publish the confirmed snapshot while keeping pagination and writes
+      // serialized until the independent unread check finishes.
+      _emit();
+      await _readBadge();
     } catch (e) {
       if (!_disposed) error = e is CatalogFailure ? e.message : '提醒读取失败，请重试';
     } finally {
@@ -508,9 +511,30 @@ class SiteNoticeFeed extends ChangeNotifier {
     }
   }
 
+  Future<void> _readBadge() async {
+    _check();
+    bool? unread;
+    try {
+      unread = await repo.unread();
+    } catch (_) {
+      _check();
+      _badgeError = error == null;
+      error ??= '网站未读状态核对失败，消息红点保留上次结果';
+      return;
+    }
+    _check();
+    if (unread != null) {
+      onUnread?.call(unread);
+    } else {
+      _badgeError = error == null;
+      error ??= '网站未读状态暂未确认，消息红点保留上次结果';
+    }
+  }
+
   Future<void> markAll() async {
     if (_disposed) throw const CatalogFailure('消息页面已关闭，请重新进入');
     if (busy) throw const CatalogFailure('提醒正在读取，请稍后重试');
+    _badgeError = false;
     busy = true;
     error = null;
     _emit();

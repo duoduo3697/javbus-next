@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -20,7 +21,47 @@ class ThumbnailFixture extends LocalMediaPlatform {
   }
 }
 
+class _DelayedThumbnails extends LocalMediaPlatform {
+  final pending = <String, Completer<Uint8List?>>{};
+
+  @override
+  Future<Uint8List?> thumbnail(LocalVideo video) =>
+      (pending[video.file] = Completer<Uint8List?>()).future;
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'a failed thumbnail releases its slot to the next active file',
+    () async {
+      final platform = _DelayedThumbnails();
+      final container = ProviderContainer(
+        overrides: [localMediaPlatformProvider.overrideWithValue(platform)],
+      );
+      addTearDown(container.dispose);
+      final sources = [
+        for (final file in ['a', 'b', 'c', 'd'])
+          localVideoThumbnailProvider(
+            LocalVideo.fromJson({...video.toJson(), 'file': file}),
+          ),
+      ];
+      final listeners = [
+        for (final source in sources) container.listen(source, (_, _) {}),
+      ];
+      await container.pump();
+      expect(platform.pending.keys, ['a', 'b']);
+      listeners[2].close();
+      await container.pump();
+      platform.pending['a']!.completeError(StateError('unreadable'));
+      expect(await container.read(sources.first.future), isNull);
+      expect(platform.pending.keys, ['a', 'b', 'd']);
+      platform.pending['d']!.complete(Uint8List.fromList([4]));
+      platform.pending['b']!.complete(Uint8List.fromList([2]));
+      expect(await container.read(sources.last.future), [4]);
+      expect(await container.read(sources[1].future), [2]);
+    },
+  );
+
   test('recent local thumbnails reuse bytes within the shared bounded memory cache', () async {
     final platform = ThumbnailFixture();
     final retained = ImageRetention(maxBytes: 3, maxEntries: 1);

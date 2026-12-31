@@ -60,7 +60,7 @@ Future<void> mount(
         ),
         forumMediaLoaderProvider.overrideWithValue(
           media ??
-              (_, _) async => base64Decode(
+              (_, _, _) async => base64Decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==',
               ),
         ),
@@ -245,7 +245,7 @@ void main() {
       site,
       store,
       const Size(412, 892),
-      media: (_, _) async => throw StateError('unavailable fixture'),
+      media: (_, _, _) async => throw StateError('unavailable fixture'),
     );
     await tester.tap(find.text('虚构帖子 1'));
     await tester.pumpAndSettle();
