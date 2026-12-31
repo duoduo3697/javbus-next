@@ -194,6 +194,35 @@ void main() {
     );
   });
 
+  test(
+    'local playlists round trip with the selected online favorites owner',
+    () async {
+      const key = 'favorite-playlists/javbus:user:123/regular';
+      const value = '[{"id":"1","name":"周末","members":["JNX-1"]}]';
+      store.values[key] = value;
+      store.values['favorite-playlists/javbus:user:456/fc2'] = value;
+      final capture = await data.capture(
+        plan(['online_favorites'], ['javbus:user:123']),
+        check: () {},
+        progress: (_, _) {},
+      );
+      expect(
+        capture.bundle.modules['online_favorites']!.single.kind,
+        'favorite-playlists',
+      );
+      store.values.clear();
+      final restored = await data.prepareRestore(
+        capture.bundle,
+        {'online_favorites'},
+        {},
+        {},
+      );
+      await store.mergeBackup(restored.snapshot);
+      expect(store.values[key], value);
+      expect(store.values['favorite-playlists/javbus:user:456/fc2'], isNull);
+    },
+  );
+
   test('normal preferences exclude activation, credentials, grants and execution plans', () async {
     store.values['backup/plan/secret-folder'] =
         '{"folder":"do-not-copy-grant"}';

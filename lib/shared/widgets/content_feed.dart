@@ -134,123 +134,136 @@ class _ContentFeedState extends ConsumerState<ContentFeed>
       key: ValueKey(movieRange),
       child: ListenableBuilder(
         listenable: feed,
-        builder: (context, _) => ReadFailureBoundary(
-          error: feed.loading || widget.errorView != null ? null : feed.error,
-          revision: feed.failureRevision,
-          message: readFailureMessage(
-            feed.error,
-            partial: feed.items.isNotEmpty,
-            pagination: feed.failedPagination,
-          ),
-          onLogin: () => context.push(
-            (widget.query.movieSource == MovieSource.fc2 ||
-                    (widget.query.filter?.startsWith('javdb:') ?? false))
-                ? '/me/supplement'
-                : '/me/login',
-          ),
-          child: ReadRetryScroll(
-            failedPage: feed.failedPagination,
-            loading: feed.loading,
-            onRetry: feed.retry,
-            child: PullRefresh(
-              onRefresh: () async {
-                final first = widget.refreshFirst;
-                if (first != null && feed.error == null) {
-                  await feed.refreshWith(first);
-                  return;
-                }
-                await Future.wait([
-                  feed.error != null ? feed.retry() : feed.refresh(),
-                  if (widget.onRefresh != null) widget.onRefresh!(),
-                ]);
-              },
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (TickerMode.valuesOf(context).enabled &&
-                      notification.depth == 0 &&
-                      notification.metrics.extentAfter < 240 &&
-                      (widget.controller == null ||
-                          notification is ScrollUpdateNotification ||
-                          notification is OverscrollNotification) &&
-                      feed.error == null) {
-                    feed.loadMore();
-                  }
-                  return false;
-                },
-                child: CustomScrollView(
-                  key: PageStorageKey((
-                    widget.key ?? widget.query.kind,
-                    rangeRevision,
-                  )),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  slivers: [
-                    ...widget.headerSlivers,
-                    if (widget.errorView != null && feed.error != null)
-                      SliverToBoxAdapter(child: widget.errorView!(feed.error!)),
-                    if (widget.query.kind == ContentKind.movie)
-                      SliverToBoxAdapter(
-                        child: widget.movieControls ?? const MovieRangeSelect(),
-                      ),
-                    if (feed.items.isNotEmpty)
-                      if (widget.query.kind == ContentKind.post)
-                        SliverList.builder(
-                          itemCount: feed.items.length,
-                          itemBuilder: (context, index) => PostTile(
-                            item: feed.items[index],
-                            selected: widget.selectedId == feed.items[index].id,
-                            onTap: () {
-                              if (widget.onPost != null) {
-                                widget.onPost!(feed.items[index]);
-                              } else {
-                                openItem(context, feed.items[index]);
-                              }
-                            },
+        builder: (context, _) {
+          final atEnd =
+              !feed.loading &&
+              feed.error == null &&
+              feed.nextPage == null &&
+              feed.items.isNotEmpty;
+          return ReadFailureBoundary(
+            error: feed.loading || widget.errorView != null ? null : feed.error,
+            revision: feed.failureRevision,
+            message: readFailureMessage(
+              feed.error,
+              partial: feed.items.isNotEmpty,
+              pagination: feed.failedPagination,
+            ),
+            onLogin: () => context.push(
+              (widget.query.movieSource == MovieSource.fc2 ||
+                      (widget.query.filter?.startsWith('javdb:') ?? false))
+                  ? '/me/supplement'
+                  : '/me/login',
+            ),
+            child: ReadRetryScroll(
+              failedPage: feed.failedPagination,
+              loading: feed.loading,
+              onRetry: feed.retry,
+              child: EndOfListHint(
+                message: atEnd ? '已经到底了' : null,
+                child: PullRefresh(
+                  onRefresh: () async {
+                    final first = widget.refreshFirst;
+                    if (first != null && feed.error == null) {
+                      await feed.refreshWith(first);
+                      return;
+                    }
+                    await Future.wait([
+                      feed.error != null ? feed.retry() : feed.refresh(),
+                      if (widget.onRefresh != null) widget.onRefresh!(),
+                    ]);
+                  },
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (notification) {
+                      if (TickerMode.valuesOf(context).enabled &&
+                          notification.depth == 0 &&
+                          notification.metrics.extentAfter < 240 &&
+                          (widget.controller == null ||
+                              notification is ScrollUpdateNotification ||
+                              notification is OverscrollNotification) &&
+                          feed.error == null) {
+                        feed.loadMore();
+                      }
+                      return false;
+                    },
+                    child: CustomScrollView(
+                      key: PageStorageKey((
+                        widget.key ?? widget.query.kind,
+                        rangeRevision,
+                      )),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        ...widget.headerSlivers,
+                        if (widget.errorView != null && feed.error != null)
+                          SliverToBoxAdapter(
+                            child: widget.errorView!(feed.error!),
                           ),
-                        )
-                      else if (widget.groupMoviesByDate)
-                        MovieDateGroups(items: feed.items)
-                      else
-                        ItemGrid(
-                          items: feed.items,
-                          showRank: widget.showRank,
-                          resizeAnchor: const MovieGridAnchor(),
-                        ),
-                    SliverToBoxAdapter(
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(0, 24, 0, 40),
-                          child: feed.loading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: ListProgress(strokeWidth: 2),
-                                )
-                              : feed.error != null
-                              ? const SizedBox.shrink()
-                              : feed.items.isEmpty
-                              ? StatusView(message: widget.emptyMessage)
-                              : feed.nextPage == null
-                              ? Text(
-                                  '已经到底了',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: context.theme.colors.mutedForeground,
-                                  ),
-                                )
-                              : FButton(
-                                  variant: .ghost,
-                                  onPress: feed.loadMore,
-                                  child: const Text('加载更多'),
+                        if (widget.query.kind == ContentKind.movie)
+                          SliverToBoxAdapter(
+                            child:
+                                widget.movieControls ??
+                                const MovieRangeSelect(),
+                          ),
+                        if (feed.items.isNotEmpty)
+                          if (widget.query.kind == ContentKind.post)
+                            SliverList.builder(
+                              itemCount: feed.items.length,
+                              itemBuilder: (context, index) => PostTile(
+                                item: feed.items[index],
+                                selected:
+                                    widget.selectedId == feed.items[index].id,
+                                onTap: () {
+                                  if (widget.onPost != null) {
+                                    widget.onPost!(feed.items[index]);
+                                  } else {
+                                    openItem(context, feed.items[index]);
+                                  }
+                                },
+                              ),
+                            )
+                          else if (widget.groupMoviesByDate)
+                            MovieDateGroups(items: feed.items)
+                          else
+                            ItemGrid(
+                              items: feed.items,
+                              showRank: widget.showRank,
+                              resizeAnchor: const MovieGridAnchor(),
+                            ),
+                        if (!atEnd)
+                          SliverToBoxAdapter(
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  0,
+                                  24,
+                                  0,
+                                  40,
                                 ),
-                        ),
-                      ),
+                                child: feed.loading
+                                    ? const SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: ListProgress(strokeWidth: 2),
+                                      )
+                                    : feed.error != null
+                                    ? const SizedBox.shrink()
+                                    : feed.items.isEmpty
+                                    ? StatusView(message: widget.emptyMessage)
+                                    : FButton(
+                                        variant: .ghost,
+                                        onPress: feed.loadMore,
+                                        child: const Text('加载更多'),
+                                      ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
     return widget.query.kind == ContentKind.post

@@ -91,6 +91,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   void _stopReading() {
     if (_leaving) return;
     _leaving = true;
+    _releaseScrollWait();
     _cancelFavorite?.call();
     reader.stopReading();
     allReader?.stopReading();
@@ -354,7 +355,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   final viewport = GlobalKey();
   final _rowList = GlobalKey();
-  final _earlierRows = GlobalKey(), _laterRows = GlobalKey();
+  final _earlierRows = GlobalKey();
   String? _origin, _allOrigin;
   _ReaderRows? _cachedRows;
   final keys = <String, GlobalKey>{};
@@ -407,6 +408,28 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   bool _positionTrusted = true, _prepending = false;
   int _seeking = 0, _userScrollEpoch = 0;
+  Completer<void>? _scrollWait;
+  ScrollDirection _pendingPage = ScrollDirection.idle;
+
+  // A cached page is already interactive. Do not cover it with a still
+  // image or seek while the user is dragging or the fling is settling.
+  Future<void> _waitForScrollEnd() async {
+    while (mounted &&
+        !_leaving &&
+        scroll.hasClients &&
+        scroll.position.isScrollingNotifier.value) {
+      await (_scrollWait ??= Completer<void>()).future;
+      if (!mounted || _leaving) return;
+      // The final pointer update can precede its layout in the same frame.
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  void _releaseScrollWait() {
+    _scrollWait?.complete();
+    _scrollWait = null;
+  }
+
   bool _geometryScheduled = false;
   (String, double)? _geometryAnchor;
 
@@ -582,7 +605,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     if (widget.initialReplyId != null) uri = null;
     _positionTrusted = saved == null && widget.initialReplyId == null;
     (String, double)? previewAnchor;
-    await reader.restore(
+    var presented = false;
+    final opening = reader;
+    await opening.restore(
       pageUrl: uri,
       pid: widget.initialReplyId,
       onPreview: () async {
@@ -594,15 +619,18 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
             (saved?['offset'] as num?)?.toDouble() ?? 0,
           );
         }
+        presented = true;
         _finishRestoration();
       },
-      beforeFresh: () {
-        if (!restoring) previewAnchor = _anchor();
-        if (mounted) _beginRestoration();
+      beforeFresh: () async {
+        await _waitForScrollEnd();
+        if (!mounted || _leaving || reader != opening) return;
+        previewAnchor = _anchor();
+        _beginRestoration();
         timer?.cancel();
       },
     );
-    if (!mounted || _leaving) return;
+    if (!mounted || _leaving || reader != opening) return;
     if (widget.fromFavorites &&
         reader.error is MissingForumThread &&
         ModalRoute.of(context)?.isCurrent == true &&
@@ -610,9 +638,18 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       context.pop(FavoritePostResult.unavailable);
       return;
     }
-    if (previewAnchor != null && reader.item != null) {
-      await _restoreAnchor(previewAnchor!.$1, previewAnchor!.$2);
-      _finishRestoration();
+    if (presented) {
+      if (previewAnchor != null && reader.item != null) {
+        await _restoreAnchor(previewAnchor!.$1, previewAnchor!.$2);
+      }
+      if (restoring) _finishRestoration();
+      // A drag may already have reached the edge while verification was
+      // in flight. Honour it once, only if we are still near that edge.
+      final pending = _pendingPage;
+      _pendingPage = ScrollDirection.idle;
+      if (mounted && !_leaving && pending != ScrollDirection.idle) {
+        _paginate(pending);
+      }
       return;
     }
     final pid =
@@ -669,7 +706,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   void _changed() {
     // Keep the same row at offset zero across page merges. Only move the
     // origin back if a shorter response would leave blank space at the end.
-    if (_origin != null && !identical(_cachedRows?.floors, reader.floors)) {
+    if (!_prepending &&
+        _origin != null &&
+        !identical(_cachedRows?.floors, reader.floors)) {
       final index = _rows;
       _origin = _originFor(index, index.splitAt(_origin));
     }
@@ -694,52 +733,67 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   void _scroll() {
     _updateFirstFloorAction();
-    if (restoring ||
-        returningToFirst ||
-        _prepending ||
-        _seeking > 0 ||
-        _geometryScheduled) {
+    if (restoring || returningToFirst || _seeking > 0 || _geometryScheduled) {
       return;
     }
     timer?.cancel();
     timer = Timer(const Duration(milliseconds: 500), _save);
-    if (scroll.hasClients &&
-        scroll.position.extentBefore < 120 &&
-        scroll.position.userScrollDirection == ScrollDirection.forward &&
+    if (scroll.hasClients) _paginate(scroll.position.userScrollDirection);
+  }
+
+  void _paginate(ScrollDirection direction) {
+    if (!scroll.hasClients ||
+        reader.error != null ||
+        restoring ||
+        _prepending ||
+        switching ||
+        returningToFirst ||
+        _seeking > 0) {
+      return;
+    }
+    final position = scroll.position;
+    final earlier =
+        direction == ScrollDirection.forward &&
         reader.previous != null &&
-        reader.error == null) {
+        position.extentBefore < position.viewportDimension * .75;
+    final later =
+        direction != ScrollDirection.forward &&
+        reader.next != null &&
+        position.extentAfter < 240;
+    if (reader.loading) {
+      _pendingPage = earlier
+          ? ScrollDirection.forward
+          : later
+          ? ScrollDirection.reverse
+          : ScrollDirection.idle;
+      return;
+    }
+    if (earlier) {
       unawaited(loadEarlier());
-    } else if (scroll.hasClients &&
-        scroll.position.extentAfter < 240 &&
-        reader.error == null) {
-      reader.more();
+    } else if (later) {
+      unawaited(reader.more());
     }
   }
 
   Future<void> loadEarlier() async {
     if (_prepending || restoring || switching || reader.loading) return;
-    var anchor = _anchor();
-    timer?.cancel();
     _prepending = true;
-    void beforeFresh() => anchor = _anchor() ?? anchor;
+    // Keep the existing sliver at the same scroll offset. New rows grow
+    // upwards, even when the original page started at its very first row.
+    final rows = _rows.entries;
+    if (rows.isNotEmpty) _origin ??= rows.first.key;
     try {
       if (reader.failedEarlier) {
-        await reader.retry(beforeFresh: beforeFresh);
+        await reader.retry();
       } else {
-        await reader.earlier(beforeFresh: beforeFresh);
+        await reader.earlier(beforeFresh: _waitForScrollEnd);
       }
-      final target = anchor;
-      if (!mounted ||
-          reader.error != null ||
-          target == null ||
-          reader.item == null) {
-        return;
-      }
-      _beginRestoration();
-      await _restoreAnchor(target.$1, target.$2);
     } finally {
       _prepending = false;
-      _finishRestoration();
+      // Inserting above the centre changes extentBefore without a scroll event.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_leaving) _updateFirstFloorAction();
+      });
     }
   }
 
@@ -747,7 +801,6 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     if (!scroll.hasClients ||
         !_positionTrusted ||
         _geometryScheduled ||
-        _prepending ||
         _seeking > 0 ||
         restoring ||
         switching ||
@@ -759,11 +812,22 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     if (box is! RenderBox) return;
     final top = box.localToGlobal(Offset.zero).dy,
         bottom = top + box.size.height;
+    var preferBody = false;
     for (final entry in _readingEntries()) {
       final node = keys[entry.key]?.currentContext?.findRenderObject();
       if (node is! RenderBox || !node.hasSize) continue;
       final y = node.localToGlobal(Offset.zero).dy;
       if (y + node.size.height <= top || y >= bottom) continue;
+      // A shorter footer may leave only the tail of the author's header
+      // visible. Anchor to the first body block and keep its exact screen Y.
+      if (entry.block == -1 &&
+          entry.floor.floor == 1 &&
+          entry.floor.content.isNotEmpty &&
+          y < top &&
+          y + node.size.height < bottom) {
+        preferBody = true;
+        continue;
+      }
       final uri = entry.floor.pageUri;
       if (uri == null) return;
       final page =
@@ -779,7 +843,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         'pid': entry.floor.id,
         if (entry.floor.floor != null) 'floor': entry.floor.floor,
         'block': entry.block,
-        'offset': math.max(0, top - y),
+        'offset': preferBody ? top - y : math.max(0, top - y),
         'page': JavbusForumParser.threadUri(widget.id, page: page).toString(),
       });
       // Always replace the pending value, even when scrolling back to the
@@ -1421,11 +1485,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     SliverList rowList({required bool earlier}) {
       int documentIndex(int i) => earlier ? split - 1 - i : split + i;
       return SliverList(
-        key: earlier
-            ? _earlierRows
-            : split > 0
-            ? _laterRows
-            : _rowList,
+        key: earlier ? _earlierRows : _rowList,
         delegate: SliverChildBuilderDelegate(
           (context, i) => buildRow(context, documentIndex(i)),
           childCount: earlier ? split : rows.length - split,
@@ -1439,6 +1499,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       );
     }
 
+    final atEnd =
+        !reader.loading && reader.error == null && reader.next == null;
     final content = ColoredBox(
       color: colors.card,
       child: Column(
@@ -1447,94 +1509,92 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                PullRefresh(
-                  onRefresh: _refreshCurrent,
-                  child: SizedBox(
-                    key: viewport,
-                    child: CustomScrollView(
-                      key: ValueKey('reader-${widget.id}'),
-                      controller: scroll,
-                      center: split > 0 ? _laterRows : null,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      slivers: [
-                        if (reader.loadingEarlier)
-                          SliverToBoxAdapter(
-                            child: _width(
-                              const Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 8,
-                                ),
-                                child: Center(
-                                  child: SizedBox.square(
-                                    dimension: 22,
-                                    child: ListProgress(strokeWidth: 2),
+                EndOfListHint(
+                  message: atEnd
+                      ? (reader.previous == null ? '回复已全部加载' : '已到最后一页')
+                      : null,
+                  child: PullRefresh(
+                    enabled: reader.previous == null && !reader.loading,
+                    onRefresh: _refreshCurrent,
+                    child: SizedBox(
+                      key: viewport,
+                      child: CustomScrollView(
+                        key: ValueKey('reader-${widget.id}'),
+                        controller: scroll,
+                        center: split > 0 ? _rowList : null,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          if (reader.previous == null)
+                            SliverToBoxAdapter(
+                              child: _width(
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    16,
+                                    20,
+                                    16,
+                                  ),
+                                  child: Text(
+                                    item.title,
+                                    style: const TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.4,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        SliverToBoxAdapter(
-                          child: _width(
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                16,
-                                20,
-                                16,
-                              ),
-                              child: Text(
-                                item.title,
-                                style: const TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.4,
+                          if (split > 0) rowList(earlier: true),
+                          rowList(earlier: false),
+                          if (atEnd)
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 16),
+                            )
+                          else
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Center(
+                                  child: reader.loadingMore
+                                      ? const SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: ListProgress(strokeWidth: 2),
+                                        )
+                                      : reader.error != null &&
+                                            !reader.failedEarlier
+                                      ? const SizedBox.shrink()
+                                      : reader.next != null
+                                      ? TextButton(
+                                          onPressed: reader.more,
+                                          child: const Text('加载更多回复'),
+                                        )
+                                      : const SizedBox.shrink(),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                        if (split > 0) rowList(earlier: true),
-                        rowList(earlier: false),
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding:
-                                !reader.loading &&
-                                    reader.error == null &&
-                                    reader.next == null
-                                ? const EdgeInsets.fromLTRB(20, 12, 20, 16)
-                                : const EdgeInsets.all(20),
-                            child: Center(
-                              child: reader.loading && !reader.loadingEarlier
-                                  ? const SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: ListProgress(strokeWidth: 2),
-                                    )
-                                  : reader.error != null &&
-                                        !reader.failedEarlier
-                                  ? const SizedBox.shrink()
-                                  : reader.next != null
-                                  ? TextButton(
-                                      onPressed: reader.more,
-                                      child: const Text('加载更多回复'),
-                                    )
-                                  : Text(
-                                      reader.previous == null
-                                          ? '回复已全部加载'
-                                          : '已到最后一页',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: colors.mutedForeground,
-                                      ),
-                                    ),
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
+                if (reader.loadingEarlier)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: ListenableBuilder(
+                        listenable: scroll,
+                        builder: (_, _) =>
+                            scroll.hasClients &&
+                                scroll.position.extentBefore <= 1
+                            ? const ListProgress.linear()
+                            : const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   right: 16,
                   bottom: 16,
@@ -1575,13 +1635,24 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         towardStart: reader.failedEarlier,
         loading: reader.loading,
         onRetry: reader.failedEarlier ? loadEarlier : () => reader.retry(),
-        child: NotificationListener<ScrollStartNotification>(
+        child: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
-            if (notification.metrics.axis == Axis.vertical &&
+            if (notification.depth != 0 ||
+                notification.metrics.axis != Axis.vertical) {
+              return false;
+            }
+            if (notification is ScrollStartNotification &&
                 notification.dragDetails != null &&
                 !restoring) {
               _positionTrusted = true;
               _userScrollEpoch++;
+            } else if (notification is ScrollEndNotification) {
+              _releaseScrollWait();
+            } else if (notification is OverscrollNotification &&
+                notification.overscroll < 0 &&
+                notification.dragDetails != null) {
+              // Clamping platforms may not change pixels at the first row.
+              _paginate(ScrollDirection.forward);
             }
             return false;
           },

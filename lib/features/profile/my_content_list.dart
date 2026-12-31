@@ -116,6 +116,7 @@ class _MyContentListState extends ConsumerState<MyContentList>
 
   Widget _list(BuildContext context, double height) {
     final first = items.isEmpty;
+    final atEnd = !loading && error == null && next == null && !first;
     return ReadFailureBoundary(
       error: loading ? null : error,
       revision: generation,
@@ -138,97 +139,95 @@ class _MyContentListState extends ConsumerState<MyContentList>
               }
               return false;
             },
-            child: PullRefresh(
-              onRefresh: () => load(refresh: error != null ? first : true),
-              child: ListView.builder(
-                key: PageStorageKey(
-                  'my-content-${widget.owner}-${widget.kind.name}',
-                ),
-                controller: widget.nested ? null : scroll,
-                primary: widget.nested ? true : null,
-                physics: const AlwaysScrollableScrollPhysics(),
-                itemCount: items.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == items.length) {
-                    if (loading) {
-                      return const Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: ListProgress()),
-                      );
-                    }
-                    if (error != null) {
-                      return const SizedBox.shrink();
-                    }
-                    if (first) {
-                      if (height < 240) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 16,
-                          ),
-                          child: Text(
-                            empty,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: context.theme.colors.mutedForeground,
-                              height: 1.7,
-                            ),
-                          ),
+            child: EndOfListHint(
+              message: atEnd ? '已显示全部' : null,
+              child: PullRefresh(
+                onRefresh: () => load(refresh: error != null ? first : true),
+                child: ListView.builder(
+                  key: PageStorageKey(
+                    'my-content-${widget.owner}-${widget.kind.name}',
+                  ),
+                  controller: widget.nested ? null : scroll,
+                  primary: widget.nested ? true : null,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: items.length + (atEnd ? 0 : 1),
+                  itemBuilder: (context, index) {
+                    if (index == items.length) {
+                      if (loading) {
+                        return const Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(child: ListProgress()),
                         );
                       }
-                      return Padding(
-                        padding: const EdgeInsets.only(
-                          top: 60,
-                          left: 24,
-                          right: 24,
-                        ),
-                        child: StatusView(message: empty),
+                      if (error != null) {
+                        return const SizedBox.shrink();
+                      }
+                      if (first) {
+                        if (height < 240) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 16,
+                            ),
+                            child: Text(
+                              empty,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: context.theme.colors.mutedForeground,
+                                height: 1.7,
+                              ),
+                            ),
+                          );
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            top: 60,
+                            left: 24,
+                            right: 24,
+                          ),
+                          child: StatusView(message: empty),
+                        );
+                      }
+                      if (next != null) {
+                        return TextButton(
+                          onPressed: () => load(),
+                          child: const Text('加载更多'),
+                        );
+                      }
+                      return const SizedBox.shrink();
+                    }
+                    final e = items[index];
+                    final activity =
+                        widget.kind == MyContentKind.reply ||
+                        widget.kind == MyContentKind.comment;
+                    void open() {
+                      if (widget.kind == MyContentKind.draft ||
+                          e.editUri != null) {
+                        context
+                            .push(
+                              '/forum/draft/${e.item.id.split(':').last}',
+                              extra: e.draftPage,
+                            )
+                            .then((_) {
+                              if (mounted) load(refresh: true);
+                            });
+                        return;
+                      }
+                      context.push(
+                        Uri(
+                          path: '/post/${e.item.id}',
+                          queryParameters: {if (e.pid != null) 'reply': e.pid!},
+                        ).toString(),
                       );
                     }
-                    if (next != null) {
-                      return TextButton(
-                        onPressed: () => load(),
-                        child: const Text('加载更多'),
-                      );
-                    }
-                    return const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(
-                        child: Text('已显示全部', style: TextStyle(fontSize: 12)),
-                      ),
-                    );
-                  }
-                  final e = items[index];
-                  final activity =
-                      widget.kind == MyContentKind.reply ||
-                      widget.kind == MyContentKind.comment;
-                  void open() {
-                    if (widget.kind == MyContentKind.draft ||
-                        e.editUri != null) {
-                      context
-                          .push(
-                            '/forum/draft/${e.item.id.split(':').last}',
-                            extra: e.draftPage,
-                          )
-                          .then((_) {
-                            if (mounted) load(refresh: true);
-                          });
-                      return;
-                    }
-                    context.push(
-                      Uri(
-                        path: '/post/${e.item.id}',
-                        queryParameters: {if (e.pid != null) 'reply': e.pid!},
-                      ).toString(),
-                    );
-                  }
 
-                  return _ActivityRow(
-                    entry: e,
-                    activity: activity,
-                    onTap: open,
-                  );
-                },
+                    return _ActivityRow(
+                      entry: e,
+                      activity: activity,
+                      onTap: open,
+                    );
+                  },
+                ),
               ),
             ),
           ),

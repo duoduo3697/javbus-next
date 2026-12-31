@@ -115,9 +115,12 @@ class UpdateState {
     this.complete = false,
     this.message,
     this.checked = false,
+    this.upToDate = false,
+    this.iosNotes,
   });
   final AppRelease? release;
-  final bool busy, complete, checked;
+  final bool busy, complete, checked, upToDate;
+  final String? iosNotes;
   final int received;
   final String? message;
 }
@@ -184,12 +187,13 @@ class AppUpdateController extends Notifier<UpdateState>
       );
       if (compared == null) throw const CatalogFailure('发布版本号无法确认，暂不提供安装包');
       if (compared <= 0) {
-        state = const UpdateState(checked: true, message: '当前已是最新版本');
+        state = const UpdateState(checked: true, upToDate: true);
         return;
       }
       if (defaultTargetPlatform == TargetPlatform.iOS) {
         state = UpdateState(
           checked: true,
+          iosNotes: releaseMetadata['body'] as String?,
           message: '发现新版本 ${releaseMetadata['tag_name']}',
         );
         return;

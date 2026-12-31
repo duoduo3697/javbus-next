@@ -461,182 +461,192 @@ class _ForumPostListState extends ConsumerState<_ForumPostList> {
   Widget build(BuildContext context) => ScrollToTop(
     child: ListenableBuilder(
       listenable: feed,
-      builder: (context, _) => ReadFailureBoundary(
-        error: feed.loading ? null : feed.error,
-        revision: feed.failureRevision,
-        message: readFailureMessage(
-          feed.error,
-          pagination: feed.failedPagination,
-        ),
-        onLogin: () => context.push('/me/login'),
-        child: ReadRetryScroll(
-          failedPage: feed.failedPagination,
-          loading: feed.loading,
-          onRetry: feed.retry,
-          child: PullRefresh(
-            onRefresh: _refresh,
-            child: CustomScrollView(
-              key: ValueKey('forum-scroll-${widget.board.id}'),
-              controller: widget.scroll,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                if (widget.preference.activeCount > 0)
-                  SliverToBoxAdapter(
-                    child: FilterSummary(
-                      onReset: () =>
-                          widget.onPreference(const ForumPreference()),
-                      conditions: [
-                        if (widget.preference.filter != null)
-                          (
-                            label: widget.preference.filter!,
-                            onPressed: () =>
-                                editFilters(ForumFilterSection.category),
-                          ),
-                        if (widget.preference.order != ForumOrder.published)
-                          (
-                            label: widget.preference.order.label,
-                            onPressed: () =>
-                                editFilters(ForumFilterSection.order),
-                          ),
-                        if (widget.preference.activity != ForumActivity.all)
-                          (
-                            label: widget.preference.activity.label,
-                            onPressed: () =>
-                                editFilters(ForumFilterSection.activity),
-                          ),
-                        if (widget.preference.digestOnly)
-                          (
-                            label: '仅看精华',
-                            onPressed: () =>
-                                editFilters(ForumFilterSection.digest),
-                          ),
-                        if (widget.preference.pollsOnly)
-                          (
-                            label: '投票',
-                            onPressed: () =>
-                                editFilters(ForumFilterSection.topic),
-                          ),
-                      ],
-                    ),
-                  ),
-                SliverToBoxAdapter(
-                  child: FutureBuilder<ContentPage>(
-                    future: pins,
-                    builder: (context, snapshot) {
-                      if (snapshot.hasError) {
-                        return TextButton(
-                          onPressed: _reloadPins,
-                          child: const Text('置顶暂不可用，点击重试'),
-                        );
-                      }
-                      final items = (snapshot.data ?? cachedPins)?.items ?? [];
-                      return ExpansionTile(
-                        key: PageStorageKey('pins-${widget.board.id}'),
-                        initiallyExpanded: false,
-                        minTileHeight: 48,
-                        tilePadding: const EdgeInsets.symmetric(horizontal: 18),
-                        childrenPadding: const EdgeInsets.only(bottom: 8),
-                        shape: const Border(),
-                        collapsedShape: const Border(),
-                        leading: Icon(
-                          FLucideIcons.pin,
-                          size: 15,
-                          color: context.theme.colors.mutedForeground,
-                        ),
-                        title: Text(
-                          '公告与置顶${snapshot.hasData || cachedPins != null ? ' · ${items.length}' : ''}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: context.theme.colors.mutedForeground,
-                          ),
-                        ),
-                        children: [
-                          for (final item in items)
-                            ListTile(
-                              title: Consumer(
-                                builder: (context, ref, _) {
-                                  final read = ref.watch(
-                                    browsingProvider('post').select(
-                                      (history) =>
-                                          history.value?.contains(item.id) ??
-                                          false,
-                                    ),
-                                  );
-                                  final colors = context.theme.colors;
-                                  return Text(
-                                    item.title,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: read
-                                          ? colors.mutedForeground
-                                          : colors.foreground,
-                                    ),
-                                  );
-                                },
+      builder: (context, _) {
+        final atEnd =
+            !feed.loading &&
+            feed.error == null &&
+            feed.nextPage == null &&
+            feed.items.isNotEmpty;
+        return ReadFailureBoundary(
+          error: feed.loading ? null : feed.error,
+          revision: feed.failureRevision,
+          message: readFailureMessage(
+            feed.error,
+            pagination: feed.failedPagination,
+          ),
+          onLogin: () => context.push('/me/login'),
+          child: ReadRetryScroll(
+            failedPage: feed.failedPagination,
+            loading: feed.loading,
+            onRetry: feed.retry,
+            child: EndOfListHint(
+              message: atEnd ? '已经到底了' : null,
+              child: PullRefresh(
+                onRefresh: _refresh,
+                child: CustomScrollView(
+                  key: ValueKey('forum-scroll-${widget.board.id}'),
+                  controller: widget.scroll,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    if (widget.preference.activeCount > 0)
+                      SliverToBoxAdapter(
+                        child: FilterSummary(
+                          onReset: () =>
+                              widget.onPreference(const ForumPreference()),
+                          conditions: [
+                            if (widget.preference.filter != null)
+                              (
+                                label: widget.preference.filter!,
+                                onPressed: () =>
+                                    editFilters(ForumFilterSection.category),
                               ),
-                              trailing: const Icon(
-                                FLucideIcons.chevronRight,
-                                size: 16,
+                            if (widget.preference.order != ForumOrder.published)
+                              (
+                                label: widget.preference.order.label,
+                                onPressed: () =>
+                                    editFilters(ForumFilterSection.order),
                               ),
-                              onTap: () => widget.onOpen(item),
+                            if (widget.preference.activity != ForumActivity.all)
+                              (
+                                label: widget.preference.activity.label,
+                                onPressed: () =>
+                                    editFilters(ForumFilterSection.activity),
+                              ),
+                            if (widget.preference.digestOnly)
+                              (
+                                label: '仅看精华',
+                                onPressed: () =>
+                                    editFilters(ForumFilterSection.digest),
+                              ),
+                            if (widget.preference.pollsOnly)
+                              (
+                                label: '投票',
+                                onPressed: () =>
+                                    editFilters(ForumFilterSection.topic),
+                              ),
+                          ],
+                        ),
+                      ),
+                    SliverToBoxAdapter(
+                      child: FutureBuilder<ContentPage>(
+                        future: pins,
+                        builder: (context, snapshot) {
+                          if (snapshot.hasError) {
+                            return TextButton(
+                              onPressed: _reloadPins,
+                              child: const Text('置顶暂不可用，点击重试'),
+                            );
+                          }
+                          final items =
+                              (snapshot.data ?? cachedPins)?.items ?? [];
+                          return ExpansionTile(
+                            key: PageStorageKey('pins-${widget.board.id}'),
+                            initiallyExpanded: false,
+                            minTileHeight: 48,
+                            tilePadding: const EdgeInsets.symmetric(
+                              horizontal: 18,
                             ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                SliverList.builder(
-                  itemCount: feed.items.length,
-                  itemBuilder: (context, index) => PostTile(
-                    item: feed.items[index],
-                    showBoard: false,
-                    selected: feed.items[index].id == widget.selectedId,
-                    onTap: () => widget.onOpen(feed.items[index]),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
-                    child: Center(
-                      child: feed.loading
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: ListProgress(strokeWidth: 2),
-                            )
-                          : feed.error != null
-                          ? const SizedBox.shrink()
-                          : feed.items.isEmpty
-                          ? StatusView(
-                              message: widget.preference.extraCount > 0
-                                  ? '当前条件下没有帖子'
-                                  : '这个分类暂时没有帖子',
-                              action: widget.preference.extraCount > 0
-                                  ? '清除额外筛选'
-                                  : null,
-                              onAction: _clearExtras,
-                            )
-                          : feed.nextPage == null
-                          ? Text(
-                              '已经到底了',
+                            childrenPadding: const EdgeInsets.only(bottom: 8),
+                            shape: const Border(),
+                            collapsedShape: const Border(),
+                            leading: Icon(
+                              FLucideIcons.pin,
+                              size: 15,
+                              color: context.theme.colors.mutedForeground,
+                            ),
+                            title: Text(
+                              '公告与置顶${snapshot.hasData || cachedPins != null ? ' · ${items.length}' : ''}',
                               style: TextStyle(
-                                color: context.theme.colors.mutedForeground,
                                 fontSize: 12,
+                                color: context.theme.colors.mutedForeground,
                               ),
-                            )
-                          : FButton(
-                              variant: .ghost,
-                              onPress: feed.loadMore,
-                              child: const Text('加载更多'),
                             ),
+                            children: [
+                              for (final item in items)
+                                ListTile(
+                                  title: Consumer(
+                                    builder: (context, ref, _) {
+                                      final read = ref.watch(
+                                        browsingProvider('post').select(
+                                          (history) =>
+                                              history.value?.contains(
+                                                item.id,
+                                              ) ??
+                                              false,
+                                        ),
+                                      );
+                                      final colors = context.theme.colors;
+                                      return Text(
+                                        item.title,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: read
+                                              ? colors.mutedForeground
+                                              : colors.foreground,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  trailing: const Icon(
+                                    FLucideIcons.chevronRight,
+                                    size: 16,
+                                  ),
+                                  onTap: () => widget.onOpen(item),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
+                    SliverList.builder(
+                      itemCount: feed.items.length,
+                      itemBuilder: (context, index) => PostTile(
+                        item: feed.items[index],
+                        showBoard: false,
+                        selected: feed.items[index].id == widget.selectedId,
+                        onTap: () => widget.onOpen(feed.items[index]),
+                      ),
+                    ),
+                    if (atEnd)
+                      const SliverToBoxAdapter(child: SizedBox(height: 72))
+                    else
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
+                          child: Center(
+                            child: feed.loading
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: ListProgress(strokeWidth: 2),
+                                  )
+                                : feed.error != null
+                                ? const SizedBox.shrink()
+                                : feed.items.isEmpty
+                                ? StatusView(
+                                    message: widget.preference.extraCount > 0
+                                        ? '当前条件下没有帖子'
+                                        : '这个分类暂时没有帖子',
+                                    action: widget.preference.extraCount > 0
+                                        ? '清除额外筛选'
+                                        : null,
+                                    onAction: _clearExtras,
+                                  )
+                                : FButton(
+                                    variant: .ghost,
+                                    onPress: feed.loadMore,
+                                    child: const Text('加载更多'),
+                                  ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     ),
   );
 }

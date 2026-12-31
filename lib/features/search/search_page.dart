@@ -60,6 +60,13 @@ class _SearchPageState extends ConsumerState<SearchPage>
   @override
   void initState() {
     super.initState();
+    tabs.addListener(() {
+      if (session != null &&
+          current.index != tabs.index &&
+          !tabs.indexIsChanging) {
+        select(SearchTab.values[tabs.index]);
+      }
+    });
     usingMergedSearch = merged;
     filter = initialFilter(usingMergedSearch);
     final query = widget.initialQuery?.trim();
@@ -323,19 +330,26 @@ class _SearchPageState extends ConsumerState<SearchPage>
                     Expanded(
                       child: PageStorage(
                         bucket: positions,
-                        child: IndexedStack(
-                          key: ObjectKey(active),
-                          index: current.index,
-                          children: [
-                            for (final tab in SearchTab.values)
-                              TickerMode(
-                                enabled: current == tab,
-                                child: visited.contains(tab)
-                                    ? results(active, tab)
-                                    : const SizedBox.shrink(),
+                        child: widget.fc2Only
+                            ? results(active, SearchTab.movies)
+                            // An in-flight tab animation retains its old children.
+                            // Replacing the movie lane must detach those listeners.
+                            : TabBarView(
+                                key: ObjectKey(active.movies),
+                                controller: tabs,
+                                children: [
+                                  for (final tab in SearchTab.values)
+                                    KeyedSubtree(
+                                      key: ValueKey(tab),
+                                      child:
+                                          !link ||
+                                              visited.contains(tab) ||
+                                              tab == SearchTab.movies
+                                          ? results(active, tab)
+                                          : const SizedBox.shrink(),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
                       ),
                     ),
                   ],
@@ -372,54 +386,16 @@ class _HistoryState extends ConsumerState<_History> {
   Widget build(BuildContext context) {
     final provider = widget.fc2Only ? fc2HistoryProvider : historyProvider;
     final entries = ref.watch(provider);
-    final compact =
-        MediaQuery.sizeOf(context).width <
-        340 * MediaQuery.textScalerOf(context).scale(13) / 13;
-    final moreLabel = compact ? '展开全部' : '展开全部 ${entries.length} 条';
     return ScrollToTop(
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
         children: [
           Row(
             children: [
-              Expanded(
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 12,
-                  children: [
-                    const Text(
-                      '最近搜索',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (entries.length > limit)
-                      Semantics(
-                        expanded: expanded,
-                        child: TextButton.icon(
-                          key: const ValueKey('history-toggle'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: context.theme.colors.primary,
-                            minimumSize: const Size(48, 48),
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            visualDensity: VisualDensity.standard,
-                          ),
-                          onPressed: () => setState(() => expanded = !expanded),
-                          iconAlignment: IconAlignment.end,
-                          icon: Icon(
-                            expanded
-                                ? FLucideIcons.chevronUp
-                                : FLucideIcons.chevronDown,
-                            size: 16,
-                          ),
-                          label: Text(
-                            expanded ? '收起' : moreLabel,
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ),
-                      ),
-                  ],
+              const Expanded(
+                child: Text(
+                  '最近搜索',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
               ),
               if (entries.isNotEmpty)
@@ -429,7 +405,11 @@ class _HistoryState extends ConsumerState<_History> {
                     visualDensity: VisualDensity.standard,
                   ),
                   tooltip: '清空搜索历史',
-                  icon: const Icon(FLucideIcons.trash2, size: 20),
+                  icon: Icon(
+                    FLucideIcons.trash2,
+                    size: 18,
+                    color: context.theme.colors.mutedForeground,
+                  ),
                   onPressed: () async {
                     try {
                       await ref.read(provider.notifier).clear();
@@ -441,9 +421,37 @@ class _HistoryState extends ConsumerState<_History> {
                     }
                   },
                 ),
+              if (entries.length > limit) ...[
+                Container(
+                  width: 1,
+                  height: 14,
+                  color: context.theme.colors.mutedForeground.withValues(
+                    alpha: .42,
+                  ),
+                ),
+                Semantics(
+                  expanded: expanded,
+                  child: IconButton(
+                    key: const ValueKey('history-toggle'),
+                    tooltip: expanded ? '收起搜索历史' : '展开全部搜索历史',
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(48),
+                      visualDensity: VisualDensity.standard,
+                    ),
+                    icon: Icon(
+                      expanded
+                          ? FLucideIcons.chevronUp
+                          : FLucideIcons.chevronDown,
+                      size: 18,
+                      color: context.theme.colors.mutedForeground,
+                    ),
+                    onPressed: () => setState(() => expanded = !expanded),
+                  ),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           if (entries.isEmpty) const StatusView(message: '还没有搜索记录'),
           Wrap(
             spacing: 8,

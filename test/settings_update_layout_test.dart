@@ -1,3 +1,4 @@
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jnext/app/app.dart';
@@ -122,6 +123,9 @@ void main() {
           await tester.tap(find.text('检查更新'));
           await tester.pumpAndSettle();
           expect(find.text('当前已是最新版本'), findsOneWidget);
+          await tester.pump(const Duration(seconds: 4));
+          await tester.pumpAndSettle();
+          expect(find.text('当前已是最新版本'), findsNothing);
           expect(tester.takeException(), isNull);
           await tester.tap(find.byType(BackButton).last);
           await tester.pumpAndSettle();
@@ -153,6 +157,16 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       controller.show('available');
       await tester.pumpAndSettle();
+      expect(find.byType(MarkdownBody), findsOneWidget);
+      expect(find.text('版本说明', findRichText: true), findsOneWidget);
+      expect(find.text('图示'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(MarkdownBody),
+          matching: find.byType(Image),
+        ),
+        findsNothing,
+      );
       await tester.ensureVisible(find.text('下载 APK'));
       await tester.tap(find.text('下载 APK'));
       await tester.pump();

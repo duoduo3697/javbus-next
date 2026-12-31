@@ -54,7 +54,7 @@ extension _Pictures on _LocalMediaPageState {
             Expanded(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: _FilmGroupCover([
+                child: FilmGroupCover([
                   for (final id in group.files.take(4))
                     _LocalVideoPoster(video: byId[id]!),
                 ]),

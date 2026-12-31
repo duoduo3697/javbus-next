@@ -1,11 +1,5 @@
 part of 'local_media_page.dart';
 
-ButtonStyle _filmGroupActionStyle(BuildContext context) =>
-    FilledButton.styleFrom(
-      backgroundColor: context.theme.colors.primary,
-      foregroundColor: context.theme.colors.primaryForeground,
-    );
-
 class _FilmEntry {
   _FilmEntry(this.files, this.content, this.poster, {this.group});
   final List<LocalVideo> files;
@@ -50,9 +44,9 @@ List<_FilmEntry> _groupedFilms(
           MovieCardContent(
             hasAction: true,
             title: group.name,
-            history: '影片组 · ${members.length} ${pending ? '个文件' : '部影片'}',
+            history: '片单 · ${members.length} ${pending ? '个文件' : '部影片'}',
           ),
-          _FilmGroupCover([for (final e in members.take(4)) e.poster]),
+          FilmGroupCover([for (final e in members.take(4)) e.poster]),
           group: group,
         ),
     ...?buckets[null],
@@ -239,7 +233,7 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
                             ),
                           ),
                           FilledButton(
-                            style: _filmGroupActionStyle(context),
+                            style: filmGroupActionStyle(context),
                             onPressed: count == 0
                                 ? null
                                 : () => Navigator.pop(context, <String>{
@@ -277,102 +271,4 @@ class _FilmSelectionPageState extends ConsumerState<_FilmSelectionPage> {
       ),
     );
   }
-}
-
-class _FilmGroupCover extends StatelessWidget {
-  const _FilmGroupCover(this.posters);
-  final List<Widget> posters;
-  @override
-  Widget build(BuildContext context) {
-    final images = posters.take(4).toList();
-    Widget cell(int i) => Expanded(child: images[i]);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (images.length == 1)
-          images.first
-        else if (images.length == 2)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [cell(0), const SizedBox(width: 2), cell(1)],
-          )
-        else
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: images.length == 3
-                    ? images[0]
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [cell(0), const SizedBox(height: 2), cell(2)],
-                      ),
-              ),
-              const SizedBox(width: 2),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    cell(1),
-                    const SizedBox(height: 2),
-                    cell(images.length == 3 ? 2 : 3),
-                  ],
-                ),
-              ),
-            ],
-          ),
-      ],
-    );
-  }
-}
-
-class _FilmGroupNameDialog extends StatefulWidget {
-  const _FilmGroupNameDialog({required this.initial, required this.pictures});
-  final bool pictures;
-  final String initial;
-  @override
-  State<_FilmGroupNameDialog> createState() => _FilmGroupNameDialogState();
-}
-
-class _FilmGroupNameDialogState extends State<_FilmGroupNameDialog> {
-  late final controller = TextEditingController(text: widget.initial);
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  void save() {
-    if (controller.text.trim().isNotEmpty) {
-      Navigator.pop(context, controller.text.trim());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: Text(
-      widget.initial.isEmpty ? (widget.pictures ? '新建图片组' : '新建影片组') : '重命名',
-    ),
-    content: TextField(
-      controller: controller,
-      autofocus: true,
-      maxLength: 40,
-      textInputAction: TextInputAction.done,
-      decoration: const InputDecoration(labelText: '组名'),
-      onChanged: (_) => setState(() {}),
-      onSubmitted: (_) => save(),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        style: _filmGroupActionStyle(context),
-        onPressed: controller.text.trim().isEmpty ? null : save,
-        child: const Text('保存'),
-      ),
-    ],
-  );
 }

@@ -734,7 +734,7 @@ class LocalMediaRepository extends ChangeNotifier {
     }
     final existing = groupsFor(owner, pictures: pictures);
     if (id != null && !existing.any((g) => g.id == id)) {
-      throw StateError('影片组已不存在');
+      throw StateError('片单已不存在');
     }
     final valid = (pictures ? images : videos).map((v) => v.id).toSet();
     if (files.isEmpty || !valid.containsAll(files)) {

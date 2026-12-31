@@ -102,7 +102,11 @@ void main() {
           expect(find.text('已有磁力'), findsOneWidget);
           await tester.tap(find.byTooltip('关闭筛选'));
           await tester.pumpAndSettle();
-          final wide = size.width >= 840 * scale;
+          final wide = size.shortestSide >= 600
+              ? size.width > size.height &&
+                    size.width >= 840 &&
+                    size.width >= 720 * scale
+              : size.width >= 840 * scale;
           if (wide) {
             expect(profile.right, lessThan(heading.left));
             expect(heading.top, lessThan(profile.bottom));

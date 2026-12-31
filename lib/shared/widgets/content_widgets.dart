@@ -17,6 +17,7 @@ import 'post_title_fonts.dart';
 import 'movie_cards.dart';
 import 'scroll_to_top.dart';
 import 'content_tag.dart';
+import 'film_group.dart';
 import 'app_menu.dart';
 import 'app_feedback.dart';
 import '../../features/forum/forum_images.dart';
@@ -45,6 +46,7 @@ class ModuleHeader extends StatelessWidget {
     this.controller,
     this.leading,
     this.onTabTap,
+    this.compactFavoriteTabs = false,
     this.onSearch,
     this.scrollHints = false,
     this.showSearch = true,
@@ -55,7 +57,7 @@ class ModuleHeader extends StatelessWidget {
   final Widget? leading;
   final ValueChanged<int>? onTabTap;
   final VoidCallback? onSearch;
-  final bool scrollHints;
+  final bool scrollHints, compactFavoriteTabs;
   final bool showSearch;
   final Key? tabsKey;
   @override
@@ -64,12 +66,24 @@ class ModuleHeader extends StatelessWidget {
     child: Row(
       children: [
         // Match the search slot so the tabs center on the whole header.
-        SizedBox(width: 56, child: leading),
+        SizedBox(
+          width:
+              compactFavoriteTabs &&
+                  leading == null &&
+                  MediaQuery.sizeOf(context).width < 600
+              ? 8
+              : 56,
+          child: leading,
+        ),
         Expanded(
           child: _ModuleTabs(
             scrollHints: scrollHints,
             child: TabBar(
               key: tabsKey,
+              labelPadding:
+                  compactFavoriteTabs && MediaQuery.sizeOf(context).width < 600
+                  ? const EdgeInsets.symmetric(horizontal: 12)
+                  : null,
               controller: controller,
               onTap: onTabTap,
               isScrollable: true,

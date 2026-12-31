@@ -752,9 +752,10 @@ void main() {
       isTrue,
     );
     expect(state.scroll.position.extentAfter, closeTo(0, 1));
+    expect(find.text('回复已全部加载'), findsNothing);
     expect(
-      tester.getBottomLeft(find.text('回复已全部加载')).dy,
-      closeTo(bounds.bottom - 16, 1),
+      tester.getBottomLeft(find.byKey(state.keys['201:400']!)).dy,
+      lessThanOrEqualTo(bounds.bottom),
     );
     expect(state.keys.length, lessThan(200));
   });
