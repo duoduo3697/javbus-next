@@ -13,7 +13,11 @@ final supplementFavoriteProvider = FutureProvider.autoDispose
         return (selected: false, editable: false);
       }
       if (id.startsWith('javdb:actress:')) {
-        return (selected: await repo.actorSelected(id), editable: true);
+        final selected = await repo.actorSelected(
+          id,
+          isCurrent: () => ref.mounted,
+        );
+        return (selected: selected, editable: true);
       }
       final review = await repo.review(id);
       return (

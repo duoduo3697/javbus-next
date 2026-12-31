@@ -25,6 +25,10 @@ void main() {
     testWidgets(
       'cover fits its actual ratio $dimensions and opens the original',
       (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
         final bytes = (await tester.runAsync(
           () => png(dimensions.width.toInt(), dimensions.height.toInt()),
         ))!;
@@ -45,7 +49,7 @@ void main() {
             overrides: [
               catalogProvider.overrideWithValue(TestCatalogRepository()),
               catalogMediaLoaderProvider.overrideWithValue(
-                (_, _) async => bytes,
+                (_, _, _) async => bytes,
               ),
             ],
             child: themed(const MovieDetail(item: item)),
@@ -80,8 +84,33 @@ void main() {
           tester.widget<CatalogImage>(find.byType(CatalogImage).last).url,
           item.movieInfo!.fullCoverUrl,
         );
+        final cache = PaintingBinding.instance.imageCache;
+        Future<Object> viewerKey() async {
+          final viewer = find.descendant(
+            of: find.byType(CatalogImage).last,
+            matching: find.byType(Image),
+          );
+          final provider = tester.widget<Image>(viewer).image;
+          final key = await provider.obtainKey(ImageConfiguration.empty);
+          for (var i = 0; i < 100 && cache.statusForKey(key).pending; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump();
+          }
+          expect(cache.statusForKey(key).keepAlive, isTrue);
+          return key;
+        }
+
+        final portrait = await viewerKey();
+        tester.view.physicalSize = const Size(844, 390);
+        await tester.pumpAndSettle();
+        final landscape = await viewerKey();
+        expect(landscape, isNot(portrait));
+        expect(cache.statusForKey(portrait).untracked, isTrue);
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
+        expect(cache.statusForKey(landscape).untracked, isTrue);
         expect(find.bySemanticsLabel('查看封面大图'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -96,7 +125,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            catalogMediaLoaderProvider.overrideWithValue((uri, _) async {
+            catalogMediaLoaderProvider.overrideWithValue((uri, _, _) async {
               requests.add(uri.path);
               if (uri.path == '/full.jpg' && fail) {
                 throw const CatalogFailure('原图不可用');

@@ -1,20 +1,24 @@
 part of 'content_widgets.dart';
 
-/// Correct during layout so inserting an exact match does not paint a jumped frame.
-class _GridScrollCorrection extends SingleChildRenderObjectWidget {
-  const _GridScrollCorrection({required this.correction, required super.child});
+/// Apply a one-off offset during layout, before the grid paints its new rows.
+class GridScrollCorrection extends SingleChildRenderObjectWidget {
+  const GridScrollCorrection({
+    super.key,
+    required this.correction,
+    required super.child,
+  });
   final double correction;
   @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderGridScrollCorrection()..correction = correction;
+  RenderGridScrollCorrection createRenderObject(BuildContext context) =>
+      RenderGridScrollCorrection()..correction = correction;
   @override
   void updateRenderObject(
     BuildContext context,
-    _RenderGridScrollCorrection renderObject,
+    RenderGridScrollCorrection renderObject,
   ) => renderObject.correction = correction;
 }
 
-class _RenderGridScrollCorrection extends RenderProxySliver {
+class RenderGridScrollCorrection extends RenderProxySliver {
   double _correction = 0;
   set correction(double value) {
     if (_correction == value) return;
@@ -31,6 +35,60 @@ class _RenderGridScrollCorrection extends RenderProxySliver {
       return;
     }
     super.performLayout();
+  }
+}
+
+/// Maps the old viewport centre into the new rows of a scrolling film list.
+/// In a dated list only the group that owned the centre may correct the
+/// position. The last group handles the bottom, including the list footer.
+class MovieGridAnchor {
+  const MovieGridAnchor({this.headerExtent = 0, this.last = true});
+
+  final double headerExtent;
+  final bool last;
+
+  double correction(
+    BuildContext context,
+    SliverConstraints? before,
+    SliverConstraints after,
+    MovieGridMetrics? old,
+    MovieGridMetrics next,
+    EdgeInsets padding,
+  ) {
+    if (before == null ||
+        old == null ||
+        before.crossAxisExtent == after.crossAxisExtent ||
+        before.remainingPaintExtent <= 0 ||
+        old.rowHeights.isEmpty ||
+        next.rowHeights.isEmpty) {
+      return 0;
+    }
+    // Sliver scrollOffset stops at zero while a preceding header is visible.
+    final height = before.viewportMainAxisExtent;
+    final top = before.scrollOffset > 0
+        ? before.scrollOffset
+        : before.remainingPaintExtent - height;
+    final pixels = before.precedingScrollExtent + top;
+    if (pixels <= .5) return 0;
+    final shift = after.precedingScrollExtent - before.precedingScrollExtent;
+    final position = Scrollable.of(context).position;
+    final resize = height - after.viewportMainAxisExtent;
+    if (position.hasContentDimensions &&
+        position.maxScrollExtent > 0 &&
+        pixels >= position.maxScrollExtent - .5) {
+      // The footer is outside the grid. Preserve it without estimating its height.
+      return last
+          ? shift + resize + next.rowOffsets.last - old.rowOffsets.last
+          : 0;
+    }
+
+    final center = top + height / 2;
+    final extent =
+        old.rowOffsets.last - MovieCardLayout.rowGap + padding.vertical;
+    if (center < -headerExtent || center >= extent) return 0;
+    final y = center - padding.top;
+    final mapped = next.remapOffset(old, y);
+    return math.max(-pixels, shift + resize / 2 + mapped - y);
   }
 }
 
@@ -52,8 +110,9 @@ class ItemCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final actor = item.kind == ContentKind.actress;
-    final source = ref.watch(supplementAvailableProvider)
-        ? catalogSource(item.id)
+    final showSource = ref.watch(supplementAvailableProvider);
+    final source = showSource
+        ? catalogSource(actor ? item.id : sourceId ?? item.id)
         : null;
     if (!actor) {
       return MovieCard(
@@ -63,9 +122,7 @@ class ItemCard extends ConsumerWidget {
           showReleaseDate: showReleaseDate,
           rank: rank,
           history: annotation,
-          source: ref.watch(supplementAvailableProvider)
-              ? catalogSource(sourceId ?? item.id)
-              : null,
+          source: source,
         ),
         onTap: onTap ?? () => openItem(context, item),
         poster: item.coverUrl != null && item.pageUrl != null
@@ -205,9 +262,11 @@ class ItemGrid extends ConsumerStatefulWidget {
     this.badges = const {},
     this.sourceIds = const {},
     this.preserveVisibleItem = false,
+    this.resizeAnchor,
   });
   final List<CatalogItem> items;
   final bool preserveVisibleItem;
+  final MovieGridAnchor? resizeAnchor;
   final bool showReleaseDate;
   final bool showRank;
   final ValueChanged<CatalogItem>? onOpen;
@@ -221,6 +280,7 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
   List<CatalogItem>? _sourceItems;
   int _sourceLength = -1;
   List<CatalogItem> _visibleItems = const [];
+  bool actors = false, hasSource = false;
   List<CatalogItem> get items {
     if (!identical(_sourceItems, widget.items) ||
         _sourceLength != widget.items.length) {
@@ -229,6 +289,10 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
       _visibleItems = widget.items
           .where((item) => !isRemovedOnlineContent(item))
           .toList();
+      actors =
+          _visibleItems.isNotEmpty &&
+          _visibleItems.every((item) => item.kind == ContentKind.actress);
+      hasSource = _visibleItems.any((item) => catalogSource(item.id) != null);
     }
     return _visibleItems;
   }
@@ -237,114 +301,154 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
   bool get showRank => widget.showRank;
   ValueChanged<CatalogItem>? get onOpen => widget.onOpen;
   Map<String, String> get badges => widget.badges;
-  Object? metricsKey;
+  Object? layout;
+  SliverConstraints? _viewport;
   MovieGridMetrics? metrics;
-  Object? actorMetricsKey;
   ActorGridMetrics? actorMetrics;
-  List<String> anchorIds = const [];
-  @override
-  Widget build(BuildContext context) => SliverLayoutBuilder(
-    builder: (context, constraints) {
-      final showSource =
-          ref.watch(supplementAvailableProvider) &&
-          items.any((item) => catalogSource(item.id) != null);
-      final actors =
-          items.isNotEmpty &&
-          items.every((item) => item.kind == ContentKind.actress);
-      Widget grid(SliverGridDelegate delegate) => SliverPadding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        sliver: SliverGrid(
-          delegate: SliverChildBuilderDelegate(
-            (context, index) => ItemCard(
-              key: ValueKey(items[index].id),
-              item: items[index],
-              sourceId: widget.sourceIds[items[index].id],
-              showReleaseDate: showReleaseDate,
-              rank: showRank ? index + 1 : null,
-              annotation: badges[items[index].id],
-              onTap: onOpen == null ? null : () => onOpen!(items[index]),
-            ),
-            childCount: items.length,
-          ),
-          gridDelegate: delegate,
-        ),
-      );
-      if (actors) {
-        final key = (
-          items,
-          items.length,
-          constraints.crossAxisExtent,
-          MediaQuery.of(context),
-          Theme.of(context),
-          showSource,
-          showRank,
-          badges,
-        );
-        if (actorMetricsKey != key) {
-          actorMetricsKey = key;
-          actorMetrics = ActorGridMetrics(
-            context,
-            constraints.crossAxisExtent,
-            items,
-            showSource: showSource,
-            showRank: showRank,
-            annotations: badges,
-          );
-        }
-        return grid(actorMetrics!.delegate);
+  List<CatalogItem> measured = const [];
+
+  Map<String, String> measuredBadges = const {}, measuredSources = const {};
+
+  int _unchanged(Object nextLayout, List<CatalogItem> next) {
+    if (layout != nextLayout ||
+        !mapEquals(measuredBadges, badges) ||
+        !mapEquals(measuredSources, widget.sourceIds)) {
+      return 0;
+    }
+    var i = 0;
+    while (i < measured.length && i < next.length) {
+      final old = measured[i], item = next[i];
+      // A refresh may replace every model while keeping the visible fields.
+      // Always bind cards to the new models, even when the row heights match.
+      if (!identical(old, item) &&
+          (old.id != item.id ||
+              old.displayTitle != item.displayTitle ||
+              (!actors &&
+                  (old.movieCode != item.movieCode ||
+                      (showReleaseDate &&
+                          old.releaseDate != item.releaseDate) ||
+                      !listEquals(old.resourceTags, item.resourceTags))))) {
+        break;
       }
-      return Consumer(
-        builder: (context, ref, _) {
-          final size = movieTablet(context)
-              ? ref.watch(movieCardSizeProvider)
-              : MovieCardSize.medium;
-          // One geometry result per data/layout revision, not per scroll offset.
-          final key = (
-            items,
-            items.length,
-            constraints.crossAxisExtent,
-            MediaQuery.of(context),
-            Theme.of(context),
-            size,
-            showSource,
-            showReleaseDate,
-            widget.sourceIds,
-            showRank,
-            badges,
-          );
-          var correction = 0.0;
-          if (metricsKey != key) {
+      i++;
+    }
+    return i;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = this.items;
+    final showSource = ref.watch(supplementAvailableProvider) && hasSource;
+    final tablet = movieTablet(context);
+    final size = !actors && tablet
+        ? ref.watch(movieCardSizeProvider)
+        : MovieCardSize.medium;
+    final geometry = (
+      tablet,
+      size,
+      actors,
+      showReleaseDate,
+      showSource,
+      showRank,
+      MediaQuery.textScalerOf(context),
+      Theme.of(context).textTheme.bodyMedium,
+      Directionality.of(context),
+    );
+    // Scrolling changes SliverConstraints every frame. Only a width change
+    // requires a new grid within this build. Data and style changes rebuild
+    // the parent, giving the delegate fresh callbacks and a fresh child.
+    double? lastWidth;
+    Widget? child;
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final before = _viewport;
+        _viewport = constraints;
+        final width = constraints.crossAxisExtent;
+        if (lastWidth == width && child != null) return child!;
+        lastWidth = width;
+        final key = (width, geometry);
+        const padding = EdgeInsets.fromLTRB(16, 8, 16, 16);
+        Widget grid(SliverGridDelegate delegate) => SliverPadding(
+          padding: padding,
+          sliver: SliverGrid(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => ItemCard(
+                key: ValueKey(items[index].id),
+                item: items[index],
+                sourceId: widget.sourceIds[items[index].id],
+                showReleaseDate: showReleaseDate,
+                rank: showRank ? index + 1 : null,
+                annotation: badges[items[index].id],
+                onTap: onOpen == null ? null : () => onOpen!(items[index]),
+              ),
+              childCount: items.length,
+            ),
+            gridDelegate: delegate,
+          ),
+        );
+        var correction = 0.0;
+        if (layout != key ||
+            !identical(measured, items) ||
+            !identical(measuredBadges, badges) ||
+            !identical(measuredSources, widget.sourceIds)) {
+          final same = _unchanged(key, items);
+          final reuseAll =
+              same == items.length && same == measured.length && layout == key;
+          if (!reuseAll && actors) {
+            actorMetrics = ActorGridMetrics(
+              context,
+              width,
+              items,
+              showSource: showSource,
+              showRank: showRank,
+              annotations: badges,
+              previous: actorMetrics,
+              unchanged: same,
+            );
+            metrics = null;
+          } else if (!reuseAll) {
             final previous = metrics;
-            metricsKey = key;
-            metrics = MovieGridMetrics(
+            metrics = MovieGridMetrics.indexed(
               context,
               constraints.crossAxisExtent,
               size,
-              contents: [
-                for (var index = 0; index < items.length; index++)
-                  MovieCardContent.fromItem(
-                    items[index],
-                    rank: showRank ? index + 1 : null,
-                    history: badges[items[index].id],
-                    showReleaseDate: showReleaseDate,
-                    source: showSource
-                        ? catalogSource(
-                            widget.sourceIds[items[index].id] ??
-                                items[index].id,
-                          )
-                        : null,
-                  ),
-              ],
+              count: items.length,
+              previous: previous,
+              unchanged: same,
+              contentAt: (index) => MovieCardContent.fromItem(
+                items[index],
+                rank: showRank ? index + 1 : null,
+                history: badges[items[index].id],
+                showReleaseDate: showReleaseDate,
+                source: showSource
+                    ? catalogSource(
+                        widget.sourceIds[items[index].id] ?? items[index].id,
+                      )
+                    : null,
+              ),
             );
-            if (widget.preserveVisibleItem &&
+            if (widget.resizeAnchor != null &&
                 previous != null &&
-                anchorIds.isNotEmpty &&
+                before != null &&
+                before.crossAxisExtent != width &&
+                listEquals(measured, items)) {
+              correction = widget.resizeAnchor!.correction(
+                context,
+                before,
+                constraints,
+                previous,
+                metrics!,
+                padding,
+              );
+            } else if (widget.preserveVisibleItem &&
+                previous != null &&
+                measured.isNotEmpty &&
                 constraints.scrollOffset > 8) {
               final row = previous.rowAt(constraints.scrollOffset - 8);
               final oldIndex = row * previous.columns;
-              if (oldIndex >= 0 && oldIndex < anchorIds.length) {
+              if (oldIndex >= same && oldIndex < measured.length) {
                 final newIndex = items.indexWhere(
-                  (item) => item.id == anchorIds[oldIndex],
+                  (item) => item.id == measured[oldIndex].id,
                 );
                 if (newIndex >= 0) {
                   correction =
@@ -353,16 +457,21 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
                 }
               }
             }
-            anchorIds = widget.preserveVisibleItem
-                ? items.map((item) => item.id).toList()
-                : const [];
+            actorMetrics = null;
           }
-          return _GridScrollCorrection(
-            correction: correction,
-            child: grid(metrics!.delegate),
-          );
-        },
-      );
-    },
-  );
+          layout = key;
+          measured = items;
+          measuredBadges = badges;
+          measuredSources = widget.sourceIds;
+        }
+        child = actors
+            ? grid(actorMetrics!.delegate)
+            : GridScrollCorrection(
+                correction: correction,
+                child: grid(metrics!.delegate),
+              );
+        return child!;
+      },
+    );
+  }
 }

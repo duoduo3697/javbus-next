@@ -101,15 +101,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(header('帖子').dx, greaterThan(header('影片').dx + 600));
       await tab('影片');
+      expect(
+        catalog.queries
+            .lastWhere((q) => q.kind == ContentKind.movie)
+            .movieRange,
+        MovieRange.magnet,
+      );
+      expect(tester.getSize(find.byType(FilterSummary)).height, 0);
       await tap(find.byTooltip('筛选影片'));
-      await tap(find.text('已有磁力'));
+      await tap(find.text('全部影片'));
       await tap(find.text('应用'));
-      expect(catalog.queries.last.movieRange, MovieRange.magnet);
+      expect(catalog.queries.last.movieRange, MovieRange.all);
       expect(catalog.queries, hasLength(7));
       await tab('综合');
       await tab('帖子');
       await tab('影片');
-      expect(find.text('已有磁力'), findsOneWidget);
+      expect(find.text('全部影片'), findsOneWidget);
       expect(catalog.pages, [0, 0]);
       await submit('只有帖子');
       expect(find.byType(ContentFeed), findsOneWidget);
@@ -144,7 +151,7 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         SharedPreferences.setMockInitialValues({
           'search.scope': 'forum',
-          'library.movieRange': 'magnet',
+          'library.movieRange': 'all',
         });
         final prefs = await SharedPreferences.getInstance();
         final catalog = SearchCatalog();
@@ -155,13 +162,13 @@ void main() {
         expect(find.byTooltip('选择搜索范围'), findsNothing);
         expect(find.byType(MovieRangeSelect), findsNothing);
         expect(find.byType(FilterSummary), findsOneWidget);
-        expect(find.text('已有磁力'), findsOneWidget);
+        expect(find.text('全部影片'), findsOneWidget);
         expect(
           tester.getCenter(find.byType(TabBar)).dy,
           closeTo(tester.getCenter(find.byTooltip('筛选影片')).dy, 1),
         );
         expect(catalog.queries.single.kind, ContentKind.movie);
-        expect(catalog.queries.single.movieRange, MovieRange.magnet);
+        expect(catalog.queries.single.movieRange, MovieRange.all);
         expect(prefs.getString('search.scope'), 'forum');
         expect(prefs.getStringList('history.search'), ['ABP-123']);
         await tester.tap(find.byTooltip('筛选影片'));
@@ -192,6 +199,80 @@ void main() {
       },
     );
   }
+  for (final count in [0, 8, 9, 40]) {
+    testWidgets(
+      'recent searches expand past eight and keep all $count stored terms',
+      (tester) async {
+        final terms = List.generate(count, (i) => '关键词$i');
+        SharedPreferences.setMockInitialValues({'history.search': terms});
+        final prefs = await SharedPreferences.getInstance();
+        final catalog = SearchCatalog();
+        await tester.pumpWidget(app(prefs, catalog, initial: '/search'));
+        await tester.pumpAndSettle();
+        const toggleKey = ValueKey('history-toggle');
+        final toggle = find.byKey(toggleKey);
+        expect(toggle, count > 8 ? findsOneWidget : findsNothing);
+        for (final term in terms.take(8)) {
+          expect(find.text(term), findsOneWidget);
+        }
+        expect(find.text('关键词8'), findsNothing);
+        if (count <= 8) return;
+        expect(tester.getSize(toggle).height, greaterThanOrEqualTo(48));
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(find.text(terms.last), findsOneWidget);
+        expect(prefs.getStringList('history.search'), terms);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(find.text('关键词8'), findsNothing);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(terms.last));
+        await tester.tap(find.text(terms.last));
+        await tester.pumpAndSettle();
+        expect(catalog.queries.first.keyword, terms.last);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text(terms.last), findsOneWidget);
+        expect(find.text('关键词7'), findsNothing);
+        expect(prefs.getStringList('history.search')!.first, terms.last);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('清空搜索历史'));
+        await tester.pumpAndSettle();
+        expect(toggle, findsNothing);
+        expect(find.text('还没有搜索记录'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'large history text wraps above the keyboard on a narrow screen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.4;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      SharedPreferences.setMockInitialValues({
+        'history.search': List.generate(9, (i) => '一段很长的历史搜索关键词$i'),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(app(prefs, SearchCatalog(), initial: '/search'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('展开全部'));
+      await tester.pumpAndSettle();
+      final last = find.text('一段很长的历史搜索关键词8');
+      await tester.ensureVisible(last);
+      await tester.pumpAndSettle();
+      expect(last.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'legacy histories merge by rank once, deduplicate and clear together',
     (tester) async {

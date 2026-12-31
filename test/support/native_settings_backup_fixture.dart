@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:jnext/app/launch_ready.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -89,14 +90,22 @@ class FixtureForum implements ForumReadRepository, ForumSnapshots, ForumClock {
   Future<ForumThreadPage?> cachedThread(String id, {Uri? pageUrl}) async =>
       page();
   @override
-  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) =>
-      pending.future;
+  Future<ForumThreadPage> thread(
+    String id, {
+    Uri? pageUrl,
+    String? pid,
+    CancelToken? cancelToken,
+  }) => pending.future;
   @override
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl}) async =>
       const ContentPage([], null);
   @override
-  Future<ForumCommentPage> comments(String id, String pid, Uri pageUrl) async =>
-      const ForumCommentPage([]);
+  Future<ForumCommentPage> comments(
+    String id,
+    String pid,
+    Uri pageUrl, {
+    CancelToken? cancelToken,
+  }) async => const ForumCommentPage([]);
   @override
   CatalogItem? find(String id) => id == page().item.id ? page().item : null;
 }

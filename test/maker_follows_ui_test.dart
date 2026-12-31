@@ -266,7 +266,7 @@ void main() {
         await settle(tester);
         expect(find.text('收藏的制作商'), findsOneWidget);
         expect(find.text('收藏的系列'), findsOneWidget);
-        await tester.tap(find.text('已有磁力').last);
+        await tester.tap(find.text('全部影片').last);
         await tester.ensureVisible(find.text('虚构系列'));
         await settle(tester);
         await tester.tap(find.text('虚构系列'));
@@ -275,21 +275,27 @@ void main() {
           container.read(makerFollowsProvider).requireValue.selected,
           isNull,
         );
-        expect(container.read(movieRangeProvider), MovieRange.all);
+        expect(container.read(movieRangeProvider), MovieRange.magnet);
         await tester.tap(find.text('应用'));
         await settle(tester);
         expect(
           container.read(makerFollowsProvider).requireValue.selected,
           'javbus:series:demo',
         );
-        expect(container.read(movieRangeProvider), MovieRange.magnet);
+        expect(container.read(movieRangeProvider), MovieRange.all);
         final calls = site.calls
             .where((r) => r.uri.path == '/series/demo')
             .toList();
         expect(calls, hasLength(1));
-        expect(calls.single.headers['cookie'], contains('existmag=mag'));
-        expect(find.text('已有磁力'), findsOneWidget);
+        expect(calls.single.headers['cookie'], contains('existmag=all'));
+        expect(find.text('全部影片'), findsOneWidget);
         expect(find.text('系列：虚构系列'), findsOneWidget);
+        expect(
+          tester
+              .widget<ContentFeed>(find.byType(ContentFeed))
+              .groupMoviesByDate,
+          isFalse,
+        );
         final semantics = tester
             .getSemantics(find.byTooltip('筛选影片，已启用2项'))
             .getSemanticsData();
@@ -320,8 +326,14 @@ void main() {
           container.read(makerFollowsProvider).requireValue.selected,
           isNull,
         );
-        expect(container.read(movieRangeProvider), MovieRange.all);
+        expect(container.read(movieRangeProvider), MovieRange.magnet);
         expect(find.byTooltip('筛选影片'), findsOneWidget);
+        expect(
+          tester
+              .widget<ContentFeed>(find.byType(ContentFeed))
+              .groupMoviesByDate,
+          isTrue,
+        );
         expect(tester.takeException(), isNull);
         semanticsHandle.dispose();
       },

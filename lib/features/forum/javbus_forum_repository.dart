@@ -1,4 +1,7 @@
+import 'package:dio/dio.dart' show CancelToken;
+
 import '../../shared/data/catalog.dart';
+import '../../shared/data/shared_reads.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/disk_cache.dart';
 import '../../shared/data/cache_snapshots.dart';
@@ -46,7 +49,7 @@ class JavbusForumRepository
   }
 
   final _recent = <String, CatalogItem>{};
-  final _pending = <Uri, Future<JavbusPage>>{};
+  final _pending = SharedReads<Uri, JavbusPage>();
   String? _owner;
   Duration? _timeOffset;
   int? _sessionRevision;
@@ -147,16 +150,13 @@ class JavbusForumRepository
     }
   }
 
-  Future<JavbusPage> _get(Uri uri) async {
-    await _ready();
+  Future<JavbusPage> _get(Uri uri, {CancelToken? cancelToken}) {
     _scope();
-    final existing = _pending[uri];
-    if (existing != null) return existing;
-    late final Future<JavbusPage> request;
-    request = client.get(uri).whenComplete(() {
-      if (identical(_pending[uri], request)) _pending.remove(uri);
-    });
-    return _pending[uri] = request;
+    return _pending.run(
+      uri,
+      (transport) => client.get(uri, cancelToken: transport),
+      reader: cancelToken,
+    );
   }
 
   CatalogItem _keep(CatalogItem item) {
@@ -220,6 +220,7 @@ class JavbusForumRepository
     if (!JavbusForumParser.matchesBoard(uri, query)) {
       throw const CatalogFailure('分页地址与当前板块不匹配');
     }
+    await _ready();
     final result = JavbusForumParser.listing(await _get(uri), query, page);
     for (final item in result.items) {
       _keep(item);
@@ -304,7 +305,12 @@ class JavbusForumRepository
   }
 
   @override
-  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) async {
+  Future<ForumThreadPage> thread(
+    String id, {
+    Uri? pageUrl,
+    String? pid,
+    CancelToken? cancelToken,
+  }) async {
     final generation = cache?.generation;
     await _ready();
     final owner = client.accountOwner, revision = client.sessionRevision;
@@ -328,7 +334,7 @@ class JavbusForumRepository
     late final ForumThreadPage result;
     try {
       result = JavbusForumParser.thread(
-        await _get(uri),
+        await _get(uri, cancelToken: cancelToken),
         id,
         timeOffset: _timeOffset,
       );
@@ -371,13 +377,22 @@ class JavbusForumRepository
   }
 
   @override
-  Future<ForumCommentPage> comments(String id, String pid, Uri pageUrl) async {
+  Future<ForumCommentPage> comments(
+    String id,
+    String pid,
+    Uri pageUrl, {
+    CancelToken? cancelToken,
+  }) async {
     await _ready();
     if (!JavbusForumParser.matchesComments(pageUrl, id, pid)) {
       throw const CatalogFailure('点评分页与当前楼层不匹配');
     }
     return JavbusForumParser.comments(
-      await client.get(pageUrl, referer: JavbusForumParser.threadUri(id)),
+      await client.get(
+        pageUrl,
+        referer: JavbusForumParser.threadUri(id),
+        cancelToken: cancelToken,
+      ),
       id,
       pid,
     );

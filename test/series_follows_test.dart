@@ -117,6 +117,7 @@ void main() {
     );
     expect(container.read(movieRangeProvider), MovieRange.all);
     expect(prefs.getString('library.movieRange'), 'all');
+    expect(prefs.containsKey('library.bus.movieRange'), isFalse);
     expect(
       container.read(makerFollowsProvider).requireValue.selected,
       series.id,

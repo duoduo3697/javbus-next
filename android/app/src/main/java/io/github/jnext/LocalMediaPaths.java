@@ -13,6 +13,27 @@ public final class LocalMediaPaths {
     );
     private final File storage;
 
+    /** Some document providers omit the extension. Only infer it for known image types. */
+    public static String documentName(String name, String mime) {
+        if (name == null || name.isEmpty()) return null;
+        int dot = name.lastIndexOf('.');
+        if (dot >= 0) {
+            String extension = name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            return MEDIA_EXTENSIONS.contains(extension) ? name : null;
+        }
+        if (mime == null) return null;
+        switch (mime.toLowerCase(java.util.Locale.ROOT)) {
+            case "image/jpeg": return name + ".jpg";
+            case "image/png": return name + ".png";
+            case "image/webp": return name + ".webp";
+            case "image/bmp": return name + ".bmp";
+            case "image/gif": return name + ".gif";
+            case "image/heic": return name + ".heic";
+            case "image/heif": return name + ".heif";
+            default: return null;
+        }
+    }
+
     public LocalMediaPaths(String storage) throws IOException {
         this.storage = new File(storage).getCanonicalFile();
     }

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/data/catalog.dart';
@@ -57,7 +58,17 @@ abstract interface class ForumClock {
 
 abstract interface class ForumReadRepository {
   Future<ContentPage> fetch(FeedQuery query, int page, {Uri? pageUrl});
-  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid});
-  Future<ForumCommentPage> comments(String id, String pid, Uri pageUrl);
+  Future<ForumThreadPage> thread(
+    String id, {
+    Uri? pageUrl,
+    String? pid,
+    CancelToken? cancelToken,
+  });
+  Future<ForumCommentPage> comments(
+    String id,
+    String pid,
+    Uri pageUrl, {
+    CancelToken? cancelToken,
+  });
   CatalogItem? find(String id);
 }

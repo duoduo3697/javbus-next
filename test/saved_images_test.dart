@@ -129,7 +129,7 @@ void main() {
           localStoreProvider.overrideWithValue(store),
           savedImagesRepositoryProvider.overrideWithValue(repo),
           forumMediaLoaderProvider.overrideWithValue(
-            (_, _) async => animatedGif(),
+            (_, _, _) async => animatedGif(),
           ),
         ],
       );
@@ -309,7 +309,7 @@ void main() {
           localStoreProvider.overrideWithValue(store),
           platformActionsProvider.overrideWithValue(platform),
           forumMediaLoaderProvider.overrideWithValue(
-            (_, _) async => animatedGif(),
+            (_, _, _) async => animatedGif(),
           ),
         ],
         child: MaterialApp(

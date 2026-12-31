@@ -10,7 +10,6 @@ import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/scroll_to_top.dart';
 import '../../shared/widgets/content_tag.dart';
 import '../javdb/supplement_state.dart';
-import '../javdb/browse_page.dart';
 import '../javdb/supplement_catalog.dart';
 import 'movie_search_controller.dart';
 import 'movie_search_results.dart';
@@ -39,6 +38,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
   SearchTab current = SearchTab.overview;
   SearchSession? session;
   late SearchFilter filter;
+  late bool usingMergedSearch;
   bool link = false;
   final visited = <SearchTab>{};
   var positions = PageStorageBucket();
@@ -60,23 +60,30 @@ class _SearchPageState extends ConsumerState<SearchPage>
   @override
   void initState() {
     super.initState();
-    final fc2 =
-        widget.fc2Only ||
-        (widget.initialMovieSource == MovieSource.fc2 && merged);
-    filter = (
-      type: fc2 ? MovieSearchType.fc2 : MovieSearchType.all,
-      range: fc2
-          ? ref.read(browseFilterProvider(3)).flags.contains('m')
-                ? MovieRange.magnet
-                : MovieRange.all
-          : ref.read(movieRangeProvider),
-    );
+    usingMergedSearch = merged;
+    filter = initialFilter(usingMergedSearch);
     final query = widget.initialQuery?.trim();
     if (query != null && query.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) submit(query, fromLink: true);
       });
     }
+  }
+
+  SearchFilter initialFilter(bool multi) {
+    final fc2 =
+        widget.fc2Only ||
+        (widget.initialMovieSource == MovieSource.fc2 && multi);
+    return (
+      type: fc2 ? MovieSearchType.fc2 : MovieSearchType.all,
+      range: ref.read(
+        fc2
+            ? fc2MovieRangeProvider
+            : multi
+            ? dbMovieRangeProvider
+            : movieRangeProvider,
+      ),
+    );
   }
 
   void select(SearchTab tab) {
@@ -136,6 +143,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
       context,
       displayFilter,
       showType: showType,
+      defaultRange: merged ? MovieRange.all : MovieRange.busDefault,
       group: group,
     );
     if (!mounted ||
@@ -215,6 +223,11 @@ class _SearchPageState extends ConsumerState<SearchPage>
         body: const Center(child: StatusView(message: '当前内容暂不可用')),
       );
     }
+    if (usingMergedSearch != multi) {
+      usingMergedSearch = multi;
+      filter = initialFilter(multi);
+    }
+    final defaultRange = multi ? MovieRange.all : MovieRange.busDefault;
     final range = multi || !movieVisible
         ? filter.range
         : ref.watch(movieRangeProvider);
@@ -295,6 +308,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
                           if (current == SearchTab.movies)
                             SearchFilterButton(
                               filter: displayFilter,
+                              defaultRange: defaultRange,
                               open: edit,
                             ),
                         ],
@@ -302,8 +316,9 @@ class _SearchPageState extends ConsumerState<SearchPage>
                     if (!compact && current == SearchTab.movies)
                       SearchFilterSummary(
                         filter: displayFilter,
+                        defaultRange: defaultRange,
                         edit: edit,
-                        reset: () => apply(defaultSearchFilter),
+                        reset: () => apply(defaultSearchFilter(defaultRange)),
                       ),
                     Expanded(
                       child: PageStorage(
@@ -341,33 +356,84 @@ class _SearchPageState extends ConsumerState<SearchPage>
   };
 }
 
-class _History extends ConsumerWidget {
+class _History extends ConsumerStatefulWidget {
   const _History({required this.fc2Only, required this.onSubmit});
   final bool fc2Only;
   final ValueChanged<String> onSubmit;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final provider = fc2Only ? fc2HistoryProvider : historyProvider;
+  ConsumerState<_History> createState() => _HistoryState();
+}
+
+class _HistoryState extends ConsumerState<_History> {
+  static const limit = 8;
+  bool expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = widget.fc2Only ? fc2HistoryProvider : historyProvider;
     final entries = ref.watch(provider);
+    final compact =
+        MediaQuery.sizeOf(context).width <
+        340 * MediaQuery.textScalerOf(context).scale(13) / 13;
+    final moreLabel = compact ? '展开全部' : '展开全部 ${entries.length} 条';
     return ScrollToTop(
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
         children: [
           Row(
             children: [
-              const Expanded(
-                child: Text(
-                  '最近搜索',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              Expanded(
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  children: [
+                    const Text(
+                      '最近搜索',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (entries.length > limit)
+                      Semantics(
+                        expanded: expanded,
+                        child: TextButton.icon(
+                          key: const ValueKey('history-toggle'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: context.theme.colors.primary,
+                            minimumSize: const Size(48, 48),
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            visualDensity: VisualDensity.standard,
+                          ),
+                          onPressed: () => setState(() => expanded = !expanded),
+                          iconAlignment: IconAlignment.end,
+                          icon: Icon(
+                            expanded
+                                ? FLucideIcons.chevronUp
+                                : FLucideIcons.chevronDown,
+                            size: 16,
+                          ),
+                          label: Text(
+                            expanded ? '收起' : moreLabel,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (entries.isNotEmpty)
                 IconButton(
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(48),
+                    visualDensity: VisualDensity.standard,
+                  ),
                   tooltip: '清空搜索历史',
                   icon: const Icon(FLucideIcons.trash2, size: 20),
                   onPressed: () async {
                     try {
                       await ref.read(provider.notifier).clear();
+                      if (mounted && expanded) setState(() => expanded = false);
                     } catch (_) {
                       if (context.mounted) {
                         showAppFeedback(context, '历史清空失败，请重试');
@@ -382,8 +448,8 @@ class _History extends ConsumerWidget {
           Wrap(
             spacing: 8,
             children: [
-              for (final term in entries)
-                ContentTag(label: term, onPressed: () => onSubmit(term)),
+              for (final term in expanded ? entries : entries.take(limit))
+                ContentTag(label: term, onPressed: () => widget.onSubmit(term)),
             ],
           ),
         ],

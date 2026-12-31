@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:jnext/main.dart' as entry;
+import 'package:jnext/shared/widgets/launch_mark.dart';
 import 'package:jnext/features/activation/zip_activation_app.dart';
 import 'package:jnext/features/activation/activation_code.dart';
 
@@ -19,6 +20,16 @@ class NetworkProbe extends HttpOverrides {
     requests++;
     return super.createHttpClient(context);
   }
+}
+
+Future<NetworkProbe> prepareStartup(WidgetTester tester) async {
+  // runApp's warm-up frame can otherwise reuse the previous test's timestamp.
+  await tester.pumpWidget(const SizedBox.shrink());
+  final previous = HttpOverrides.current;
+  final network = NetworkProbe();
+  HttpOverrides.global = network;
+  addTearDown(() => HttpOverrides.global = previous);
+  return network;
 }
 
 Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
@@ -41,7 +52,7 @@ void main() {
   late Directory root;
   late SharedPreferences prefs;
   late Completer<void> activated;
-  int exports = 0, folders = 0;
+  int exports = 0, folders = 0, launchSignals = 0;
   bool cancelFolder = false, failExport = false, cancelPick = false;
   final activationCode = Platform.environment['JNEXT_ACTIVATION_TEST_CODE'];
   void source({bool encrypted = true}) {
@@ -62,6 +73,7 @@ void main() {
     });
     prefs = await SharedPreferences.getInstance();
     activated = Completer<void>();
+    launchSignals = 0;
     exports = 0;
     folders = 0;
     cancelFolder = false;
@@ -90,6 +102,9 @@ void main() {
                 'real file content',
               );
               return 'files';
+            case 'launchReady':
+              launchSignals++;
+              return null;
             case 'syncTheme':
               return null;
             case 'systemInfo':
@@ -129,13 +144,10 @@ void main() {
     'production entry gates routes with no session I/O or HTTP clients',
     (tester) async {
       var secureCalls = 0;
-      final previous = HttpOverrides.current;
-      final network = NetworkProbe();
-      HttpOverrides.global = network;
+      final network = await prepareStartup(tester);
       HttpClient().close(force: true);
       expect(network.requests, 1);
       network.requests = 0;
-      addTearDown(() => HttpOverrides.global = previous);
       const secure = MethodChannel(
         'plugins.it_nomads.com/flutter_secure_storage',
       );
@@ -160,31 +172,81 @@ void main() {
     },
   );
   testWidgets(
-    'persisted activation skips the gate on the next production start',
+    'persisted activation skips the gate and overlaps independent session reads without waiting for the supplement',
     (tester) async {
-      final previous = HttpOverrides.current;
-      final network = NetworkProbe();
-      HttpOverrides.global = network;
-      addTearDown(() => HttpOverrides.global = previous);
+      final network = await prepareStartup(tester);
       await prefs.setBool(zipActivationKey, true);
       const secure = MethodChannel(
         'plugins.it_nomads.com/flutter_secure_storage',
       );
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(secure, (_) async => null);
-      addTearDown(
-        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(secure, null),
+      final mainRead = Completer<String?>(),
+          supplementRead = Completer<String?>();
+      final reads = <String>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(secure, (call) async {
+        final key = (call.arguments as Map)['key'] as String;
+        reads.add(key);
+        return key == 'javbus.session.v1'
+            ? mainRead.future
+            : supplementRead.future;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(secure, null));
+
+      final startup = entry.startJNext(initialLocation: '/me/about');
+      await tester.pump();
+      final startedTogether = [...reads];
+      expect(find.byType(MaterialApp), findsNothing);
+      expect(launchSignals, 0);
+      expect(network.requests, 0);
+      expect(find.byType(GuestApp), findsNothing);
+      mainRead.complete(null);
+      await tester.pump();
+      expect(find.byType(GuestApp), findsOneWidget);
+      expect(find.byType(LaunchMark), findsNothing);
+      expect(launchSignals, 1);
+      supplementRead.complete(null);
+      await startup;
+      // The guest catalog can keep animating independently of launch.
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(launchSignals, 1);
+      expect(
+        startedTogether,
+        unorderedEquals(['javbus.session.v1', 'javdb.session.v1']),
       );
-      await tester.runAsync(
-        () => entry.startJNext(initialLocation: '/me/about'),
-      );
-      await tester.pumpAndSettle();
+      expect(reads, startedTogether);
       expect(find.bySemanticsLabel('选择 ZIP 文件'), findsNothing);
       expect(find.byType(GuestApp), findsOneWidget);
       expect(find.text('片源库'), findsNothing);
       expect(network.requests, 0);
       expect(prefs.getString('history'), 'preserved');
+    },
+  );
+  testWidgets(
+    'a main storage failure opens the guest catalog without a login check',
+    (tester) async {
+      final network = await prepareStartup(tester);
+      await prefs.setBool(zipActivationKey, true);
+      const secure = MethodChannel(
+        'plugins.it_nomads.com/flutter_secure_storage',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(secure, (call) async {
+        if ((call.arguments as Map)['key'] == 'javbus.session.v1') {
+          throw PlatformException(code: 'unavailable');
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(secure, null));
+      await entry.startJNext();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(launchSignals, 1);
+      expect(find.byType(GuestApp), findsOneWidget);
+      expect(find.byType(LaunchMark), findsNothing);
+      expect(network.requests, 0);
+      expect(tester.takeException(), isNull);
     },
   );
   testWidgets('cancelled file selection stays idle', (tester) async {

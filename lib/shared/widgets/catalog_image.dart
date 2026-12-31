@@ -15,6 +15,7 @@ class CatalogImage extends ConsumerStatefulWidget {
     required this.url,
     required this.referer,
     this.fallbackUrl,
+    this.priority = false,
     this.aspectRatio = .8,
     this.fit = BoxFit.cover,
     this.maxDecodeWidth = 1280,
@@ -24,6 +25,7 @@ class CatalogImage extends ConsumerStatefulWidget {
   });
   final String url, referer;
   final String? fallbackUrl;
+  final bool priority;
   final double? aspectRatio;
   final BoxFit fit;
   final int maxDecodeWidth;
@@ -39,11 +41,17 @@ class _CatalogImageState extends ConsumerState<CatalogImage> {
   int revision = 0;
   @override
   Widget build(BuildContext context) {
+    if (widget.priority) {
+      final uri = Uri.tryParse(widget.url);
+      if (uri != null) ref.watch(catalogImagePriorityProvider(uri));
+    }
     final source = catalogImageProvider((
       url: widget.url,
       referer: widget.referer,
     ));
     final scope = ref.watch(imageRetentionProvider);
+    final load = ref.watch(catalogImageReaderProvider(widget.url));
+    final referer = widget.referer;
     Future<void> retryImage(ImageProvider? decoded) async {
       await ref.read(diskCacheProvider)?.remove(publicImageKey(widget.url));
       await decoded?.evict();
@@ -85,6 +93,7 @@ class _CatalogImageState extends ConsumerState<CatalogImage> {
                 CatalogImage(
                   url: widget.fallbackUrl!,
                   referer: widget.referer,
+                  priority: widget.priority,
                   aspectRatio: null,
                   fit: widget.fit,
                   maxDecodeWidth: widget.maxDecodeWidth,
@@ -124,7 +133,7 @@ class _CatalogImageState extends ConsumerState<CatalogImage> {
           CachedBytesImage(
             identity: (publicImageKey(widget.url), revision),
             scope: scope,
-            load: () => ref.read(source.future),
+            load: () => load(referer),
           ),
           imageDecodeWidth(
             constraints.maxWidth,

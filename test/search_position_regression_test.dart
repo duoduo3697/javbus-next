@@ -45,6 +45,7 @@ void main() {
                     ItemGrid(
                       items: rows,
                       preserveVisibleItem: true,
+                      resizeAnchor: const MovieGridAnchor(),
                       onOpen: (_) {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(

@@ -77,6 +77,11 @@ class MovieSearchController extends ChangeNotifier {
   final String keyword;
   late final List<FeedController> feeds;
   final _matches = <String, MovieSearchMatch>{};
+  List<List<CatalogItem>> _mergedFeeds = const [];
+  List<MovieSearchMatch> _ordered = const [];
+  List<CatalogItem> _items = const [];
+  List<MovieSearchMatch> get matches => _ordered;
+  List<CatalogItem> get items => _items;
   bool _disposed = false, _scheduled = false, _refreshing = false;
   bool get loading => feeds.any((f) => f.loading);
   bool get hasErrors => feeds.any((f) => f.error != null);
@@ -95,18 +100,6 @@ class MovieSearchController extends ChangeNotifier {
   Future<void> pullRefresh() => hasErrors ? retry() : refresh();
   String _key(CatalogItem item) => movieSearchIdentity(item);
 
-  List<MovieSearchMatch> get matches {
-    final exact = normalizeMovieCode(keyword);
-    return [
-      ..._matches.values.where(
-        (r) => normalizeMovieCode(r.display.movieCode ?? '') == exact,
-      ),
-      ..._matches.values.where(
-        (r) => normalizeMovieCode(r.display.movieCode ?? '') != exact,
-      ),
-    ];
-  }
-
   CatalogItem preferred(CatalogItem item) =>
       _matches[_key(item)]?.preferred ?? item;
   List<CatalogItem> recordsFor(CatalogItem item) =>
@@ -122,7 +115,13 @@ class MovieSearchController extends ChangeNotifier {
     });
   }
 
-  void _merge() {
+  void _merge({bool reset = false}) {
+    // FeedController replaces its list for a snapshot, page or access denial.
+    // Loading/error notifications alone leave both the rows and aliases intact.
+    final sources = [for (final feed in feeds) feed.items];
+    if (!reset && listEquals(_mergedFeeds, sources)) return;
+    _mergedFeeds = sources;
+    if (reset) _matches.clear();
     final incoming = <String, List<CatalogItem>>{};
     // Interleave available source ranks; late batches append without reshuffling.
     var index = 0;
@@ -149,6 +148,15 @@ class MovieSearchController extends ChangeNotifier {
         entry.value,
       );
     }
+    final exact = normalizeMovieCode(keyword);
+    final first = <MovieSearchMatch>[], rest = <MovieSearchMatch>[];
+    for (final match in _matches.values) {
+      final code = normalizeMovieCode(match.display.movieCode ?? '');
+      (code == exact ? first : rest).add(match);
+    }
+    _ordered = List.unmodifiable(first..addAll(rest));
+    final displayed = [for (final match in _ordered) match.display];
+    if (!listEquals(displayed, _items)) _items = List.unmodifiable(displayed);
   }
 
   Future<void> start() => Future.wait(feeds.map((f) => f.restore()));
@@ -168,8 +176,7 @@ class MovieSearchController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         _refreshing = false;
-        _matches.clear();
-        _merge();
+        _merge(reset: true);
         notifyListeners();
       }
     }

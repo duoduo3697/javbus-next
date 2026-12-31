@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'saved_images_repository.dart';
 import 'forum_image_status.dart';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../../shared/data/disk_cache.dart';
+import '../../shared/data/image_download_queue.dart';
 import '../../shared/data/platform_actions.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/app_menu.dart';
@@ -24,30 +26,73 @@ import '../auth/auth_repository.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart';
 
-typedef ForumMediaLoader = Future<Uint8List> Function(Uri uri, Uri referer);
+typedef ForumMediaLoader = Future<Uint8List> Function(
+  Uri uri,
+  Uri referer,
+  CancelToken cancelToken,
+);
+final _forumDownloadsProvider = Provider((ref) {
+  final downloads = ImageDownloadQueue<String>(regularLimit: 6);
+  ref.onDispose(downloads.close);
+  return downloads;
+});
+
+// The viewer, retry and save can all promote the same account-scoped read.
+// Release priority when the last of these listeners leaves.
+final forumImagePriorityProvider = Provider.autoDispose.family<void, String>((
+  ref,
+  key,
+) {
+  final downloads = ref.watch(_forumDownloadsProvider);
+  ref.onDispose(downloads.prioritize(key));
+});
+
 final forumMediaLoaderProvider = Provider<ForumMediaLoader>((ref) {
   final auth = ref.watch(authRepositoryProvider);
   final cache = ref.watch(diskCacheProvider);
   final saved = ref.read(savedImagesRepositoryProvider);
-  return (uri, referer) async {
+  final downloads = ref.watch(_forumDownloadsProvider);
+  return (uri, referer, cancelToken) async {
     if (auth == null) throw const CatalogFailure('图片会话不可用');
-    if (cache == null) return auth.client.media(uri, referer: referer);
-    await auth.requireForumSession();
     final ticket = auth.revision;
+    await auth.requireForumSession();
+    if (cancelToken.cancelError case final error?) throw error;
+    auth.check(ticket);
     final owner = auth.user!.owner;
     final key = privateImageKey(owner, uri.toString());
-    final forceNetwork = cache.consumeReload(key);
-    final bytes = await cache.load(key, () async {
-      final local = forceNetwork
-          ? null
-          : await saved.bytesForUrl(owner, uri.toString());
-      auth.check(ticket);
-      return local ?? await auth.client.media(uri, referer: referer);
-    }, waitForDisk: false);
+    Future<Uint8List> download(CancelToken transport) => downloads.run(
+      key,
+      transport,
+      () {
+        // A queued request may outlive the session that enqueued it.
+        auth.check(ticket);
+        return auth.client.media(uri, referer: referer, cancelToken: transport);
+      },
+    );
+    final bytes = cache == null
+        ? await download(cancelToken)
+        : await cache.load(
+            key,
+            (transport) async {
+              if (!cache.consumeReload(key)) {
+                final local = await saved.bytesForUrl(owner, uri.toString());
+                auth.check(ticket);
+                if (local != null) return local;
+              }
+              return download(transport);
+            },
+            waitForDisk: false,
+            cancelToken: cancelToken,
+          );
     auth.check(ticket);
     return bytes;
   };
 });
+
+// Signatures fit a 240 × 144 box, even when the source is a very tall GIF.
+ResizeImage _signatureImage(Uint8List bytes) =>
+    boundedImage(MemoryImage(bytes), 640, maxHeight: 640);
+
 final forumImageProvider = FutureProvider.autoDispose
     .family<Uint8List, ({String url, String referer, String owner})>((
       ref,
@@ -62,11 +107,22 @@ final forumImageProvider = FutureProvider.autoDispose
       final owner =
           ref.watch(profileProvider.select((p) => p.asData?.value.owner)) ??
           (await ref.read(profileProvider.future)).owner;
-      if (owner != key.owner) throw const CatalogFailure('账号状态已变化');
-      final data = await ref.read(forumMediaLoaderProvider)(
-        Uri.parse(key.url),
-        Uri.parse(key.referer),
-      );
+      if (!ref.mounted || owner != key.owner) {
+        throw const CatalogFailure('账号状态已变化');
+      }
+      // Allow same-frame recycling. Only disposal ends this reader's interest.
+      final token = CancelToken();
+      final unregister = ref.onDispose(token.cancel);
+      final Uint8List data;
+      try {
+        data = await ref.read(forumMediaLoaderProvider)(
+          Uri.parse(key.url),
+          Uri.parse(key.referer),
+          token,
+        );
+      } finally {
+        if (ref.mounted) unregister();
+      }
       if (!ref.mounted ||
           ref.read(profileProvider).asData?.value.owner != owner) {
         throw const CatalogFailure('账号状态已变化');
@@ -98,6 +154,7 @@ final forumImageProvider = FutureProvider.autoDispose
         unawaited(
           boundedImage(MemoryImage(data), 1920, maxHeight: null).evict(),
         );
+        unawaited(_signatureImage(data).evict());
         for (final width in imageDecodeWidths) {
           unawaited(boundedImage(MemoryImage(data), width).evict());
         }
@@ -268,6 +325,9 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
             );
     }
     final owner = ref.watch(profileProvider).asData?.value.owner ?? 'loading';
+    if (full || checking) {
+      ref.watch(forumImagePriorityProvider(privateImageKey(owner, image.url)));
+    }
     final provider = forumImageProvider((
       url: image.url,
       referer: referer,
@@ -385,7 +445,7 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
             ),
             error: (_, _) => unavailable(),
             data: (bytes) => Image(
-              image: boundedImage(MemoryImage(bytes), 640),
+              image: _signatureImage(bytes),
               width: 240,
               height: 144,
               fit: BoxFit.contain,
@@ -474,7 +534,7 @@ class _ForumImageViewState extends ConsumerState<ForumImageView> {
                     full
                         ? 1920
                         : imageDecodeWidth(
-                            bounds.maxWidth,
+                            w ?? bounds.maxWidth,
                             MediaQuery.devicePixelRatioOf(context),
                           ),
                     maxHeight: full ? null : 1920,
@@ -572,15 +632,30 @@ class _ForumImageGalleryState extends ConsumerState<ForumImageGallery> {
 
   Future<Uint8List> _bytes([ForumImage? selected]) async {
     final image = selected ?? widget.images[index];
-    final bytes = image.localPath != null
-        ? await File(image.localPath!).readAsBytes()
-        : await ref.read(
-            forumImageProvider((
-              url: image.url,
-              referer: widget.referer,
-              owner: widget.owner,
-            )).future,
-          );
+    final Uint8List bytes;
+    if (image.localPath != null) {
+      bytes = await File(image.localPath!).readAsBytes();
+    } else {
+      // A save needs its own listener even during a page transition.
+      final priority = ref.listenManual(
+        forumImagePriorityProvider(privateImageKey(widget.owner, image.url)),
+        (_, _) {},
+      );
+      final pending = ref.listenManual(
+        forumImageProvider((
+          url: image.url,
+          referer: widget.referer,
+          owner: widget.owner,
+        )).future,
+        (_, _) {},
+      );
+      try {
+        bytes = await pending.read();
+      } finally {
+        pending.close();
+        priority.close();
+      }
+    }
     if (isRemovedForumImage(image.url, bytes)) throw const RemovedForumImage();
     return bytes;
   }

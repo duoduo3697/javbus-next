@@ -18,7 +18,7 @@ class BrowseFilters extends Notifier<BrowseFilter> {
   BrowseFilter build() {
     if (!const [0, 3].contains(zone)) throw ArgumentError.value(zone);
     final range = ref.watch(
-      zone == 3 ? fc2MovieRangeProvider : movieRangeProvider,
+      zone == 3 ? fc2MovieRangeProvider : dbMovieRangeProvider,
     );
     final prefs = ref.read(preferencesProvider);
     try {
@@ -49,7 +49,7 @@ class BrowseFilters extends Notifier<BrowseFilter> {
         .read(
           zone == 3
               ? fc2MovieRangeProvider.notifier
-              : movieRangeProvider.notifier,
+              : dbMovieRangeProvider.notifier,
         )
         .select(
           validated.flags.contains('m') ? MovieRange.magnet : MovieRange.all,

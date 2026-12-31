@@ -106,7 +106,8 @@ void main() {
         await tester.tap(find.text('应用'));
         await tester.pumpAndSettle();
         expect(container.read(fc2MovieRangeProvider), MovieRange.magnet);
-        expect(container.read(movieRangeProvider), MovieRange.all);
+        expect(container.read(movieRangeProvider), MovieRange.magnet);
+        expect(container.read(dbMovieRangeProvider), MovieRange.all);
         await tester.tap(find.text('重置'));
         await tester.pumpAndSettle();
         expect(container.read(fc2MovieRangeProvider), MovieRange.all);
@@ -214,17 +215,17 @@ void main() {
     await tester.tap(find.byTooltip('筛选影片'));
     await tester.pumpAndSettle();
     expect(find.byType(FilterPanel), findsOneWidget);
-    await tester.tap(find.text('已有磁力'));
+    await tester.tap(find.text('全部影片'));
     await tester.tap(find.byTooltip('关闭筛选'));
     await tester.pumpAndSettle();
-    expect(container.read(movieRangeProvider), MovieRange.all);
+    expect(container.read(movieRangeProvider), MovieRange.magnet);
     await tester.tap(find.byTooltip('筛选影片'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('已有磁力'));
+    await tester.tap(find.text('全部影片'));
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
-    expect(container.read(movieRangeProvider), MovieRange.magnet);
-    expect(find.text('已有磁力'), findsOneWidget);
+    expect(container.read(movieRangeProvider), MovieRange.all);
+    expect(find.text('全部影片'), findsOneWidget);
     expect(find.byType(MovieRangeSelect), findsNothing);
     await tester.tap(find.byTooltip('筛选影片'));
     await tester.pumpAndSettle();
@@ -233,10 +234,10 @@ void main() {
     );
     await tester.tap(find.byTooltip('关闭筛选'));
     await tester.pumpAndSettle();
-    expect(container.read(movieRangeProvider), MovieRange.magnet);
+    expect(container.read(movieRangeProvider), MovieRange.all);
     await tester.tap(find.text('重置'));
     await tester.pumpAndSettle();
-    expect(container.read(movieRangeProvider), MovieRange.all);
+    expect(container.read(movieRangeProvider), MovieRange.magnet);
     expect(tester.getSize(summary).height, 0);
   });
 

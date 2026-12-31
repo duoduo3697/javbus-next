@@ -61,7 +61,7 @@ Future<void> launch(
         localStoreProvider.overrideWithValue(repo.store),
         catalogProvider.overrideWithValue(repo),
         catalogMediaLoaderProvider.overrideWithValue(
-          (_, _) async => throw const CatalogFailure('测试图片不可用'),
+          (_, _, _) async => throw const CatalogFailure('测试图片不可用'),
         ),
       ],
       child: const JNextApp(),
@@ -109,6 +109,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(transport.calls.any((r) => r.uri.path == '/star/alpha/7'), isTrue);
+      for (final path in ['/star/alpha', '/star/alpha/7']) {
+        expect(
+          transport.calls
+              .singleWhere((r) => r.uri.path == path)
+              .headers['cookie'],
+          contains('existmag=mag'),
+        );
+      }
       expect(find.text('新作品'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();

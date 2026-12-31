@@ -7,6 +7,8 @@ import 'package:jnext/features/backup/backup_models.dart';
 import 'package:jnext/features/backup/backup_repository.dart';
 import 'package:jnext/features/forum/saved_images_repository.dart';
 import 'package:jnext/features/local_media/local_media_repository.dart';
+import 'package:jnext/shared/data/cache_snapshots.dart';
+import 'package:jnext/shared/data/catalog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backup_data_test.dart' show pixel;
@@ -333,12 +335,20 @@ void main() {
     );
   });
   test('metadata-only video keeps pending progress across devices and can be linked later', () async {
+    const movie = CatalogItem(
+      id: 'javbus:movie:demo',
+      kind: ContentKind.movie,
+      title: '示例',
+      subtitle: '',
+      body: '',
+    );
     const old = LocalVideo(
       directory: 'old',
       file: 'a',
       name: 'demo.mp4',
       parent: '测试',
       bytes: 10,
+      bindings: {a: 'javbus:movie:demo'},
     );
     const next = LocalVideo(
       directory: 'new',
@@ -353,7 +363,9 @@ void main() {
           {'token': video.directory, 'name': '测试'},
         ],
         'videos': [video.toJson()],
-        'matches': {},
+        'matches': {
+          if (video == old) a: {movie.id: CacheSnapshots.item(movie)},
+        },
         'filmGroups': {},
       });
     }
@@ -366,6 +378,10 @@ void main() {
     final report = await repository.restore(bundle, {'media_library'});
     expect(report['unlinked'], 1);
     final pending = (await repository.pendingMedia()).values.single;
+    final match = pending.modules['local_media']!.singleWhere(
+      (r) => r.kind == 'match',
+    );
+    expect((match.owner, match.id), (a, movie.id));
     register(next);
     platform.sources[next.id] = (await File(
       '${root.path}/test.mp4',
@@ -374,6 +390,8 @@ void main() {
     expect(links.matched.length, 1);
     await repository.linkPending(pending, links);
     expect(store.values['local-media/progress/${next.id}'], '6300');
+    final index = jsonDecode(store.values['local-media/index-v1']!);
+    expect(index['matches'][a][movie.id], CacheSnapshots.item(movie));
     expect(await repository.pendingMedia(), isEmpty);
   });
   test(

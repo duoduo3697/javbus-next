@@ -9,6 +9,19 @@ import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
 import 'package:jnext/shared/widgets/movie_cards.dart';
 
+class _MeasuredCard extends MovieCardContent {
+  _MeasuredCard(String name, {super.tags, super.history, super.code})
+    : super(title: name, hasAction: true);
+
+  int measurements = 0;
+
+  @override
+  double textWidth(double cell) {
+    measurements++;
+    return super.textWidth(cell);
+  }
+}
+
 void main() {
   Future<ProviderContainer> mount(
     WidgetTester tester,
@@ -78,6 +91,179 @@ void main() {
       (tester.widget<SliverGrid>(find.byType(SliverGrid)).gridDelegate
               as SliverGridDelegateWithFixedCrossAxisCount)
           .crossAxisCount;
+
+  testWidgets('scroll keeps the delegate and refresh binds the new item', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    CatalogItem? opened;
+    Future<void> render(
+      String subtitle, {
+      bool tags = false,
+      double scale = 1,
+    }) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            builder: (context, child) =>
+                FTheme(data: AppTheme.light, child: child!),
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: const Size(412, 892),
+                textScaler: TextScaler.linear(scale),
+              ),
+              child: Scaffold(
+                body: CustomScrollView(
+                  controller: scroll,
+                  slivers: [
+                    ItemGrid(
+                      items: [
+                        for (var i = 0; i < 51; i++)
+                          CatalogItem(
+                            id: 'movie-$i',
+                            kind: ContentKind.movie,
+                            title: '影片 $i',
+                            subtitle: subtitle,
+                            body: '',
+                            resourceTags: tags ? ['高清', '字幕'] : [],
+                          ),
+                      ],
+                      onOpen: (item) => opened = item,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    SliverGrid grid() => tester.widget(find.byType(SliverGrid));
+    await render('old');
+    final initial = grid();
+    for (var i = 1; i <= 10; i++) {
+      scroll.jumpTo(i * 3);
+      await tester.pump();
+    }
+    expect(grid(), same(initial));
+    await render('new');
+    expect(grid().gridDelegate.shouldRelayout(initial.gridDelegate), isFalse);
+    await tester.tap(find.byType(ItemCard).first);
+    expect(opened?.subtitle, 'new');
+    await render('new', tags: true);
+    expect(grid().gridDelegate.shouldRelayout(initial.gridDelegate), isTrue);
+    expect(find.text('高清'), findsWidgets);
+    final tagged = grid();
+    await render('new', tags: true, scale: 1.4);
+    expect(grid().gridDelegate.shouldRelayout(tagged.gridDelegate), isTrue);
+  });
+
+  testWidgets('history reuses heights by ID and regroups changed rows', (
+    tester,
+  ) async {
+    await mount(tester, const Size(390, 844));
+    final context = tester.element(find.byType(ItemGrid));
+    var ids = ['a', 'b', 'c', 'd', 'e'];
+    final cards = {
+      for (final id in ids)
+        id: _MeasuredCard(id, tags: id == 'c' ? ['高清', '字幕'] : []),
+    };
+    MovieGridMetrics? previous;
+    void check(double width, List<String> expected) {
+      final contents = [for (final id in ids) cards[id]!];
+      for (final card in contents) {
+        card.measurements = 0;
+      }
+      final next = MovieGridMetrics(
+        context,
+        width,
+        MovieCardSize.medium,
+        contents: contents,
+        ids: ids,
+        previous: previous,
+      );
+      expect([
+        for (final id in ids)
+          if (cards[id]!.measurements > 0) id,
+      ], expected);
+      final full = MovieGridMetrics(
+        context,
+        width,
+        MovieCardSize.medium,
+        contents: contents,
+      );
+      expect(next.rowHeights, full.rowHeights);
+      expect(next.rowOffsets, full.rowOffsets);
+      previous = next;
+    }
+
+    check(390, ids);
+    ids = ['c', 'b', 'e', 'd'];
+    check(390, []);
+    cards['e'] = _MeasuredCard(
+      'e',
+      code: 'TEST-0123456789',
+      history: '浏览于 02-01 12:00',
+    );
+    check(390, ['e']);
+    cards['c'] = _MeasuredCard('c');
+    check(390, ['c']);
+    check(360, ids);
+  });
+
+  testWidgets(
+    'appending cards remeasures the incomplete row and changed suffix only',
+    (tester) async {
+      await mount(tester, const Size(390, 844));
+      final context = tester.element(find.byType(ItemGrid));
+      final cards = [
+        for (var i = 0; i < 7; i++)
+          MovieCardContent(title: '影片 $i', code: 'TEST-$i'),
+        const MovieCardContent(title: '长标题', tags: ['高清', '字幕', '其他资源标记']),
+      ];
+      MovieGridMetrics full(int n) => MovieGridMetrics(
+        context,
+        390,
+        MovieCardSize.medium,
+        contents: cards.take(n).toList(),
+      );
+      var previous = full(5);
+      expect(previous.columns, 2);
+      void check(int unchanged, List<int> expected) {
+        final measured = <int>[];
+        final next = MovieGridMetrics.indexed(
+          context,
+          390,
+          MovieCardSize.medium,
+          count: cards.length,
+          previous: previous,
+          unchanged: unchanged,
+          contentAt: (index) {
+            measured.add(index);
+            return cards[index];
+          },
+        );
+        final reference = full(cards.length);
+        expect(measured, expected);
+        expect(next.rowHeights, reference.rowHeights);
+        expect(next.rowOffsets, reference.rowOffsets);
+        previous = next;
+      }
+
+      check(5, [4, 5, 6, 7]);
+      cards[3] = const MovieCardContent(
+        title: '更新',
+        date: '2026-12-10',
+        tags: ['高清'],
+      );
+      check(3, [2, 3, 4, 5, 6, 7]);
+      cards.removeRange(4, 8);
+      check(4, []);
+    },
+  );
 
   testWidgets('all tablet regions use the same three card widths', (
     tester,

@@ -18,6 +18,7 @@ import 'javdb_test.dart' show jsonBody;
 import 'supplement_test.dart';
 import 'supplement_ui_test.dart' show mount, settle, OrdinaryCatalog;
 import 'support.dart';
+import 'support/detail_alignment.dart';
 
 Map<String, dynamic> actorData() => {
   'id': 'person',
@@ -207,6 +208,16 @@ void main() {
           tester.getSize(find.byKey(const ValueKey('actor-portrait'))),
           const Size(80, 80),
         );
+        final toggle = find.byKey(const ValueKey('actor-fields-toggle'));
+        if (size.width < 840 * 1.3) {
+          expect(find.text('Instagram'), findsNothing);
+          expect(toggle, findsOneWidget);
+          await tester.ensureVisible(toggle);
+          await tester.tap(toggle);
+          await settle(tester);
+        } else {
+          expect(toggle, findsNothing);
+        }
         for (final field in [
           '别名',
           '生日',
@@ -222,6 +233,21 @@ void main() {
           '作品总数',
         ]) {
           expect(find.text(field), findsOneWidget);
+        }
+        expectDetailBaseline(tester, '年龄', '26');
+        if (size.width < 840 * 1.3) {
+          expectDetailBaseline(tester, '作品总数', '123');
+          expectDetailBaseline(
+            tester,
+            'Instagram',
+            'fictional_long_public_handle_for_layout',
+          );
+          await tester.ensureVisible(toggle);
+          await tester.tap(toggle);
+          await settle(tester);
+          expect(find.text('作品总数'), findsNothing);
+          await tester.tap(toggle);
+          await settle(tester);
         }
         expect(find.text('165cm'), findsOneWidget);
         expect(find.byTooltip('收藏'), findsOneWidget);
@@ -245,6 +271,11 @@ void main() {
               .length,
           reads,
         );
+        if (size.width >= 840 * 1.3) {
+          expect(find.text('更多资料'), findsOneWidget);
+          await tester.tap(find.text('更多资料'));
+          await settle(tester);
+        }
         expect(find.text('Instagram'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },

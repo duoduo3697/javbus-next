@@ -8,25 +8,28 @@ import 'movie_search_controller.dart';
 import 'search_session.dart';
 
 extension SearchConditions on SearchFilter {
-  List<(String, String)> get conditions => [
+  List<(String, String)> conditions(MovieRange defaultRange) => [
     if (type != MovieSearchType.all) ('影片类型', movieSearchLabels[type]!),
-    if (range == MovieRange.magnet) ('资源范围', '已有磁力'),
+    if (range != defaultRange) ('资源范围', range.label),
   ];
 }
 
-const defaultSearchFilter = (type: MovieSearchType.all, range: MovieRange.all);
+SearchFilter defaultSearchFilter(MovieRange range) =>
+    (type: MovieSearchType.all, range: range);
 
 class SearchFilterButton extends StatelessWidget {
   const SearchFilterButton({
     super.key,
     required this.filter,
+    required this.defaultRange,
     required this.open,
   });
   final SearchFilter filter;
+  final MovieRange defaultRange;
   final VoidCallback open;
   @override
   Widget build(BuildContext context) {
-    final count = filter.conditions.length;
+    final count = filter.conditions(defaultRange).length;
     final colors = context.theme.colors;
     return IconButton(
       tooltip: '筛选影片',
@@ -49,16 +52,18 @@ class SearchFilterSummary extends StatelessWidget {
   const SearchFilterSummary({
     super.key,
     required this.filter,
+    required this.defaultRange,
     required this.edit,
     required this.reset,
   });
   final SearchFilter filter;
+  final MovieRange defaultRange;
   final ValueChanged<String> edit;
   final VoidCallback reset;
   @override
   Widget build(BuildContext context) => FilterSummary(
     conditions: [
-      for (final (group, label) in filter.conditions)
+      for (final (group, label) in filter.conditions(defaultRange))
         (label: label, onPressed: () => edit(group)),
     ],
     onReset: reset,
@@ -69,6 +74,7 @@ Future<SearchFilter?> editSearchFilter(
   BuildContext context,
   SearchFilter initial, {
   required bool showType,
+  required MovieRange defaultRange,
   String? group,
 }) {
   var draft = initial;
@@ -79,7 +85,7 @@ Future<SearchFilter?> editSearchFilter(
       builder: (context, update) => FilterPanel(
         title: showType ? '筛选' : '资源范围',
         initialGroup: group,
-        onReset: () => update(() => draft = defaultSearchFilter),
+        onReset: () => update(() => draft = defaultSearchFilter(defaultRange)),
         onApply: () => Navigator.pop(context, draft),
         groups: [
           if (showType)

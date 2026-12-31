@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -12,7 +13,7 @@ class ResourceLane {
   ResourceLane(this.site, List<String> queries) : queries = [...queries];
   final ResourceSite site;
   final List<String> queries;
-  final List<({ResourceCandidate item, ResourceMatch match})> pending = [];
+  final pending = Queue<({ResourceCandidate item, ResourceMatch match})>();
   final Set<String> fingerprints = {};
   final Set<String> resolved = {};
   final List<({ResourceCandidate item, ResourceMatch match})> failedDetails =
@@ -54,22 +55,18 @@ class ResourceSearchController extends ChangeNotifier {
   final CancelToken _cancel = CancelToken();
   final Map<String, AggregatedResource> _results = {};
   bool _disposed = false, _started = false;
-  List<AggregatedResource> get visibleResults => results
-      .where((r) => r.match != ResourceMatch.title || query.code == null)
-      .toList();
+  List<AggregatedResource>? _ordered;
+  // Title-only hits for a known code are excluded before detail resolution.
+  List<AggregatedResource> get visibleResults => results;
   bool get busy => lanes.any((l) => l.busy);
   bool get hasMore => lanes.any((l) => l.hasMore && l.error == null);
   bool get hasFailures => lanes.any((l) => l.error != null);
-  List<AggregatedResource> get results {
-    final result = _results.values.toList();
-    // Stable insertion order within relevance tiers; late arrivals don't reshuffle a tier.
-    final order = {for (final (i, r) in result.indexed) r: i};
-    result.sort((a, b) {
-      final match = a.match.index.compareTo(b.match.index);
-      return match != 0 ? match : order[a]!.compareTo(order[b]!);
-    });
-    return result;
-  }
+  // The map keeps first-seen order even when a later source promotes a hit.
+  List<AggregatedResource> get results => _ordered ??= List.unmodifiable([
+    for (final tier in ResourceMatch.values)
+      for (final result in _results.values)
+        if (result.match == tier) result,
+  ]);
 
   void _emit() {
     if (!_disposed) notifyListeners();
@@ -84,7 +81,7 @@ class ResourceSearchController extends ChangeNotifier {
         if (_disposed || lane.error != null || query.expandedQueries.isEmpty) {
           return;
         }
-        final found = visibleResults.any((r) => r.sources.contains(lane.site));
+        final found = lane.resolved.isNotEmpty;
         if (found) return;
         // One automatic title fallback; no automatic crawl of result pages.
         lane.queryIndex = lane.queries.length;
@@ -152,14 +149,14 @@ class ResourceSearchController extends ChangeNotifier {
             final candidate = lane.pending.first;
             if (lane.resolved.contains(candidate.item.id) ||
                 batch.any((e) => e.item.id == candidate.item.id)) {
-              lane.pending.removeAt(0);
+              lane.pending.removeFirst();
               continue;
             }
             if (candidate.item.magnet == null) {
               if (detailBudget == 0) break;
               detailBudget--;
             }
-            batch.add(lane.pending.removeAt(0));
+            batch.add(lane.pending.removeFirst());
           }
           if (batch.isEmpty) {
             if (lane.pending.isNotEmpty) return;
@@ -189,6 +186,7 @@ class ResourceSearchController extends ChangeNotifier {
             final identity = result.identity!;
             final existing = _results[identity];
             if (existing == null) {
+              _ordered = null;
               _results[identity] = AggregatedResource(
                 candidate.item.resource(magnet),
                 candidate.match,
@@ -203,6 +201,7 @@ class ResourceSearchController extends ChangeNotifier {
               }
               if (candidate.match.index < existing.match.index) {
                 existing.match = candidate.match;
+                _ordered = null;
               }
             }
             resolvedAny = true;

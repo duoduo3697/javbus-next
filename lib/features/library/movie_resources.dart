@@ -33,6 +33,25 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
   ResourceSearchController? fallback;
   int generation = 0;
 
+  (List<MovieResource>, bool, bool)? _filterKey;
+  List<MovieResource> _filtered = const [];
+
+  List<MovieResource> _filter(List<MovieResource> all) {
+    if (!hd && !subtitles) return all;
+    final key = (all, hd, subtitles);
+    if (_filterKey != key) {
+      _filterKey = key;
+      _filtered = all
+          .where(
+            (item) =>
+                (!hd || item.tags.contains('高清')) &&
+                (!subtitles || item.tags.contains('字幕')),
+          )
+          .toList();
+    }
+    return _filtered;
+  }
+
   void changed() {
     if (mounted) setState(() {});
   }
@@ -65,6 +84,8 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
       fallback?.dispose();
       fallback = null;
       request = null;
+      _filterKey = null;
+      _filtered = const [];
       hd = false;
       subtitles = false;
       nearEnd = false;
@@ -90,21 +111,17 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
       return FutureBuilder<List<MovieResource>>(
         future: request,
         builder: (context, snapshot) {
-          final extra = fallback?.visibleResults ?? <AggregatedResource>[];
-          final all = snapshot.data?.isEmpty == true && fallback != null
-              ? extra.map((r) => r.resource).toList()
-              : snapshot.data ?? const <MovieResource>[];
-          final resources = all
-              .where(
-                (item) =>
-                    (!hd || item.tags.contains('高清')) &&
-                    (!subtitles || item.tags.contains('字幕')),
-              )
-              .toList();
+          final all = snapshot.data ?? const <MovieResource>[];
+          final extra = snapshot.data?.isEmpty == true
+              ? fallback?.visibleResults
+              : null;
+          final resources = _filter(all);
+          final total = extra?.length ?? all.length;
+          final shown = extra?.length ?? resources.length;
           final pending = snapshot.connectionState != ConnectionState.done;
           final busy = pending || fallback?.busy == true;
           final failed = snapshot.hasError || fallback?.hasFailures == true;
-          final retryable = !busy && (failed || all.isEmpty);
+          final retryable = !busy && (failed || total == 0);
           return SliverMainAxisGroup(
             slivers: [
               SliverToBoxAdapter(
@@ -118,11 +135,11 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                         child: Row(
                           children: [
                             const Expanded(child: MovieDetailHeading('资源')),
-                            if (all.isNotEmpty || !busy && !failed)
+                            if (total > 0 || !busy && !failed)
                               Text(
                                 hd || subtitles
-                                    ? '${resources.length} / ${all.length} 项'
-                                    : '${all.length} 项',
+                                    ? '$shown / $total 项'
+                                    : '$total 项',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: context.theme.colors.mutedForeground,
@@ -158,9 +175,7 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      if (snapshot.hasData &&
-                          all.isNotEmpty &&
-                          fallback == null)
+                      if (snapshot.hasData && total > 0 && fallback == null)
                         Wrap(
                           spacing: 8,
                           children: [
@@ -190,7 +205,7 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                   ),
                 ),
               ),
-              if (all.isEmpty)
+              if (total == 0)
                 SliverToBoxAdapter(
                   child: _resourceWidth(
                     busy
@@ -198,7 +213,7 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                         : StatusView(message: failed ? '资源加载失败' : '暂时没有可用资源'),
                   ),
                 )
-              else if (resources.isEmpty && fallback == null)
+              else if (shown == 0 && fallback == null)
                 SliverToBoxAdapter(
                   child: _resourceWidth(
                     StatusView(
@@ -213,9 +228,9 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
                 )
               else ...[
                 SliverList.builder(
-                  itemCount: resources.length,
+                  itemCount: shown,
                   itemBuilder: (context, index) {
-                    final resource = resources[index];
+                    final resource = extra?[index].resource ?? resources[index];
                     return _resourceWidth(
                       _ResourceTile(
                         key: ValueKey(resource.magnet),
@@ -294,6 +309,8 @@ class MovieResourcesSliverState extends ConsumerState<MovieResourcesSliver> {
       fallback = null;
       nearEnd = false;
       request = null;
+      _filterKey = null;
+      _filtered = const [];
     });
   }
 }

@@ -16,6 +16,20 @@ Widget _libraryBody(
   },
 );
 
+// The bundled catalog stays fixed after loading. Pages that do not show
+// personal records need not rebuild when a rating, note or favorite changes.
+Widget _catalogBody(
+  GuestLibrary library,
+  Widget Function(GuestCatalog) builder,
+) {
+  final catalog = library.catalog;
+  return catalog == null ? _libraryBody(library, builder) : builder(catalog);
+}
+
+// Bundled posters are at most 320 px wide. All surfaces can reuse one
+// decoded bitmap, including when moving from a card to its detail page.
+const _posterDecodeWidth = 320;
+
 class _Poster extends StatelessWidget {
   const _Poster(this.film);
   final GuestFilm film;
@@ -29,7 +43,7 @@ class _Poster extends StatelessWidget {
         child: Image.asset(
           film.poster,
           fit: BoxFit.cover,
-          cacheWidth: 320,
+          cacheWidth: _posterDecodeWidth,
           semanticLabel: '${film.title}封面',
           errorBuilder: (_, _, _) =>
               const Center(child: Icon(FLucideIcons.film)),
@@ -39,7 +53,7 @@ class _Poster extends StatelessWidget {
   );
 }
 
-class _FilmGrid extends ConsumerWidget {
+class _FilmGrid extends ConsumerStatefulWidget {
   const _FilmGrid(
     this.films, {
     this.scroll = true,
@@ -53,81 +67,163 @@ class _FilmGrid extends ConsumerWidget {
   final Set<String>? selected;
   final ValueChanged<String>? onToggle;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_FilmGrid> createState() => _FilmGridState();
+}
+
+class _FilmGridState extends ConsumerState<_FilmGrid> {
+  MovieGridMetrics? _metrics;
+  SliverConstraints? _viewport;
+  Object? _style;
+  Widget? _grid;
+
+  @override
+  void didUpdateWidget(_FilmGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scroll != widget.scroll ||
+        !listEquals(oldWidget.films, widget.films)) {
+      // A new result set has no scroll anchor in the previous grid.
+      _viewport = null;
+      _grid = null;
+    }
+    // History timestamps and selection can change in place.
+    if (widget.history != null ||
+        oldWidget.history != null ||
+        widget.selected != null ||
+        oldWidget.selected != null ||
+        widget.onToggle != oldWidget.onToggle) {
+      _grid = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final films = widget.films;
     if (films.isEmpty) {
+      _metrics = null;
       return const Center(child: StatusView(message: '没有找到相关作品'));
     }
+    final scroll = widget.scroll;
     final size = ref.watch(movieCardSizeProvider);
-    final contents = [
-      for (final film in films)
-        MovieCardContent(
-          title: film.title,
-          hasAction: history != null && selected == null,
-          date: '${film.year}',
-          tags: film.genres.take(2).toList(),
-          history: history?.historyTimes[film.id] == null
-              ? null
-              : movieHistoryTime(history!.historyTimes[film.id]!),
-        ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final metrics = MovieGridMetrics(
-          context,
-          constraints.maxWidth,
-          size,
-          contents: contents,
-        );
-        final grid = GridView.builder(
-          primary: scroll ? null : false,
-          shrinkWrap: !scroll,
-          physics: scroll ? null : const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(16, 16, 16, scroll ? 80 : 16),
-          gridDelegate: metrics.delegate,
-          itemCount: films.length,
-          itemBuilder: (context, index) {
-            final film = films[index];
-            return MovieCard(
-              key: ValueKey(film.id),
-              id: film.id,
-              content: contents[index],
-              selected: selected?.contains(film.id),
-              onTap: onToggle != null
-                  ? () => onToggle!(film.id)
-                  : () => context.push('/movie/${film.id}'),
-              poster: Image.asset(
-                film.poster,
-                fit: BoxFit.cover,
-                cacheWidth: 960,
-                excludeFromSemantics: true,
-                errorBuilder: (_, _, _) => Center(
-                  child: Icon(
-                    FLucideIcons.film,
-                    color: context.theme.colors.mutedForeground,
-                  ),
-                ),
+    final style = (
+      movieTablet(context),
+      size,
+      MediaQuery.textScalerOf(context),
+      Directionality.of(context),
+      Theme.of(context).textTheme.bodyMedium,
+    );
+    if (_style != style) {
+      _style = style;
+      _grid = null;
+    }
+    final padding = EdgeInsets.fromLTRB(16, 16, 16, scroll ? 80 : 16);
+    final view = CustomScrollView(
+      primary: scroll ? null : false,
+      shrinkWrap: !scroll,
+      physics: scroll ? null : const NeverScrollableScrollPhysics(),
+      semanticChildCount: films.length,
+      slivers: [
+        SliverLayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.crossAxisExtent;
+            final before = _viewport;
+            _viewport = constraints;
+            if (before?.crossAxisExtent == width && _grid != null) {
+              return _grid!;
+            }
+            final previous = _metrics;
+            final contents = [for (final film in films) _content(film)];
+            final metrics = _metrics = MovieGridMetrics(
+              context,
+              width,
+              size,
+              contents: contents,
+              ids: [for (final film in films) film.id],
+              previous: previous,
+            );
+            final tiles = SliverPadding(
+              padding: padding,
+              sliver: SliverGrid.builder(
+                gridDelegate: metrics.delegate,
+                itemCount: films.length,
+                itemBuilder: (context, index) =>
+                    _card(context, films[index], contents[index]),
               ),
-              metadataAction: history == null
-                  ? null
-                  : CardActionButton(
-                      label: '历史操作',
-                      onPressed: () async {
-                        try {
-                          await showHistoryCardMenu(
-                            context,
-                            onOpen: () => context.push('/movie/${film.id}'),
-                            onRemove: () => history!.removeHistory(id: film.id),
-                          );
-                        } catch (_) {
-                          if (context.mounted) inform(context, '删除未完成，请重试');
-                        }
-                      },
-                    ),
+            );
+            if (!scroll) return _grid = tiles;
+            final correction = const MovieGridAnchor().correction(
+              context,
+              before,
+              constraints,
+              previous,
+              metrics,
+              padding,
+            );
+            return _grid = GridScrollCorrection(
+              correction: correction,
+              child: tiles,
             );
           },
-        );
-        return scroll ? ScrollToTop(child: grid) : grid;
-      },
+        ),
+      ],
+    );
+    return scroll ? ScrollToTop(child: view) : view;
+  }
+
+  MovieCardContent _content(GuestFilm film) {
+    final time = widget.history?.historyTimes[film.id];
+    return MovieCardContent(
+      title: film.title,
+      hasAction: widget.history != null && widget.selected == null,
+      date: '${film.year}',
+      tags: film.genres.take(2).toList(),
+      history: time == null ? null : movieHistoryTime(time),
+    );
+  }
+
+  MovieCard _card(
+    BuildContext context,
+    GuestFilm film,
+    MovieCardContent content,
+  ) {
+    final history = widget.history, onToggle = widget.onToggle;
+    return MovieCard(
+      key: ValueKey(film.id),
+      id: film.id,
+      content: content,
+      selected: widget.selected?.contains(film.id),
+      onTap: onToggle != null
+          ? () => onToggle(film.id)
+          : () => context.push('/movie/${film.id}'),
+      poster: Image.asset(
+        film.poster,
+        fit: BoxFit.cover,
+        cacheWidth: _posterDecodeWidth,
+        excludeFromSemantics: true,
+        errorBuilder: (_, _, _) => Center(
+          child: Icon(
+            FLucideIcons.film,
+            color: context.theme.colors.mutedForeground,
+          ),
+        ),
+      ),
+      metadataAction: history == null
+          ? null
+          : CardActionButton(
+              label: '历史操作',
+              onPressed: () async {
+                try {
+                  await showHistoryCardMenu(
+                    context,
+                    onOpen: () => context.push('/movie/${film.id}'),
+                    onRemove: () => history.removeHistory(id: film.id),
+                  );
+                } catch (_) {
+                  if (context.mounted) {
+                    inform(context, '删除未完成，请重试');
+                  }
+                }
+              },
+            ),
     );
   }
 }
@@ -215,7 +311,7 @@ class _GuestHomeState extends State<_GuestHome>
         ],
       ),
     ),
-    child: _libraryBody(
+    child: _catalogBody(
       widget.library,
       (catalog) => TabBarView(
         controller: tabs,
@@ -253,19 +349,13 @@ class _PeopleList extends StatelessWidget {
   final GuestCatalog catalog;
   @override
   Widget build(BuildContext context) {
-    final ids = catalog.films.expand((f) => f.cast).toSet().toList()
-      ..sort(
-        (a, b) => catalog.people[a]!.name.compareTo(catalog.people[b]!.name),
-      );
+    final actors = catalog.actors;
     return ScrollToTop(
       child: ListView.builder(
         padding: const EdgeInsets.only(bottom: 80),
-        itemCount: ids.length,
+        itemCount: actors.length,
         itemBuilder: (context, index) {
-          final p = catalog.people[ids[index]]!;
-          final count = catalog.films
-              .where((f) => f.cast.contains(p.id))
-              .length;
+          final (p, count) = actors[index];
           return ListTile(
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 20,
@@ -289,7 +379,7 @@ class _GuestDiscovery extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PageFrame(
     title: '发现',
-    child: _libraryBody(
+    child: _catalogBody(
       library,
       (catalog) => ScrollToTop(
         child: ListView(
@@ -316,7 +406,7 @@ class _GuestDiscovery extends StatelessWidget {
                                     catalog.film(id)!.poster,
                                     height: 160,
                                     fit: BoxFit.cover,
-                                    cacheWidth: 320,
+                                    cacheWidth: _posterDecodeWidth,
                                     excludeFromSemantics: true,
                                   ),
                                 ),
@@ -396,15 +486,18 @@ class _GuestCollectionPage extends StatelessWidget {
   final GuestLibrary library;
   final String id;
   @override
-  Widget build(BuildContext context) => _libraryBody(library, (catalog) {
+  Widget build(BuildContext context) => _catalogBody(library, (catalog) {
     final c = catalog.collections.where((c) => c.id == id).firstOrNull;
     return PageFrame(
       title: c?.title ?? '片单',
       actions: [
         if (c != null)
-          _SavedButton(
-            saved: library.savedCollections.contains(c.id),
-            onPress: () => library.toggleSaved('collection', c.id),
+          ListenableBuilder(
+            listenable: library,
+            builder: (_, _) => _SavedButton(
+              saved: library.savedCollections.contains(c.id),
+              onPress: () => library.toggleSaved('collection', c.id),
+            ),
           ),
       ],
       child: c == null
@@ -438,7 +531,7 @@ class _GuestGenre extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PageFrame(
     title: genre,
-    child: _libraryBody(
+    child: _catalogBody(
       library,
       (catalog) => _FilmGrid(
         catalog.films.where((f) => f.genres.contains(genre)).toList(),
@@ -452,15 +545,19 @@ class _GuestPersonPage extends StatelessWidget {
   final GuestLibrary library;
   final String id;
   @override
-  Widget build(BuildContext context) => _libraryBody(library, (catalog) {
+  Widget build(BuildContext context) => _catalogBody(library, (catalog) {
     final p = catalog.people[id];
     return PageFrame(
       title: p?.name ?? '人物资料',
+      showTitle: p == null,
       actions: [
         if (p != null)
-          _SavedButton(
-            saved: library.savedPeople.contains(p.id),
-            onPress: () => library.toggleSaved('person', p.id),
+          ListenableBuilder(
+            listenable: library,
+            builder: (_, _) => _SavedButton(
+              saved: library.savedPeople.contains(p.id),
+              onPress: () => library.toggleSaved('person', p.id),
+            ),
           ),
       ],
       child: p == null
@@ -497,15 +594,7 @@ class _GuestPersonPage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  _FilmGrid(
-                    catalog.films
-                        .where(
-                          (f) =>
-                              f.cast.contains(id) || f.directors.contains(id),
-                        )
-                        .toList(),
-                    scroll: false,
-                  ),
+                  _FilmGrid(catalog.filmsForPerson(id), scroll: false),
                 ],
               ),
             ),
@@ -548,7 +637,7 @@ class _GuestSearchState extends State<_GuestSearch> {
           ),
         ),
         Expanded(
-          child: _libraryBody(
+          child: _catalogBody(
             widget.library,
             (catalog) => _FilmGrid(catalog.search(query.text)),
           ),

@@ -41,7 +41,10 @@ class GuestCollection {
 }
 
 class GuestCatalog {
-  const GuestCatalog(this.films, this.people, this.collections);
+  GuestCatalog._(this._filmsById, this.people, this.collections)
+    : films = List.unmodifiable(_filmsById.values);
+
+  final Map<String, GuestFilm> _filmsById;
   final List<GuestFilm> films;
   final Map<String, GuestPerson> people;
   final List<GuestCollection> collections;
@@ -51,49 +54,47 @@ class GuestCatalog {
 
   static GuestCatalog parse(String text) {
     final data = jsonDecode(text) as Map<String, dynamic>;
+    final identity = RegExp(r'^Q\d+$');
     final people = <String, GuestPerson>{};
     for (final raw in data['people'] as List) {
       final p = raw as Map<String, dynamic>;
       final id = p['id'] as String;
-      if (!RegExp(r'^Q\d+$').hasMatch(id) || people.containsKey(id)) {
+      if (!identity.hasMatch(id) || people.containsKey(id)) {
         throw const FormatException('Invalid person identity');
       }
       people[id] = GuestPerson(id, p['name'] as String);
     }
-    final ids = <String>{};
-    final films = <GuestFilm>[];
+    final byId = <String, GuestFilm>{};
     for (final raw in data['films'] as List) {
       final f = raw as Map<String, dynamic>;
       final id = f['id'] as String;
-      final directors = List<String>.from(f['directors'] as List);
-      final cast = List<String>.from(f['cast'] as List);
-      if (!RegExp(r'^Q\d+$').hasMatch(id) ||
-          !ids.add(id) ||
-          [...directors, ...cast].any((id) => !people.containsKey(id))) {
+      final directors = List<String>.unmodifiable(f['directors'] as List);
+      final cast = List<String>.unmodifiable(f['cast'] as List);
+      if (!identity.hasMatch(id) ||
+          byId.containsKey(id) ||
+          directors.followedBy(cast).any((id) => !people.containsKey(id))) {
         throw const FormatException('Invalid film identity');
       }
-      films.add(
-        GuestFilm(
-          id: id,
-          title: f['title'] as String,
-          originalTitle: f['originalTitle'] as String,
-          year: f['year'] as int,
-          genres: List<String>.from(f['genres'] as List),
-          directors: directors,
-          cast: cast,
-          description: f['description'] as String,
-          coverSource: f['coverSource'] as String,
-          coverLicense: f['coverLicense'] as String,
-          coverCredit: f['coverCredit'] as String,
-          coverLicenseUrl: f['coverLicenseUrl'] as String,
-        ),
+      byId[id] = GuestFilm(
+        id: id,
+        title: f['title'] as String,
+        originalTitle: f['originalTitle'] as String,
+        year: f['year'] as int,
+        genres: List<String>.unmodifiable(f['genres'] as List),
+        directors: directors,
+        cast: cast,
+        description: f['description'] as String,
+        coverSource: f['coverSource'] as String,
+        coverLicense: f['coverLicense'] as String,
+        coverCredit: f['coverCredit'] as String,
+        coverLicenseUrl: f['coverLicenseUrl'] as String,
       );
     }
     final collections = <GuestCollection>[];
     for (final raw in data['collections'] as List) {
       final c = raw as Map<String, dynamic>;
-      final films = List<String>.from(c['films'] as List);
-      if (films.isEmpty || films.any((id) => !ids.contains(id))) {
+      final films = List<String>.unmodifiable(c['films'] as List);
+      if (films.isEmpty || films.any((id) => !byId.containsKey(id))) {
         throw const FormatException('Unknown film in collection');
       }
       collections.add(
@@ -105,25 +106,68 @@ class GuestCatalog {
         ),
       );
     }
-    return GuestCatalog(films, people, collections);
+    return GuestCatalog._(
+      byId,
+      Map.unmodifiable(people),
+      List.unmodifiable(collections),
+    );
   }
 
-  GuestFilm? film(String id) => films.where((f) => f.id == id).firstOrNull;
-  List<String> get genres =>
-      (films.expand((f) => f.genres).toSet().toList()..sort());
-  List<GuestFilm> search(String query) {
-    final keyword = query.trim().toLowerCase();
-    if (keyword.isEmpty) return films;
-    return films.where((f) {
-      final names = [...f.cast, ...f.directors].map((id) => people[id]!.name);
-      return [
+  GuestFilm? film(String id) => _filmsById[id];
+  late final List<String> genres = List.unmodifiable(
+    films.expand((f) => f.genres).toSet().toList()..sort(),
+  );
+
+  late final _credits = _indexCredits();
+  List<(GuestPerson, int)> get actors => _credits.actors;
+  List<GuestFilm> filmsForPerson(String id) => _credits.works[id] ?? const [];
+
+  // Count acting roles only, but show directed films on person pages too.
+  // A film with multiple credits for one person appears only once.
+  ({List<(GuestPerson, int)> actors, Map<String, List<GuestFilm>> works})
+  _indexCredits() {
+    final counts = <String, int>{};
+    final works = <String, List<GuestFilm>>{};
+    for (final film in films) {
+      final ids = film.cast.toSet();
+      for (final id in ids) {
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+      ids.addAll(film.directors);
+      for (final id in ids) {
+        (works[id] ??= []).add(film);
+      }
+    }
+    final actors = [
+      for (final row in counts.entries) (people[row.key]!, row.value),
+    ]..sort((a, b) => a.$1.name.compareTo(b.$1.name));
+    return (
+      actors: List.unmodifiable(actors),
+      works: {
+        for (final row in works.entries) row.key: List.unmodifiable(row.value),
+      },
+    );
+  }
+
+  // Keep fields separate so a query cannot match across two different names.
+  late final _searchFields = [
+    for (final f in films)
+      [
         f.title,
         f.originalTitle,
         '${f.year}',
         ...f.genres,
-        ...names,
-      ].any((s) => s.toLowerCase().contains(keyword));
-    }).toList();
+        for (final id in f.cast.followedBy(f.directors)) people[id]!.name,
+      ].map((s) => s.toLowerCase()).toList(growable: false),
+  ];
+
+  List<GuestFilm> search(String query) {
+    final keyword = query.trim().toLowerCase();
+    if (keyword.isEmpty) return films;
+    return [
+      for (var i = 0; i < films.length; i++)
+        if (_searchFields[i].any((field) => field.contains(keyword))) films[i],
+    ];
   }
 }
 
@@ -170,6 +214,20 @@ class GuestLibrary extends ChangeNotifier {
   Future<void> _writes = Future.value();
 
   GuestEntry entry(String id) => _entries[id] ?? const GuestEntry();
+
+  ({int favorites, int ratings, int notes}) get counts {
+    var favorites = savedPeople.length + savedCollections.length;
+    var ratings = 0, notes = 0;
+    for (final row in _entries.entries) {
+      if (catalog?.film(row.key) == null) continue;
+      final entry = row.value;
+      if (entry.favorite) favorites++;
+      if (entry.rating != 0) ratings++;
+      if (entry.note.isNotEmpty) notes++;
+    }
+    return (favorites: favorites, ratings: ratings, notes: notes);
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -180,30 +238,43 @@ class GuestLibrary extends ChangeNotifier {
     error = null;
     _notify();
     try {
-      final next = await loader();
-      final rows = await store.records(recordPrefix);
-      final entries = {
-        for (final row in rows.entries)
-          row.key.substring(recordPrefix.length): GuestEntry.parse(row.value),
-      };
-      final visited = await store.history(historyKind);
-      historyTimes = await store.historyTimes(historyKind);
-      final favorites = await store.records('cinema/favorite/');
-      if (favorites.values.any((value) => value != 'true')) {
-        throw const FormatException('Invalid local favorite');
-      }
+      // The bundled catalog and the two local tables are independent.
+      // Publish one complete snapshot only after validation succeeds.
+      // A local backup restore changes user data, not the bundled catalog.
+      final current = catalog;
+      final (next, rows, times) = await (
+        current == null ? loader() : Future.value(current),
+        store.records('cinema/'),
+        store.historyTimes(historyKind),
+      ).wait;
       if (_disposed) return;
+      final entries = <String, GuestEntry>{};
+      final people = <String>{}, collections = <String>{};
+      const person = 'cinema/favorite/person/';
+      const collection = 'cinema/favorite/collection/';
+      for (final row in rows.entries) {
+        final key = row.key;
+        if (key.startsWith(recordPrefix)) {
+          entries[key.substring(recordPrefix.length)] = GuestEntry.parse(
+            row.value,
+          );
+        } else if (key.startsWith('cinema/favorite/')) {
+          if (row.value != 'true') {
+            throw const FormatException('Invalid local favorite');
+          }
+          if (key.startsWith(person)) {
+            people.add(key.substring(person.length));
+          } else if (key.startsWith(collection)) {
+            collections.add(key.substring(collection.length));
+          }
+        }
+      }
       catalog = next;
       _entries = entries;
-      history = visited;
-      savedPeople = favorites.keys
-          .where((key) => key.startsWith('cinema/favorite/person/'))
-          .map((key) => key.substring('cinema/favorite/person/'.length))
-          .toSet();
-      savedCollections = favorites.keys
-          .where((key) => key.startsWith('cinema/favorite/collection/'))
-          .map((key) => key.substring('cinema/favorite/collection/'.length))
-          .toSet();
+      history = times.keys.toList();
+      historyTimes = times;
+      savedPeople = people;
+      savedCollections = collections;
     } catch (e) {
       error = e;
     } finally {

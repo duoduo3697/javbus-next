@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:html/dom.dart';
 
 import '../../shared/data/catalog.dart';
@@ -436,11 +437,13 @@ class ForumFavorites {
 
   Future<({bool selected, JavbusPage page})> _inspect(
     String id,
-    int ticket,
-  ) async {
+    int ticket, {
+    CancelToken? cancelToken,
+  }) async {
     final uri = inspectUri(id);
     final page = await auth.client.get(
       uri,
+      cancelToken: cancelToken,
       referer: JavbusForumParser.threadUri(id),
     );
     auth.check(ticket);
@@ -462,10 +465,10 @@ class ForumFavorites {
     return (selected: false, page: page);
   }
 
-  Future<bool> status(CatalogItem item) async {
+  Future<bool> status(CatalogItem item, {CancelToken? cancelToken}) async {
     await auth.requireForumSession();
     final ticket = auth.revision;
-    return (await _inspect(item.id, ticket)).selected;
+    return (await _inspect(item.id, ticket, cancelToken: cancelToken)).selected;
   }
 
   Future<String?> set(CatalogItem item, bool selected) async {

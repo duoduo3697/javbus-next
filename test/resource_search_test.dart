@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'javbus_test.dart' show FixtureAdapter, body;
 
@@ -76,6 +78,45 @@ class SearchStub extends ResourceSearchRepository {
 }
 
 void main() {
+  test(
+    'resource order is reused until new results or a relevance promotion',
+    () async {
+      final repo = SearchStub();
+      final next = ResourceSite.magnet.origin.resolve('/page2');
+      repo.respond = (site, uri) async {
+        if (site != ResourceSite.magnet) {
+          return const ResourceSearchPage([], explicitEmpty: true);
+        }
+        if (uri == next) {
+          return ResourceSearchPage([candidate(site, id: 'promoted')]);
+        }
+        return ResourceSearchPage([
+          candidate(site, id: 'pack', title: '合集 DEMO-001 OTHER-002'),
+          candidate(
+            site,
+            id: 'single',
+            magnet: link.replaceFirst('0123', 'abcd'),
+          ),
+        ], next: next);
+      };
+      final controller = ResourceSearchController(repo, film());
+      addTearDown(controller.dispose);
+      final empty = controller.results;
+      await controller.start();
+      final first = controller.visibleResults;
+      expect(first, isNot(same(empty)));
+      expect(first.map((e) => e.records.first.id), ['single', 'pack']);
+      expect(controller.results, same(first));
+      expect(first.clear, throwsUnsupportedError);
+      await controller.more();
+      final second = controller.visibleResults;
+      expect(second, isNot(same(first)));
+      expect(second.map((e) => e.records.first.id), ['pack', 'single']);
+      expect(second.first.records.map((e) => e.id), ['pack', 'promoted']);
+      expect(controller.visibleResults, same(second));
+    },
+  );
+
   test('two detail reads at most, stable order, one read per ID', () async {
     var active = 0, peak = 0;
     final repo = SearchStub()
@@ -339,6 +380,180 @@ void main() {
     );
   });
   group('isolated public transport', () {
+    testWidgets(
+      'a failed source releases the page while its token stays active',
+      (tester) async {
+        final adapter = FixtureAdapter((_) => body('', status: 403));
+        final repo = ResourceSearchRepository(
+          dio: Dio()..httpClientAdapter = adapter,
+        );
+        addTearDown(repo.close);
+        final token = CancelToken();
+        CatalogFailureKind? failure;
+        Future<void> read() async {
+          try {
+            await repo.read(ResourceSite.u9, ResourceSite.u9.origin, token);
+          } on CatalogFailure catch (error) {
+            failure = error.kind;
+          }
+        }
+
+        final pending = read();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(failure, CatalogFailureKind.denied);
+        expect(token.isCancelled, isFalse);
+        await pending;
+      },
+    );
+
+    test(
+      'impossible content length stops a stalled response at headers',
+      () async {
+        final source = StreamController<Uint8List>();
+        final adapter = FixtureAdapter(
+          (_) => ResponseBody(
+            source.stream,
+            200,
+            headers: {
+              'content-type': ['text/html'],
+              'content-length': ['99999999'],
+            },
+          ),
+        );
+        final repo = ResourceSearchRepository(
+          dio: Dio()..httpClientAdapter = adapter,
+        );
+        addTearDown(repo.close);
+        await expectLater(
+          repo
+              .read(ResourceSite.u9, ResourceSite.u9.origin, CancelToken())
+              .timeout(const Duration(seconds: 2)),
+          throwsA(
+            isA<CatalogFailure>().having(
+              (e) => e.kind,
+              'kind',
+              CatalogFailureKind.malformed,
+            ),
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(source.hasListener, isFalse);
+        await source.close();
+      },
+    );
+
+    test(
+      'oversized HTML stops its own stream without cancelling sibling reads',
+      () async {
+        var sent = 0;
+        Stream<Uint8List> chunks() async* {
+          for (var i = 0; i < 32; i++) {
+            await Future<void>.delayed(Duration.zero);
+            sent++;
+            yield Uint8List(256 * 1024);
+          }
+        }
+
+        final adapter = FixtureAdapter(
+          (o) => o.uri.path == '/large'
+              ? ResponseBody(
+                  chunks(),
+                  200,
+                  headers: {
+                    'content-type': ['text/html'],
+                  },
+                )
+              : body('另一来源'),
+        );
+        final repo = ResourceSearchRepository(
+          dio: Dio()..httpClientAdapter = adapter,
+        );
+        addTearDown(repo.close);
+        final token = CancelToken();
+        const site = ResourceSite.u9;
+        await expectLater(
+          repo.read(site, site.origin.resolve('/large'), token),
+          throwsA(
+            isA<CatalogFailure>().having(
+              (e) => e.kind,
+              'kind',
+              CatalogFailureKind.malformed,
+            ),
+          ),
+        );
+        expect(token.isCancelled, isFalse);
+        expect(await repo.read(site, site.origin, token), '另一来源');
+        expect(sent, lessThanOrEqualTo(10));
+      },
+    );
+
+    test(
+      'preserves the decoded length limit across split UTF-8 sequences',
+      () async {
+        const limit = 2 * 1024 * 1024;
+        final page = '${'中' * (limit - 2)}😀';
+        final bytes = utf8.encode(page);
+        final adapter = FixtureAdapter(
+          (_) => ResponseBody(
+            Stream.fromIterable([
+              Uint8List.sublistView(bytes, 0, 1),
+              Uint8List.sublistView(bytes, 1, bytes.length - 1),
+              Uint8List.sublistView(bytes, bytes.length - 1),
+            ]),
+            200,
+            headers: {
+              'content-type': ['text/html'],
+              'content-length': ['${bytes.length}'],
+            },
+          ),
+        );
+        final repo = ResourceSearchRepository(
+          dio: Dio()..httpClientAdapter = adapter,
+        );
+        addTearDown(repo.close);
+        expect(
+          await repo.read(
+            ResourceSite.u9,
+            ResourceSite.u9.origin,
+            CancelToken(),
+          ),
+          page,
+        );
+      },
+    );
+
+    test(
+      'a page cancellation after headers remains a Dio cancellation',
+      () async {
+        final started = Completer<void>();
+        final source = StreamController<Uint8List>(onListen: started.complete);
+        final adapter = FixtureAdapter(
+          (_) => ResponseBody(
+            source.stream,
+            200,
+            headers: {
+              'content-type': ['text/html'],
+            },
+          ),
+        );
+        final repo = ResourceSearchRepository(
+          dio: Dio()..httpClientAdapter = adapter,
+        );
+        addTearDown(repo.close);
+        final token = CancelToken();
+        final result = expectLater(
+          repo.read(ResourceSite.u9, ResourceSite.u9.origin, token),
+          throwsA(
+            isA<DioException>().having(CancelToken.isCancel, 'cancelled', true),
+          ),
+        );
+        await started.future;
+        token.cancel();
+        await result;
+        await source.close();
+      },
+    );
+
     test('site boundaries, referer and no account headers', () async {
       final adapter = FixtureAdapter((o) => body('<input name="key">'));
       final repo = ResourceSearchRepository(

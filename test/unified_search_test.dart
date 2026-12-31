@@ -32,6 +32,82 @@ class SearchLanes extends TestCatalogRepository {
 }
 
 void main() {
+  test(
+    'a late Bus alias updates navigation without replacing displayed cards',
+    () async {
+      final bus = Completer<ContentPage>();
+      final alias = film('javdb:movie:a', 'DEMO-001');
+      final preferred = film('javbus:movie:a', 'DEMO-001');
+      final repo = SearchLanes((q, p, u) async {
+        if (q.filter == null) return bus.future;
+        return ContentPage([alias], null);
+      });
+      final search = MovieSearchController(
+        repo,
+        'DEMO-001',
+        MovieSearchType.censored,
+        MovieRange.all,
+      );
+      addTearDown(search.dispose);
+      final loading = search.start();
+      await Future<void>.delayed(Duration.zero);
+      final items = search.items;
+      expect(items.single, same(alias));
+      bus.complete(ContentPage([preferred], null));
+      await loading;
+      await Future<void>.delayed(Duration.zero);
+      expect(search.items, same(items));
+      expect(search.preferred(alias), same(preferred));
+      expect(search.recordsFor(alias), [preferred, alias]);
+    },
+  );
+
+  test(
+    'loading and pagination errors reuse rows until a new exact match arrives',
+    () async {
+      final pending = Completer<ContentPage>();
+      var retry = false;
+      final repo = SearchLanes((q, p, u) async {
+        if (p == 0) {
+          return ContentPage([film('javbus:movie:a', 'OTHER-001')], 1);
+        }
+        if (!retry) return pending.future;
+        return ContentPage([film('javbus:movie:b', 'DEMO-001')], null);
+      });
+      final search = MovieSearchController(
+        repo,
+        'DEMO-001',
+        MovieSearchType.censored,
+        MovieRange.all,
+        includeSupplement: false,
+      );
+      addTearDown(search.dispose);
+      await search.start();
+      await Future<void>.delayed(Duration.zero);
+      final matches = search.matches, items = search.items;
+      expect(items.single.movieCode, 'OTHER-001');
+      final next = search.loadMore();
+      await Future<void>.delayed(Duration.zero);
+      expect(search.loading, isTrue);
+      expect(search.matches, same(matches));
+      expect(search.items, same(items));
+      pending.completeError(const CatalogNetworkFailure('Fictional failure'));
+      await next;
+      await Future<void>.delayed(Duration.zero);
+      expect(search.failedPagination, isTrue);
+      expect(search.matches, same(matches));
+      expect(search.items, same(items));
+      retry = true;
+      await search.retryPagination();
+      await Future<void>.delayed(Duration.zero);
+      expect(search.items.map((item) => item.movieCode), [
+        'DEMO-001',
+        'OTHER-001',
+      ]);
+      expect(search.items.last, same(items.single));
+    },
+  );
+
   test('concurrent first pages show early results; deduplicate by category and prefer Bus detail', () async {
     final bus = Completer<ContentPage>();
     final repo = SearchLanes((q, p, u) async {

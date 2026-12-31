@@ -84,7 +84,6 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
         shizukuFiles.values.forEach { runCatching { it.close() } }
         shizukuFiles.clear()
     }
-    private val extensions = LocalMediaPaths.MEDIA_EXTENSIONS
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "getSystemVolume", "setSystemVolume" -> {
@@ -230,11 +229,13 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
                         is android.os.RemoteException -> "Shizuku 文件服务已断开，请重试"
                         else -> e.message?.takeIf { it.contains(Regex("[\\u4e00-\\u9fff]")) }
                             ?: "无法读取 Shizuku 目录，请确认服务和授权有效后重试"
-                    } else "无法读取目录或文件，请确认文件存在并重新授权"
+                    } else if (e is IncompleteDirectory) "目录尚未完整读取，请稍后重试"
+                    else "无法读取目录或文件，请确认文件存在并重新授权"
                     val status = if (enhanced) runCatching { shizuku.status() }.getOrNull() else null
                     val code = when {
                         status?.get("running") == false -> "shizuku_stopped"
                         status?.get("authorized") == false -> "shizuku_denied"
+                        e is IncompleteDirectory -> "media_incomplete"
                         e is SecurityException -> "media_permission"
                         e is java.io.FileNotFoundException -> "media_missing"
                         else -> "media_access_failed"
@@ -300,6 +301,7 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
         require(DocumentsContract.isChildDocument(context.contentResolver, document, uri))
         return uri
     }
+    private class IncompleteDirectory : Exception()
     private fun scan(root: Uri): List<Map<String, Any>> {
         val resolver = context.contentResolver
         val files = mutableListOf<Map<String, Any>>()
@@ -322,14 +324,20 @@ class LocalMediaDocuments(activity: Activity, private val worker: Executor) {
                     require(++count <= 20000) { "目录过大，请选择更小的目录" }
                     val id = cursor.getString(0)
                     val name = cursor.getString(1) ?: continue
-                    if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    val mime = cursor.getString(2)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         queue.add(id to if (relative.isEmpty()) name else "$relative/$name")
-                    } else if (name.substringAfterLast('.', "").lowercase() in extensions) {
+                    } else {
+                        val mediaName = LocalMediaPaths.documentName(name, mime) ?: continue
                         files.add(mapOf("file" to DocumentsContract.buildDocumentUriUsingTree(root, id).toString(),
-                            "name" to name, "parent" to relative.substringAfterLast('/'),
+                            "name" to mediaName, "parent" to relative.substringAfterLast('/'),
                             "bytes" to if (cursor.isNull(3)) 0L else cursor.getLong(3),
                             "modified" to if (cursor.isNull(4)) 0L else cursor.getLong(4)))
                     }
+                }
+                val extras = cursor.extras
+                if (extras.getBoolean(DocumentsContract.EXTRA_LOADING) || extras.getString(DocumentsContract.EXTRA_ERROR) != null) {
+                    throw IncompleteDirectory()
                 }
             } ?: error("目录不可读")
         }

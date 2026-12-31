@@ -84,6 +84,31 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         : null,
   );
   ForumThreadController? allReader;
+  ForumThreadController? _pendingReader;
+  VoidCallback? _cancelFavorite;
+  bool _leaving = false;
+
+  void _stopReading() {
+    if (_leaving) return;
+    _leaving = true;
+    _cancelFavorite?.call();
+    reader.stopReading();
+    allReader?.stopReading();
+    _pendingReader?.stopReading();
+  }
+
+  Future<void> _loadCandidate(
+    ForumThreadController candidate, {
+    Uri? pageUrl,
+  }) async {
+    _pendingReader = candidate;
+    try {
+      await candidate.refresh(pageUrl: pageUrl);
+    } finally {
+      _pendingReader = null;
+    }
+  }
+
   (String, double)? allAnchor;
   double allOffset = 0;
   bool switching = false, openingMagnet = false, openingLink = false;
@@ -96,7 +121,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   Future<void> saveReadingPosition() async {
     timer?.cancel();
     _save();
-    await writes.catchError((Object _) {});
+    await _writingPosition;
   }
 
   void _selectAtPress(Offset position) {
@@ -174,8 +199,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           widget.id,
           originalFloorNumbers: {for (final f in reader.floors) f.id: f.floor},
         );
-        await candidate.refresh(pageUrl: uri);
-        if (!mounted) {
+        await _loadCandidate(candidate, pageUrl: uri);
+        if (!mounted || _leaving) {
           candidate.dispose();
           return;
         }
@@ -186,6 +211,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         }
         reader.removeListener(_changed);
         allReader = reader;
+        _allOrigin = _origin;
+        _origin = null;
         allAnchor = anchor;
         allOffset = offset;
         reader = candidate;
@@ -193,8 +220,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       } else {
         if (allReader == null) {
           candidate = ForumThreadController(reader.repository, widget.id);
-          await candidate.refresh();
-          if (!mounted) {
+          await _loadCandidate(candidate);
+          if (!mounted || _leaving) {
             candidate.dispose();
             return;
           }
@@ -205,6 +232,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         reader = allReader ?? candidate!;
         candidate = null;
         allReader = null;
+        _origin = _allOrigin;
+        _allOrigin = null;
       }
       reader.addListener(_changed);
       keys.clear();
@@ -216,7 +245,12 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         if (allAnchor != null) {
           await _seek(allAnchor!.$1, allAnchor!.$2);
         } else if (scroll.hasClients) {
-          scroll.jumpTo(allOffset.clamp(0, scroll.position.maxScrollExtent));
+          scroll.jumpTo(
+            allOffset.clamp(
+              scroll.position.minScrollExtent,
+              scroll.position.maxScrollExtent,
+            ),
+          );
         }
       }
     } on Object catch (error) {
@@ -240,20 +274,16 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   final scroll = ScrollController();
   final showFirstFloor = ValueNotifier(false);
   bool returningToFirst = false;
-  bool get _startsAfterFirstPage {
-    final uri = reader.current;
-    return uri != null &&
-        JavbusForumParser.canonicalThreadUri(uri).queryParameters['page'] !=
-            '1';
-  }
+  bool get _startsAfterFirstPage => reader.previous != null;
 
   void _updateFirstFloorAction() {
     if (_startsAfterFirstPage) {
       showFirstFloor.value = true;
     } else if (scroll.hasClients) {
       final height = scroll.position.viewportDimension;
-      if (scroll.offset > height * 2) showFirstFloor.value = true;
-      if (scroll.offset < height * .5) showFirstFloor.value = false;
+      final before = scroll.position.extentBefore;
+      if (before > height * 2) showFirstFloor.value = true;
+      if (before < height * .5) showFirstFloor.value = false;
     }
   }
 
@@ -262,7 +292,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     if (!_startsAfterFirstPage) {
       _positionTrusted = true;
       if (scroll.hasClients) scroll.jumpTo(0);
-      _updateFirstFloorAction();
+      if (_origin != null) setState(() => _origin = null);
+      showFirstFloor.value = false;
       return;
     }
     timer?.cancel();
@@ -275,7 +306,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     );
     try {
       // Read separately so a failure leaves the current page and anchor intact.
-      await candidate.refresh(
+      await _loadCandidate(
+        candidate,
         pageUrl: onlyAuthor
             ? reader.current!.replace(
                 queryParameters: {
@@ -285,12 +317,9 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
               )
             : null,
       );
-      if (!mounted) return;
+      if (!mounted || _leaving) return;
       if (candidate.error != null) throw candidate.error!;
-      if (candidate.current == null ||
-          JavbusForumParser.canonicalThreadUri(candidate.current!)
-                  .queryParameters['page'] !=
-              '1') {
+      if (candidate.current == null || candidate.previous != null) {
         throw const CatalogFailure('网站未返回首楼页，已保留阅读位置，请重试');
       }
       reader.removeListener(_changed);
@@ -299,6 +328,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       candidate = null;
       reader.addListener(_changed);
       keys.clear();
+      _origin = null;
       _positionTrusted = true;
       _beginRestoration();
       await WidgetsBinding.instance.endOfFrame;
@@ -323,6 +353,10 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   final viewport = GlobalKey();
+  final _rowList = GlobalKey();
+  final _earlierRows = GlobalKey(), _laterRows = GlobalKey();
+  String? _origin, _allOrigin;
+  _ReaderRows? _cachedRows;
   final keys = <String, GlobalKey>{};
   // Keep geometry with the reader, without retaining offscreen image bytes.
   final imageSizes = <String, Size>{};
@@ -445,7 +479,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   bool composing = false;
   bool visited = false;
-  Future<void> writes = Future.value();
+  String? _savedPosition, _pendingPosition;
+  Future<void>? _writingPosition;
   String get positionKey => 'forum-reading/${widget.id}';
   @override
   void initState() {
@@ -522,12 +557,15 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         : null;
     try {
       final raw = await store.readRecord(positionKey);
-      if (raw != null) saved = jsonDecode(raw) as Map<String, dynamic>;
+      if (raw != null) {
+        saved = jsonDecode(raw) as Map<String, dynamic>;
+        _savedPosition = raw;
+      }
     } catch (_) {
       /* Fall back to the first page. */
     }
     final cached = await local;
-    if (!mounted) return;
+    if (!mounted || _leaving) return;
     if (cached?.board != null) {
       initialSummary = summary?.withPostFallback(cached) ?? cached;
     }
@@ -564,7 +602,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         timer?.cancel();
       },
     );
-    if (!mounted) return;
+    if (!mounted || _leaving) return;
     if (widget.fromFavorites &&
         reader.error is MissingForumThread &&
         ModalRoute.of(context)?.isCurrent == true &&
@@ -629,17 +667,20 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
   }
 
   void _changed() {
+    // Keep the same row at offset zero across page merges. Only move the
+    // origin back if a shorter response would leave blank space at the end.
+    if (_origin != null && !identical(_cachedRows?.floors, reader.floors)) {
+      final index = _rows;
+      _origin = _originFor(index, index.splitAt(_origin));
+    }
     _updateFirstFloorAction();
     final item = reader.item?.withPostFallback(initialSummary);
     if (item != null && !visited && !reader.loading) {
       visited = true;
       final scope = ProviderScope.containerOf(context, listen: false);
-      unawaited(
-        ref
-            .read(favoritesProvider.notifier)
-            .observe(item)
-            .catchError((Object _) {}),
-      );
+      _cancelFavorite = ref
+          .read(favoritesProvider.notifier)
+          .observeDetail(item);
       unawaited(
         store
             .visit(widget.id, 'post', summary: item)
@@ -741,12 +782,31 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         'offset': math.max(0, top - y),
         'page': JavbusForumParser.threadUri(widget.id, page: page).toString(),
       });
-      writes = writes
-          .catchError((Object _) {})
-          .then((_) => store.writeRecord(positionKey, value));
-      unawaited(writes.catchError((Object _) {}));
+      // Always replace the pending value, even when scrolling back to the
+      // last saved position while a different write is still in flight.
+      if (_writingPosition == null && value == _savedPosition) return;
+      _pendingPosition = value;
+      _writingPosition ??= _flushPositions(positionKey);
       return;
     }
+  }
+
+  // Finish a pending save even if the route goes away. Capture the key
+  // before disposal and only acknowledge successfully persisted positions.
+  Future<void> _flushPositions(String key) async {
+    while (_pendingPosition != null) {
+      final value = _pendingPosition!;
+      _pendingPosition = null;
+      if (value == _savedPosition) continue;
+      try {
+        await Future<void>.sync(() => store.writeRecord(key, value));
+        _savedPosition = value;
+      } catch (_) {
+        // A subsequent save can retry. Local storage must not block reading.
+        _savedPosition = null;
+      }
+    }
+    _writingPosition = null;
   }
 
   Future<void> _restoreAnchor(String target, double offset) async {
@@ -764,10 +824,11 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   Future<bool> _seek(String target, double offset) async {
     final epoch = _userScrollEpoch;
-    final rows = _entries();
+    final index = _rows;
+    final rows = index.entries;
     final parts = target.split(':');
     final pid = parts.first, block = int.tryParse(parts.last);
-    var rowIndex = rows.indexWhere((row) => row.key == target);
+    var rowIndex = index.indexes[target] ?? -1;
     if (rowIndex < 0 && block != null) {
       rowIndex = rows.indexWhere((row) {
         if (row.floor.id != pid) return false;
@@ -787,6 +848,11 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
       });
     }
     if (rowIndex < 0) return false;
+    // A jump inside a single variable-height list lays out all skipped rows.
+    // On first open, let the preceding rows grow upward from near the target.
+    if (!scroll.hasClients) {
+      _origin = _originFor(index, rowIndex - 1);
+    }
     final rowKey = rows[rowIndex].key;
     final visited = <(int, int, int), int>{};
     var attempts = 0, emptyFrames = 0;
@@ -808,7 +874,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           // Lazy slivers may correct their estimated offsets on the next
           // layout. Verify the actual anchor after each correction.
           for (var correction = 0; correction < 4; correction++) {
-            await WidgetsBinding.instance.endOfFrame;
+            if (correction > 0) await WidgetsBinding.instance.endOfFrame;
             if (!mounted || !scroll.hasClients || epoch != _userScrollEpoch) {
               return false;
             }
@@ -842,7 +908,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         if (box is! RenderBox || !box.hasSize) return false;
         final top = box.localToGlobal(Offset.zero).dy;
         final mountedRows = <(int, RenderBox)>[];
-        for (var i = 0; i < rows.length; i++) {
+        for (final i in _mountedRows(rows.length)) {
           final node = keys[rows[i].key]?.currentContext?.findRenderObject();
           if (node is RenderBox && node.attached && node.hasSize) {
             mountedRows.add((i, node));
@@ -900,6 +966,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
     timeTicks.dispose();
     timer?.cancel();
     _save();
+    _stopReading();
     reader.removeListener(_changed);
     reader.dispose();
     allReader?.dispose();
@@ -1234,13 +1301,18 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
           item?.board?.label ?? initialSummary?.board?.label ?? '帖子详情';
       final body = _body(item);
       if (widget.paneActions == null) {
-        return Scaffold(
-          resizeToAvoidBottomInset: false,
-          appBar: AppBar(
-            title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-            actions: [...actions, const SizedBox(width: 8)],
+        return PopScope<Object?>(
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) _stopReading();
+          },
+          child: Scaffold(
+            resizeToAvoidBottomInset: false,
+            appBar: AppBar(
+              title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+              actions: [...actions, const SizedBox(width: 8)],
+            ),
+            body: body,
           ),
-          body: body,
         );
       }
       return Column(
@@ -1264,6 +1336,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
 
   Widget _body(CatalogItem? item) {
     if (item == null) {
+      _cachedRows = null;
       if (!reader.loading && reader.error is MissingForumThread) {
         return Center(
           child: StatusView(
@@ -1294,9 +1367,78 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
         ),
       );
     }
-    final rows = _entries(), colors = context.theme.colors;
-    final rowIndexes = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
+    final index = _rows;
+    final rows = index.entries, colors = context.theme.colors;
     final views = item.postViews ?? initialSummary?.postViews;
+    final split = index.splitAt(_origin);
+
+    Widget buildRow(BuildContext context, int i) {
+      final row = rows[i], floor = row.floor;
+      return _width(
+        Padding(
+          key: keys.putIfAbsent(row.key, GlobalKey.new),
+          padding: EdgeInsets.fromLTRB(
+            20 +
+                switch (row.block) {
+                  -1 => -ForumCommentLayout.avatarInset,
+                  -2 =>
+                    ForumCommentLayout.replyIndent -
+                        ForumCommentLayout.avatarInset,
+                  _ => floor.floor == 1 ? 0.0 : ForumCommentLayout.contentInset,
+                },
+            0,
+            20,
+            _rowGap(rows, i),
+          ),
+          child: row.block == -1
+              ? _floorHeader(row, views)
+              : row.block == -4
+              ? _timeLabel(floor.time!)
+              : row.block == -3
+              ? ForumSignature(
+                  key: ValueKey('signature-${floor.id}'),
+                  children: [
+                    for (final block in floor.signature)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: _block(block, floor, signature: true),
+                      ),
+                  ],
+                )
+              : row.block == -2
+              ? ListenableBuilder(
+                  listenable: reader.comments[floor.id]!,
+                  builder: (_, _) => _comments(floor),
+                )
+              : row.quote.isNotEmpty
+              ? _quote(row)
+              : _block(row.content!, floor),
+        ),
+        key: ValueKey(row.key),
+      );
+    }
+
+    SliverList rowList({required bool earlier}) {
+      int documentIndex(int i) => earlier ? split - 1 - i : split + i;
+      return SliverList(
+        key: earlier
+            ? _earlierRows
+            : split > 0
+            ? _laterRows
+            : _rowList,
+        delegate: SliverChildBuilderDelegate(
+          (context, i) => buildRow(context, documentIndex(i)),
+          childCount: earlier ? split : rows.length - split,
+          semanticIndexCallback: (_, i) => documentIndex(i),
+          findChildIndexCallback: (key) {
+            final i = key is ValueKey<String> ? index.indexes[key.value] : null;
+            if (i == null || earlier != (i < split)) return null;
+            return earlier ? split - 1 - i : i - split;
+          },
+        ),
+      );
+    }
+
     final content = ColoredBox(
       color: colors.card,
       child: Column(
@@ -1312,6 +1454,7 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                     child: CustomScrollView(
                       key: ValueKey('reader-${widget.id}'),
                       controller: scroll,
+                      center: split > 0 ? _laterRows : null,
                       physics: const AlwaysScrollableScrollPhysics(),
                       slivers: [
                         if (reader.loadingEarlier)
@@ -1351,74 +1494,8 @@ class RemotePostReaderState extends ConsumerState<RemotePostReader>
                             ),
                           ),
                         ),
-                        SliverList.builder(
-                          itemCount: rows.length,
-                          findChildIndexCallback: (key) =>
-                              key is ValueKey<String>
-                              ? rowIndexes[key.value]
-                              : null,
-                          itemBuilder: (context, i) {
-                            final row = rows[i], floor = row.floor;
-                            final beforeReplies =
-                                i + 1 < rows.length && rows[i + 1].block == -2;
-                            return _width(
-                              Padding(
-                                key: keys.putIfAbsent(row.key, GlobalKey.new),
-                                padding: EdgeInsets.fromLTRB(
-                                  20 +
-                                      switch (row.block) {
-                                        -1 => -ForumCommentLayout.avatarInset,
-                                        -2 =>
-                                          ForumCommentLayout.replyIndent -
-                                              ForumCommentLayout.avatarInset,
-                                        _ =>
-                                          floor.floor == 1
-                                              ? 0.0
-                                              : ForumCommentLayout.contentInset,
-                                      },
-                                  0,
-                                  20,
-                                  row.block == -2 ||
-                                          row.block == -4 ||
-                                          (row.block == -1 &&
-                                              _timeInHeader(floor)) ||
-                                          beforeReplies
-                                      ? 8
-                                      : floor.floor == 1
-                                      ? 10
-                                      : ForumCommentLayout.textGap,
-                                ),
-                                child: row.block == -1
-                                    ? _floorHeader(row, views)
-                                    : row.block == -4
-                                    ? _timeLabel(floor.time!)
-                                    : row.block == -3
-                                    ? ForumSignature(
-                                        key: ValueKey('signature-${floor.id}'),
-                                        children: [
-                                          for (final block in floor.signature)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                bottom: 6,
-                                              ),
-                                              child: _block(
-                                                block,
-                                                floor,
-                                                signature: true,
-                                              ),
-                                            ),
-                                        ],
-                                      )
-                                    : row.block == -2
-                                    ? _comments(floor)
-                                    : row.quote.isNotEmpty
-                                    ? _quote(row)
-                                    : _block(row.content!, floor),
-                              ),
-                              key: ValueKey(row.key),
-                            );
-                          },
-                        ),
+                        if (split > 0) rowList(earlier: true),
+                        rowList(earlier: false),
                         SliverToBoxAdapter(
                           child: Padding(
                             padding:

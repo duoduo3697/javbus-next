@@ -36,6 +36,14 @@ class _MessageReads extends SiteMessagesRepository {
   }
 }
 
+class _DelayedUnread extends SiteNoticeRepository {
+  _DelayedUnread(super.account);
+  final first = Completer<bool?>();
+  int checks = 0;
+  @override
+  Future<bool?> unread() async => ++checks == 1 ? first.future : false;
+}
+
 void main() {
   testWidgets(
     'inbox displays before badge and retries the failed refresh, not the next page',
@@ -79,6 +87,93 @@ void main() {
       expect(repo.requests, [null, null, null]);
     },
   );
+
+  testWidgets(
+    'merged reminders render before badge and a badge retry does not read another category or page',
+    (tester) async {
+      final site = NoticeFixture();
+      final auth = await authenticated(site.adapter);
+      addTearDown(auth.dispose);
+      final owner = auth.user!.owner;
+      final repo = _DelayedUnread(SiteAccountRepository(auth));
+      final updates = <bool>[];
+      final feed = SiteNoticeFeed(repo, owner, onUnread: updates.add);
+      addTearDown(feed.dispose);
+      var published = false;
+      feed.addListener(() {
+        if (feed.loaded && !repo.first.isCompleted) published = true;
+      });
+      SharedPreferences.setMockInitialValues({'mainEntry': '/me'});
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesProvider.overrideWithValue(prefs),
+            localStoreProvider.overrideWithValue(MemoryStore()),
+            authRepositoryProvider.overrideWithValue(auth),
+            siteNoticeFeedProvider(owner).overrideWithValue(feed),
+          ],
+          child: const JNextApp(initialLocation: '/me/messages'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(repo.checks, 1);
+      expect(published, isTrue);
+      expect(updates, isEmpty);
+      expect(find.text('虚构系统提醒 80'), findsOneWidget);
+      expect(feed.hasMore, isTrue);
+      await tester.tap(find.text('未读'));
+      await tester.pump();
+      final calls = site.adapter.calls.length;
+      repo.first.complete(null);
+      await tester.pumpAndSettle();
+      expect(updates, isEmpty);
+      expect(find.text('网站未读状态暂未确认，消息红点保留上次结果'), findsOneWidget);
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(updates, [false]);
+      expect(repo.checks, 2);
+      expect(site.adapter.calls, hasLength(calls));
+      expect(feed.items, hasLength(30));
+      expect(find.text('虚构系统提醒 80'), findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+    },
+  );
+
+  for (final leave in [true, false]) {
+    test(
+      'late reminder badge is discarded after ${leave ? "leaving" : "session change"}',
+      () async {
+        final auth = await authenticated(NoticeFixture().adapter);
+        addTearDown(auth.dispose);
+        final repo = _DelayedUnread(SiteAccountRepository(auth));
+        final updates = <bool>[];
+        final feed = SiteNoticeFeed(
+          repo,
+          auth.user!.owner,
+          onUnread: updates.add,
+        );
+        final published = Completer<void>();
+        feed.addListener(() {
+          if (feed.loaded && !published.isCompleted) published.complete();
+        });
+        final loading = feed.load();
+        await published.future;
+        expect(feed.items, hasLength(30));
+        expect(repo.checks, 1);
+        if (leave) {
+          feed.dispose();
+        } else {
+          addTearDown(feed.dispose);
+          auth.revision++;
+        }
+        repo.first.complete(false);
+        await loading;
+        expect(updates, isEmpty);
+      },
+    );
+  }
 
   testWidgets('failed reminder loading is never presented as an empty inbox', (
     tester,

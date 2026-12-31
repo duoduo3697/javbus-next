@@ -22,7 +22,7 @@ class ShizukuMediaClient(private val context: Context, private val serviceTag: S
     private val main = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences("local-media-shizuku", 0)
     private val args = Shizuku.UserServiceArgs(ComponentName(context, ShizukuMediaService::class.java))
-        .daemon(false).processNameSuffix(if (serviceTag == "local-media") "local_media" else "backup_media").tag(serviceTag).version(2)
+        .daemon(false).processNameSuffix(if (serviceTag == "local-media") "local_media" else "backup_media").tag(serviceTag).version(3)
     @Volatile private var remote: IShizukuMediaService? = null
     @Volatile private var initializedBinder: IBinder? = null
     @Volatile private var ready: CountDownLatch? = null
@@ -125,6 +125,15 @@ class ShizukuMediaClient(private val context: Context, private val serviceTag: S
     fun scan(token: String): List<Map<String, Any>> {
         val root = root(token)
         val api = service()
+        try {
+            return scan(root, api)
+        } catch (error: Exception) {
+            // The client can stop mid-directory, e.g. at the aggregate entry limit.
+            runCatching { api.endScan() }
+            throw error
+        }
+    }
+    private fun scan(root: String, api: IShizukuMediaService): List<Map<String, Any>> {
         val files = mutableListOf<Map<String, Any>>()
         val found = mutableSetOf<String>()
         val queue = java.util.ArrayDeque<String>().apply { add("") }
@@ -137,6 +146,7 @@ class ShizukuMediaClient(private val context: Context, private val serviceTag: S
             var offset = 0
             var snapshot: String? = null
             do {
+                if (offset > 0) checkPermission()
                 val page = JSONObject(api.entries(root, parent, offset))
                 val current = page.getString("snapshot")
                 check(snapshot == null || snapshot == current) { "扫描期间目录发生变化，请重新扫描" }

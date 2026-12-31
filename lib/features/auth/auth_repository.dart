@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cookie_jar/cookie_jar.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,7 +18,7 @@ class AuthRepository extends ChangeNotifier {
     required this.store,
     JavbusClient? client,
     JavbusClient Function()? loginClient,
-  }) : client = client ?? JavbusClient(),
+  }) : client = client ?? JavbusClient.forSession(),
        _loginClient = loginClient ?? (() => JavbusClient()) {
     this.client.onCookiesChanged = persist;
     this.client.onLoginRequired = expire;
@@ -34,6 +35,7 @@ class AuthRepository extends ChangeNotifier {
   int? loginRevision;
   bool _disposed = false;
   Future<void> _writes = Future.value();
+  (int, Digest)? _savedSession;
   Future<void>? _verification;
   Future<void> _serialize(Future<void> Function() action) {
     final result = _writes.then((_) => action());
@@ -43,6 +45,13 @@ class AuthRepository extends ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  Digest _fingerprint(String raw) => sha256.convert(utf8.encode(raw));
+
+  Future<void> _clearSession() {
+    _savedSession = null;
+    return store.clear();
   }
 
   /// Only local encrypted I/O before runApp; network verification runs separately.
@@ -56,10 +65,11 @@ class AuthRepository extends ChangeNotifier {
         decodeCookies(Map<String, dynamic>.from(value['cookies'] as Map)),
         owner: user!.owner,
       );
+      _savedSession = (revision, _fingerprint(raw));
       status = '会话待验证';
     } on Object {
       user = null;
-      await store.clear();
+      await _clearSession();
     }
   }
 
@@ -67,7 +77,15 @@ class AuthRepository extends ChangeNotifier {
     final ticket = revision;
     return _serialize(() async {
       if (ticket != revision || user == null || _disposed) return;
-      await store.write(encodeSession(user!.toJson(), client.cookies));
+      // Expiry keeps the account name for re-login, but detaches the jar.
+      if (!verified && client.accountOwner == null) return;
+      final raw = encodeSession(user!.toJson(), client.cookies);
+      final key = (ticket, _fingerprint(raw));
+      if (_savedSession == key) return;
+      // A failed platform write leaves the actual stored value uncertain.
+      _savedSession = null;
+      await store.write(raw);
+      if (ticket == revision) _savedSession = key;
     });
   }
 
@@ -95,7 +113,7 @@ class AuthRepository extends ChangeNotifier {
         verified = false;
         status = '登录已失效，请重新登录';
         client.replaceCookies(DefaultCookieJar());
-        await _serialize(store.clear);
+        await _serialize(_clearSession);
         _notify();
         throw const CatalogFailure('登录已失效，请重新登录');
       }
@@ -215,14 +233,17 @@ class AuthRepository extends ChangeNotifier {
       if (ticket != revision || !identical(_login, transport)) {
         throw const CatalogFailure('登录已取消，请重试');
       }
-      await store.write(encodeSession(identity.toJson(), transport.cookies));
+      final raw = encodeSession(identity.toJson(), transport.cookies);
+      _savedSession = null;
+      await store.write(raw);
       if (ticket != revision || !identical(_login, transport)) {
         // A cancellation during native I/O must not survive the next launch.
         // Subsequent login/logout storage operations remain queued after this.
-        await store.clear();
+        await _clearSession();
         throw const CatalogFailure('登录已取消，请重试');
       }
       revision++;
+      _savedSession = (revision, _fingerprint(raw));
       user = identity;
       loginRevision = revision;
       verified = true;
@@ -294,7 +315,7 @@ class AuthRepository extends ChangeNotifier {
     status = '登录已失效，请重新登录';
     client.replaceCookies(DefaultCookieJar());
     try {
-      await _serialize(store.clear);
+      await _serialize(_clearSession);
     } finally {
       _notify();
     }
@@ -314,7 +335,7 @@ class AuthRepository extends ChangeNotifier {
     cancelLogin();
     client.replaceCookies(DefaultCookieJar());
     try {
-      await _serialize(store.clear);
+      await _serialize(_clearSession);
     } catch (_) {
       status = '本机会话清除失败，请重试退出';
       _notify();

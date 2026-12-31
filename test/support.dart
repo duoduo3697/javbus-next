@@ -95,7 +95,10 @@ class MemoryStore implements LocalStore {
   final values = <String, String>{};
   final histories = <String, List<String>>{};
   @override
-  Future<Map<String, DateTime>> historyTimes(String kind) async => {};
+  Future<Map<String, DateTime>> historyTimes(String kind) async => {
+    for (final id in histories[kind] ?? const <String>[])
+      id: DateTime(2025, 1, 2, 12),
+  };
   @override
   Future<String?> readRecord(String key) async => values[key];
   @override
@@ -195,9 +198,10 @@ class TestCatalogRepository implements CatalogRepository {
   @override
   Future<CatalogItem?> summary(String id) async => find(id);
   @override
-  Future<List<CatalogItem>> summaries(Iterable<String> ids) async => [
-    for (final id in ids) ?await summary(id),
-  ];
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  }) async => [for (final id in ids) ?await summary(id)];
   @override
   Future<List<CatalogGenre>> fetchGenres() async => [];
   @override

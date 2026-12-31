@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -53,8 +54,28 @@ class LocalMediaPage extends ConsumerStatefulWidget {
   ConsumerState<LocalMediaPage> createState() => _LocalMediaPageState();
 }
 
+// The repository replaces each immutable list independently. A progress or
+// error notification alone doesn't change the number of indexed files.
+class _DirectoryCounts {
+  List<LocalVideo> _files = const [];
+  final _counts = <String, int>{};
+
+  Map<String, int> forFiles(List<LocalVideo> files) {
+    if (identical(files, _files)) return _counts;
+    _counts.clear();
+    for (final file in files) {
+      final token = file.directory;
+      _counts[token] = (_counts[token] ?? 0) + 1;
+    }
+    _files = files;
+    return _counts;
+  }
+}
+
 class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
   late final repository = ref.read(localMediaProvider);
+  late final _videoCounts = _DirectoryCounts();
+  late final _imageCounts = _DirectoryCounts();
   bool busy = false;
   String summaryKey = '';
   Future<List<CatalogItem>>? summaries;
@@ -93,6 +114,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
   }
 
   Future<void> _add() async {
+    final match = !widget.pictures;
     var enhanced = false;
     if (repository.platform.supportsShizuku) {
       final type = await chooseAppMenu<String>(
@@ -123,11 +145,12 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       if (directory == null || !mounted) return;
       await repository.add(directory);
       await repository.scan(directory);
-      await _match();
+      if (mounted && match) await _match();
     });
   }
 
   Future<void> _scan() => _run(() async {
+    final match = !widget.pictures;
     await repository.load();
     var failures = 0;
     for (final directory in [...repository.directories]) {
@@ -138,7 +161,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       }
       if (!mounted) return;
     }
-    if (!widget.pictures) await _match();
+    if (mounted && match) await _match();
     if (mounted) {
       setState(
         () => message = failures > 0
@@ -171,8 +194,9 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
   }
 
   Future<void> _scanDirectory(MediaDirectory directory) => _run(() async {
+    final match = !widget.pictures;
     await repository.scan(directory);
-    await _match();
+    if (mounted && match) await _match();
   });
 
   Widget _directoryIssues() => Column(
@@ -404,17 +428,18 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
   List<LocalVideo> _playbackFiles({LocalVideo? selected}) {
     final account = owner;
     final seen = <String>{};
+    final group = widget.groupId == null
+        ? null
+        : repository
+              .groupsFor(account)
+              .where((g) => g.id == widget.groupId)
+              .firstOrNull;
     return [
       for (final file in repository.videos)
         if (file.available &&
             _visible(file, account) &&
             (widget.groupId == null ||
-                repository
-                    .groupsFor(account)
-                    .any(
-                      (g) =>
-                          g.id == widget.groupId && g.files.contains(file.id),
-                    )) &&
+                group?.files.contains(file.id) == true) &&
             (widget.pendingOnly || seen.add(file.bindings[account] ?? file.id)))
           selected != null &&
                   account != null &&
@@ -461,6 +486,8 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
       listenable: repository,
       builder: (context, _) {
         if (widget.management) {
+          final videos = _videoCounts.forFiles(repository.videos);
+          final images = _imageCounts.forFiles(repository.images);
           return PageFrame(
             title: '目录管理',
             maxWidth: SettingsMetrics.detailWidth,
@@ -487,7 +514,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                           title: directory.name,
                           icon: FLucideIcons.folder,
                           subtitle:
-                              '${directory.usesShizuku ? 'Shizuku · ' : ''}${repository.videos.where((v) => v.directory == directory.token).length} 个视频文件 · ${repository.images.where((v) => v.directory == directory.token).length} 张图片',
+                              '${directory.usesShizuku ? 'Shizuku · ' : ''}${videos[directory.token] ?? 0} 个视频文件 · ${images[directory.token] ?? 0} 张图片',
                           onTap: busy ? null : () => _directoryMenu(directory),
                         ),
                     ],
@@ -613,30 +640,9 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
         body: const Center(child: Text('影片组已不存在或账号已切换')),
       );
     }
-    final display = <_FilmEntry>[
-      if (current != null)
-        ...entries.where((e) => e.ids.any(current.files.contains))
-      else ...[
-        for (final group in virtual)
-          if (entries.where((e) => e.ids.any(group.files.contains)).toList()
-              case final members when members.isNotEmpty)
-            _FilmEntry(
-              [for (final e in members) ...e.files],
-              MovieCardContent(
-                hasAction: true,
-                title: group.name,
-                history: '影片组 · ${members.length} ${pending ? '个文件' : '部影片'}',
-              ),
-              _FilmGroupCover([for (final e in members) e.poster]),
-              group: group,
-            ),
-        ...entries.where(
-          (e) => !virtual.any((g) => e.ids.any(g.files.contains)),
-        ),
-      ],
-    ];
-    MovieGridMetrics? geometry;
-    Object? geometryKey;
+    final display = current == null
+        ? _groupedFilms(entries, virtual, pending: pending)
+        : entries.where((e) => e.ids.any(current.files.contains)).toList();
     final body = MovieCardGestures(
       child: PullRefresh(
         onRefresh: busy ? () async {} : _scan,
@@ -750,68 +756,43 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                 ),
               )
             else
-              SliverLayoutBuilder(
-                builder: (context, constraints) {
-                  final size = movieTablet(context)
-                      ? ref.watch(movieCardSizeProvider)
-                      : MovieCardSize.medium;
-                  final key = (
-                    constraints.crossAxisExtent,
-                    MediaQuery.of(context),
-                    Theme.of(context),
-                    size,
-                  );
-                  if (geometryKey != key) {
-                    geometryKey = key;
-                    geometry = MovieGridMetrics(
-                      context,
-                      constraints.crossAxisExtent,
-                      size,
-                      contents: [for (final entry in display) entry.content],
-                    );
-                  }
-                  return SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
-                    sliver: SliverGrid(
-                      gridDelegate: geometry!.delegate,
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final entry = display[index];
-                        return MovieCard(
-                          trimPosterBorder: entry.group == null && !pending,
-                          key: ValueKey(entry.id),
-                          id: entry.id,
-                          content: entry.content,
-                          poster: entry.poster,
-                          onTap: busy
-                              ? null
-                              : entry.group == null
-                              ? () => _playGroup(entry.files)
-                              : () => Navigator.of(context, rootNavigator: true)
-                                    .push(
-                                      MaterialPageRoute(
-                                        builder: (_) => LocalMediaPage(
-                                          pendingOnly: pending,
-                                          source: source,
-                                          groupId: entry.group!.id,
-                                          groupOwner: account,
-                                        ),
-                                      ),
-                                    ),
-                          onLongPress: busy
-                              ? null
-                              : entry.group != null
-                              ? () => _filmGroupMenu(entry.group!, entries)
-                              : () => _entryMenu(entry, entries, current),
-                          metadataAction: CardActionButton(
-                            label: entry.group == null ? '管理本地文件' : '管理影片组',
-                            onPressed: busy
-                                ? null
-                                : entry.group != null
-                                ? () => _filmGroupMenu(entry.group!, entries)
-                                : () => _entryMenu(entry, entries, current),
+              _LocalFilmGrid(
+                key: ValueKey(account),
+                entries: display,
+                itemBuilder: (context, index) {
+                  final entry = display[index];
+                  return MovieCard(
+                    trimPosterBorder: entry.group == null && !pending,
+                    key: ValueKey(entry.id),
+                    id: entry.id,
+                    content: entry.content,
+                    poster: entry.poster,
+                    onTap: busy
+                        ? null
+                        : entry.group == null
+                        ? () => _playGroup(entry.files)
+                        : () => Navigator.of(context, rootNavigator: true).push(
+                            MaterialPageRoute(
+                              builder: (_) => LocalMediaPage(
+                                pendingOnly: pending,
+                                source: source,
+                                groupId: entry.group!.id,
+                                groupOwner: account,
+                              ),
+                            ),
                           ),
-                        );
-                      }, childCount: display.length),
+                    onLongPress: busy
+                        ? null
+                        : entry.group != null
+                        ? () => _filmGroupMenu(entry.group!, entries)
+                        : () => _entryMenu(entry, entries, current),
+                    metadataAction: CardActionButton(
+                      label: entry.group == null ? '管理本地文件' : '管理影片组',
+                      onPressed: busy
+                          ? null
+                          : entry.group != null
+                          ? () => _filmGroupMenu(entry.group!, entries)
+                          : () => _entryMenu(entry, entries, current),
                     ),
                   );
                 },
@@ -840,6 +821,131 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
   }
 }
 
+class _LocalFilmGrid extends ConsumerStatefulWidget {
+  const _LocalFilmGrid({
+    super.key,
+    required this.entries,
+    required this.itemBuilder,
+    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 80),
+    this.contentAt,
+    this.filtered = false,
+    this.emptyMessage,
+  });
+  final List<_FilmEntry> entries;
+  final IndexedWidgetBuilder itemBuilder;
+  final EdgeInsets padding;
+  final MovieCardContent Function(int)? contentAt;
+  final bool filtered;
+  final String? emptyMessage;
+
+  @override
+  ConsumerState<_LocalFilmGrid> createState() => _LocalFilmGridState();
+}
+
+class _LocalFilmGridState extends ConsumerState<_LocalFilmGrid> {
+  MovieGridMetrics? _complete, _visible;
+  SliverConstraints? _viewport;
+  Object? _layout;
+
+  @override
+  void didUpdateWidget(_LocalFilmGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final entries = widget.entries;
+    if (identical(entries, oldWidget.entries) &&
+        widget.contentAt == oldWidget.contentAt) {
+      return;
+    }
+    if (entries.length != oldWidget.entries.length) {
+      _viewport = null;
+      _layout = null;
+      return;
+    }
+    for (var i = 0; i < entries.length; i++) {
+      final old = oldWidget.entries[i];
+      if (old.id != entries[i].id) {
+        _viewport = null;
+        _layout = null;
+        return;
+      }
+      final content = widget.contentAt?.call(i) ?? entries[i].content;
+      if (!content.sameLayout(oldWidget.contentAt?.call(i) ?? old.content)) {
+        _layout = null;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tablet = movieTablet(context);
+    final size = tablet
+        ? ref.watch(movieCardSizeProvider)
+        : MovieCardSize.medium;
+    final entries = widget.entries;
+    if (entries.isEmpty && widget.emptyMessage != null) {
+      _visible = null;
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(child: Text(widget.emptyMessage!)),
+      );
+    }
+    final style = (
+      tablet,
+      size,
+      MediaQuery.textScalerOf(context),
+      Directionality.of(context),
+      Theme.of(context).textTheme.bodyMedium,
+    );
+    // Install fresh action callbacks on updates, even when row heights match.
+    Widget? grid;
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final before = _viewport;
+        _viewport = constraints;
+        final width = constraints.crossAxisExtent;
+        if (before?.crossAxisExtent == width && grid != null) return grid!;
+        final previous = _visible;
+        final layout = (width, style);
+        if (_layout != layout || previous == null) {
+          _layout = layout;
+          _visible = MovieGridMetrics.indexed(
+            context,
+            width,
+            size,
+            ids: [for (final entry in entries) entry.id],
+            count: entries.length,
+            contentAt: widget.contentAt ?? (index) => entries[index].content,
+            previous: _complete,
+          );
+        }
+        final metrics = _visible!;
+        // Keep the full set of measurements while the selection is filtered.
+        if (!widget.filtered) _complete = metrics;
+        final correction = const MovieGridAnchor().correction(
+          context,
+          before,
+          constraints,
+          previous,
+          metrics,
+          widget.padding,
+        );
+        return grid = GridScrollCorrection(
+          correction: correction,
+          child: SliverPadding(
+            padding: widget.padding,
+            sliver: SliverGrid(
+              gridDelegate: metrics.delegate,
+              delegate: SliverChildBuilderDelegate(
+                widget.itemBuilder,
+                childCount: entries.length,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _LocalVideoPoster extends ConsumerWidget {
   const _LocalVideoPoster({required this.video});
   final LocalVideo video;
@@ -858,21 +964,26 @@ class _LocalVideoPoster extends ConsumerWidget {
       ),
     );
     if (!video.available) return placeholder;
+    final source = localVideoThumbnailProvider(video);
+    final image = CachedBytesImage(
+      identity: ('local-thumbnail', video.id, video.bytes, video.modified),
+      scope: scope,
+      load: () async {
+        final bytes = await ref.read(source.future);
+        if (bytes == null) throw StateError('Thumbnail unavailable');
+        return bytes;
+      },
+    );
+    // Subscribe on a miss so leaving the grid cancels a queued read. A warm
+    // bitmap still paints synchronously without re-reading the file.
+    if (!image.isCached && ref.watch(source).asData?.value == null) {
+      return placeholder;
+    }
     return ColoredBox(
       color: context.theme.colors.muted,
       child: Image(
         key: ValueKey((scope, video.id, video.bytes, video.modified)),
-        image: CachedBytesImage(
-          identity: ('local-thumbnail', video.id, video.bytes, video.modified),
-          scope: scope,
-          load: () async {
-            final bytes = await ref.read(
-              localVideoThumbnailProvider(video).future,
-            );
-            if (bytes == null) throw StateError('Thumbnail unavailable');
-            return bytes;
-          },
-        ),
+        image: image,
         fit: video.isImage ? BoxFit.cover : BoxFit.contain,
         alignment: Alignment.center,
         frameBuilder: (_, child, frame, synchronous) =>

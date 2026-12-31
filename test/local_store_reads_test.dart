@@ -136,7 +136,7 @@ void main() {
             .single['arguments'],
         ['favorite-time/$owner/$id', favoriteKey],
       );
-      expect(writes.last['arguments'], ['catalog-summary/$id']);
+      expect(writes.last['arguments'], [id]);
       writes.clear();
       await store.observeFavorites(
         owner,
@@ -147,7 +147,7 @@ void main() {
         (op) => (op['sql'] as String).contains('SELECT id FROM favorites'),
       );
       expect(cleanups.single['arguments'], [
-        for (var i = 0; i < 5; i++) 'catalog-summary/javbus:movie:$i',
+        for (var i = 0; i < 5; i++) 'javbus:movie:$i',
       ]);
       expect(
         writes.any((op) => (op['arguments'] as List).contains(favoriteKey)),
@@ -161,10 +161,24 @@ void main() {
       expect(writes[1]['arguments'], [
         for (final id in ids) 'forum-reading/$id',
       ]);
-      expect(writes[2]['arguments'], [
-        for (final id in ids) 'catalog-summary/$id',
-      ]);
+      expect(writes[2]['arguments'], ids);
       expect(writes[2]['sql'], contains('SELECT id FROM favorites'));
+      writes.clear();
+      await store.removeHistories('movie', []);
+      await store.observeFavorites(owner, {}, {});
+      expect(writes, isEmpty);
+      final many = List.generate(1001, (i) => "javbus:movie:'_%$i");
+      await store.removeHistories('movie', many);
+      final batches = cleanups.toList();
+      expect(batches, hasLength(3));
+      expect(batches.expand((op) => op['arguments'] as List), many);
+      for (final op in batches) {
+        final sql = op['sql'] as String;
+        final args = op['arguments'] as List;
+        expect(args.length, lessThanOrEqualTo(500));
+        expect('?'.allMatches(sql), hasLength(args.length));
+        expect(sql, isNot(contains('javbus:movie:')));
+      }
       writes.clear();
       await store.setFavorite(
         id,

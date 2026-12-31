@@ -63,8 +63,8 @@ final fc2MovieRangeProvider = NotifierProvider<Fc2MovieRange, MovieRange>(
 );
 
 class Fc2MovieRange extends MovieRangeController {
-  @override
-  String get preferenceKey => 'library.fc2.movieRange';
+  Fc2MovieRange() : super('library.fc2.movieRange', MovieRange.all);
+
   @override
   MovieRange get fallback {
     try {

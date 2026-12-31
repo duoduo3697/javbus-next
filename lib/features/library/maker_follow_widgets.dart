@@ -119,7 +119,7 @@ class MakerLibraryFeed extends ConsumerWidget {
     return ContentFeed(
       key: PageStorageKey(('maker-library', profile?.owner, scope)),
       query: FeedQuery(ContentKind.movie, filter: scope),
-      groupMoviesByDate: true,
+      groupMoviesByDate: selected?.startsWith('javbus:series:') != true,
       onRefresh: sync,
       onFirstPage: selected == null || !selected.startsWith('javbus:studio:')
           ? null

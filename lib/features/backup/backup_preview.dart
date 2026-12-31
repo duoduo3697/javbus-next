@@ -438,6 +438,13 @@ BackupBundle _linkedBundle(
   };
   final all = {for (final r in media) r.id};
   if (all.length != media.length) throw const BackupFailure('媒体记录重复');
+  late final linkedMatches = <(String, String)>{
+    for (final video in media)
+      if (video.kind == 'video' && ids.contains(video.id))
+        if (video.data['bindings'] case final Map<String, dynamic> bindings)
+          for (final binding in bindings.entries)
+            if (binding.value is String) (binding.key, binding.value as String),
+  };
   final result = <BackupRecord>[];
   for (final key in ['local_media', 'media_library']) {
     for (final r in bundle.modules[key] ?? <BackupRecord>[]) {
@@ -451,11 +458,7 @@ BackupBundle _linkedBundle(
           );
         }
       } else if (r.kind == 'match') {
-        if (media.any(
-          (v) => ids.contains(v.id) && v.data['bindings']?[r.owner] == r.id,
-        )) {
-          result.add(r);
-        }
+        if (linkedMatches.contains((r.owner, r.id))) result.add(r);
       } else if (ids.contains(r.id)) {
         result.add(
           pending

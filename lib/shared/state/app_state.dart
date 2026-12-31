@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app/theme.dart';
 import '../data/catalog.dart';
 import '../data/cache_snapshots.dart';
 import '../../features/profile/profile_repository.dart';
@@ -25,20 +27,31 @@ final localStoreProvider = Provider<LocalStore>(
 final catalogProvider = Provider<CatalogRepository>(
   (ref) => throw StateError('catalogProvider must be initialized'),
 );
+// Keep Bus, DB and FC2 writes independent. The old shared preference is
+// read only until each of Bus and DB has its own explicit choice.
 final movieRangeProvider = NotifierProvider<MovieRangeController, MovieRange>(
-  MovieRangeController.new,
+  () => MovieRangeController('library.bus.movieRange', MovieRange.busDefault),
+);
+final dbMovieRangeProvider = NotifierProvider<MovieRangeController, MovieRange>(
+  () => MovieRangeController('library.db.movieRange', MovieRange.all),
 );
 
 class MovieRangeController extends Notifier<MovieRange> {
-  String get preferenceKey => 'library.movieRange';
-  MovieRange get fallback => MovieRange.all;
+  MovieRangeController(this.preferenceKey, this.defaultRange);
+  final String preferenceKey;
+  final MovieRange defaultRange;
+
+  MovieRange get fallback => _read('library.movieRange') ?? defaultRange;
+
+  MovieRange? _read(String key) =>
+      switch (ref.read(preferencesProvider).get(key)) {
+        'all' => MovieRange.all,
+        'magnet' => MovieRange.magnet,
+        _ => null,
+      };
+
   @override
-  MovieRange build() =>
-      ref.read(preferencesProvider).getString(preferenceKey) == null
-      ? fallback
-      : ref.read(preferencesProvider).getString(preferenceKey) == 'magnet'
-      ? MovieRange.magnet
-      : MovieRange.all;
+  MovieRange build() => _read(preferenceKey) ?? fallback;
 
   Future<void> _pending = Future.value();
   Future<void> select(
@@ -46,17 +59,20 @@ class MovieRangeController extends Notifier<MovieRange> {
     Future<void> Function()? beforePublish,
   }) {
     final operation = _pending.then((_) async {
-      if (!await ref
-          .read(preferencesProvider)
-          .setString(preferenceKey, value.name)) {
-        throw StateError('Movie range was not saved');
-      }
+      final prefs = ref.read(preferencesProvider);
+      final previous = _read(preferenceKey);
       try {
+        if (!await prefs.setString(preferenceKey, value.name)) {
+          throw StateError('Movie range was not saved');
+        }
         await beforePublish?.call();
       } catch (_) {
-        await ref
-            .read(preferencesProvider)
-            .setString(preferenceKey, state.name);
+        // SharedPreferences mutates its in-memory cache even on failed writes.
+        if (previous == null) {
+          await prefs.remove(preferenceKey);
+        } else {
+          await prefs.setString(preferenceKey, previous.name);
+        }
         rethrow;
       }
       state = value;
@@ -201,11 +217,7 @@ final themeProvider = NotifierProvider<ThemeController, ThemeMode>(
 class ThemeController extends Notifier<ThemeMode> {
   @override
   ThemeMode build() =>
-      switch (ref.read(preferencesProvider).getString('theme')) {
-        'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
-      };
+      AppTheme.mode(ref.read(preferencesProvider).getString('theme'));
   Future<void> select(ThemeMode mode) async {
     if (!await ref.read(preferencesProvider).setString('theme', mode.name)) {
       throw StateError('Appearance preference was not saved');
@@ -420,7 +432,23 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
     });
   }
 
-  Future<void> observe(CatalogItem item) {
+  // The detail owns only its automatic favorite lookup. A user action queued
+  // behind it must still obtain its own fresh controls and verify the write.
+  VoidCallback? observeDetail(CatalogItem item) {
+    CancelToken? lookup = item.isRemoteActress || item.isRemotePost
+        ? CancelToken()
+        : null;
+    unawaited(
+      observe(item, cancelToken: lookup).catchError((Object _) {}).whenComplete(
+        () {
+          lookup = null;
+        },
+      ),
+    );
+    return lookup == null ? null : () => lookup?.cancel();
+  }
+
+  Future<void> observe(CatalogItem item, {CancelToken? cancelToken}) {
     final requestedOwner = owner;
     final auth = ref.read(authRepositoryProvider);
     if (auth?.verified != true || !requestedOwner.startsWith('javbus:user:')) {
@@ -434,8 +462,10 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
           ?_kind(id),
       ],
       () async {
+        if (!ref.mounted || cancelToken?.isCancelled == true) return;
         auth.check(ticket);
         await future;
+        if (!ref.mounted || cancelToken?.isCancelled == true) return;
         final info = item.movieInfo;
         final states = <String, bool>{};
         if (info?.favoriteOwner == requestedOwner &&
@@ -450,9 +480,25 @@ class FavoritesController extends AsyncNotifier<Set<String>> {
           );
         }
         if (item.isRemoteActress || item.isRemotePost) {
-          states[item.id] = await ref.read(siteFavoritesProvider)!.status(item);
+          final status = ref
+              .read(siteFavoritesProvider)!
+              .status(item, cancelToken: cancelToken);
+          // Release the queue even if a shared search or profile
+          // fetch must continue for another reader.
+          final selected = cancelToken == null
+              ? await status
+              : await Future.any<bool?>([
+                  status,
+                  cancelToken.whenCancel.then<bool?>((_) => null),
+                ]);
+          if (selected == null) return;
+          states[item.id] = selected;
         }
-        if (states.isEmpty) return;
+        if (!ref.mounted ||
+            cancelToken?.isCancelled == true ||
+            states.isEmpty) {
+          return;
+        }
         auth.check(ticket);
         if (owner != requestedOwner) return;
         final entities = {

@@ -27,11 +27,7 @@ class ZipActivationApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: AppTheme.material(AppTheme.light),
     darkTheme: AppTheme.material(AppTheme.dark),
-    themeMode: switch (preferences.getString('theme')) {
-      'light' => ThemeMode.light,
-      'dark' => ThemeMode.dark,
-      _ => ThemeMode.system,
-    },
+    themeMode: AppTheme.mode(preferences.getString('theme')),
     locale: const Locale('zh', 'CN'),
     localizationsDelegates: FLocalizations.localizationsDelegates,
     supportedLocales: FLocalizations.supportedLocales,

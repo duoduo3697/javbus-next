@@ -280,7 +280,7 @@ void main() {
   );
 
   testWidgets(
-    'movie range defaults all, switches from page zero, is remembered and defers hidden search tab refresh',
+    'Bus range defaults to magnet, switches from page zero, is remembered and defers hidden search tab refresh',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -298,7 +298,7 @@ void main() {
       await tester.enterText(find.byType(EditableText), '范围');
       await tester.tap(find.byTooltip('提交搜索'));
       await tester.pumpAndSettle();
-      expect(repo.calls.first.$1.movieRange, MovieRange.all);
+      expect(repo.calls.first.$1.movieRange, MovieRange.magnet);
       await tester.tap(find.widgetWithText(Tab, '影片'));
       await tester.pumpAndSettle();
       ScrollPosition position() => tester
@@ -316,36 +316,36 @@ void main() {
       final container = ProviderScope.containerOf(
         tester.element(find.byType(TabBar)),
       );
-      await container
-          .read(movieRangeProvider.notifier)
-          .select(MovieRange.magnet);
+      await container.read(movieRangeProvider.notifier).select(MovieRange.all);
       await tester.pumpAndSettle();
-      expect(repo.calls.last.$1.movieRange, MovieRange.magnet);
+      expect(repo.calls.last.$1.movieRange, MovieRange.all);
       expect(repo.calls.last.$2, 0);
       expect(position().pixels, 0);
-      expect(prefs.getString('library.movieRange'), 'magnet');
+      expect(prefs.getString('library.bus.movieRange'), 'all');
       final saved = ProviderContainer(
         overrides: [preferencesProvider.overrideWithValue(prefs)],
       );
-      expect(saved.read(movieRangeProvider), MovieRange.magnet);
+      expect(saved.read(movieRangeProvider), MovieRange.all);
       saved.dispose();
       await tester.tap(find.widgetWithText(Tab, '演员'));
       await tester.pumpAndSettle();
       final count = repo.calls.length;
-      await container.read(movieRangeProvider.notifier).select(MovieRange.all);
+      await container
+          .read(movieRangeProvider.notifier)
+          .select(MovieRange.magnet);
       await tester.pumpAndSettle();
       expect(repo.calls, hasLength(count));
       await tester.tap(find.widgetWithText(Tab, '影片'));
       await tester.pumpAndSettle();
       expect(repo.calls, hasLength(count + 1));
-      expect(repo.calls.last.$1.movieRange, MovieRange.all);
+      expect(repo.calls.last.$1.movieRange, MovieRange.magnet);
       expect(position().pixels, 0);
       await tester.pumpWidget(const SizedBox());
       final restarted = ProviderContainer(
         overrides: [preferencesProvider.overrideWithValue(prefs)],
       );
       addTearDown(restarted.dispose);
-      expect(restarted.read(movieRangeProvider), MovieRange.all);
+      expect(restarted.read(movieRangeProvider), MovieRange.magnet);
       expect(tester.takeException(), isNull);
     },
   );

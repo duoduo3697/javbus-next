@@ -18,7 +18,7 @@ class MovieSearchResults extends StatelessWidget {
       child: ListenableBuilder(
         listenable: search,
         builder: (context, _) {
-          final items = search.matches.map((m) => m.display).toList();
+          final items = search.items;
           return ReadFailureBoundary(
             error: search.loading ? null : search.failure,
             revision: search.failureRevision,
@@ -53,6 +53,7 @@ class MovieSearchResults extends StatelessWidget {
                       if (items.isNotEmpty)
                         ItemGrid(
                           preserveVisibleItem: true,
+                          resizeAnchor: const MovieGridAnchor(),
                           items: items,
                           onOpen: (item) => openItem(
                             context,

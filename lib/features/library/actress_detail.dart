@@ -41,6 +41,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
   BrowseFilter? dbFilter;
   Object? ticket;
   String? feedIdentity;
+  bool expanded = false;
   bool get dbActor =>
       widget.item.id.startsWith('javdb:actress:') &&
       widget.item.id.endsWith(':0');
@@ -48,7 +49,13 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
       widget.item.id.startsWith('javdb:actress:') &&
       (widget.item.id.split(':').length == 3 || widget.item.id.endsWith(':3'));
   NotifierProvider<MovieRangeController, MovieRange> get rangeProvider =>
-      fc2Works ? fc2MovieRangeProvider : movieRangeProvider;
+      fc2Works
+      ? fc2MovieRangeProvider
+      : dbActor
+      ? dbMovieRangeProvider
+      : movieRangeProvider;
+  MovieRange get defaultRange =>
+      fc2Works || dbActor ? MovieRange.all : MovieRange.busDefault;
   Object sessionTicket() {
     final session = ref.read(supplementSessionProvider);
     return (session?.owner, session?.revision, session?.available);
@@ -61,6 +68,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
   }
 
   void initialize() {
+    expanded = false;
     dbFilter = dbActor
         ? BrowseFilter(
             zone: 0,
@@ -80,7 +88,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
   BrowseFilter currentFilter() => dbFilter!.copyWith(
     flags: [
       ...dbFilter!.flags.where((f) => f != 'm'),
-      if (ref.read(movieRangeProvider) == MovieRange.magnet) 'm',
+      if (ref.read(dbMovieRangeProvider) == MovieRange.magnet) 'm',
     ],
   );
   Future<void> edit([String? group]) async {
@@ -98,7 +106,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
           throw const CatalogFailure('账号状态已变化');
         }
         await ref
-            .read(movieRangeProvider.notifier)
+            .read(dbMovieRangeProvider.notifier)
             .select(
               value.flags.contains('m') ? MovieRange.magnet : MovieRange.all,
               beforePublish: () async {
@@ -118,12 +126,12 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
   Future<void> reset() async {
     try {
       if (!dbActor) {
-        await ref.read(rangeProvider.notifier).select(MovieRange.all);
+        await ref.read(rangeProvider.notifier).select(defaultRange);
         return;
       }
       if (ticket != sessionTicket()) throw const CatalogFailure('账号状态已变化');
       await ref
-          .read(movieRangeProvider.notifier)
+          .read(dbMovieRangeProvider.notifier)
           .select(
             MovieRange.all,
             beforePublish: () async {
@@ -154,7 +162,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
         builder: (_, update) => FilterPanel(
           busy: busy,
           title: '资源',
-          onReset: () => update(() => draft = MovieRange.all),
+          onReset: () => update(() => draft = defaultRange),
           onApply: () async {
             update(() => busy = true);
             try {
@@ -201,7 +209,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
   Widget build(BuildContext context) {
     final item = widget.item;
     ref.watch(supplementStatusProvider);
-    ref.watch(movieRangeProvider);
+    final range = ref.watch(rangeProvider);
     final filter = dbActor ? currentFilter() : null;
     final useEmbeddedWorks =
         filter == null ||
@@ -243,7 +251,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                       widget.refreshActor != null &&
                           (filter == null || filter.conditions.isEmpty) &&
                           (!item.id.startsWith('javdb:') ||
-                              ref.read(rangeProvider) == MovieRange.all)
+                              range == MovieRange.all)
                       ? (range) async {
                           final actor = await widget.refreshActor!();
                           final info = actor?.actressInfo;
@@ -260,9 +268,7 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                     ContentKind.movie,
                     filter: filter?.key ?? item.id,
                   ),
-                  fixedMovieRange: item.id.startsWith('javdb:')
-                      ? ref.watch(rangeProvider)
-                      : null,
+                  fixedMovieRange: range,
                   initialPage: useEmbeddedWorks
                       ? item.actressInfo?.firstWorks
                       : null,
@@ -283,8 +289,8 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                         )
                       : FilterSummary(
                           conditions: [
-                            if (ref.watch(rangeProvider) == MovieRange.magnet)
-                              (label: '已有磁力', onPressed: edit),
+                            if (range != defaultRange)
+                              (label: range.label, onPressed: edit),
                           ],
                           onReset: reset,
                         ),
@@ -292,6 +298,8 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                     if (!wide)
                       SliverToBoxAdapter(
                         child: _ActorProfile(
+                          expanded: expanded,
+                          toggle: () => setState(() => expanded = !expanded),
                           favoriteController: favoriteController,
                           item: item,
                         ),
@@ -361,10 +369,13 @@ class _ActorProfile extends StatelessWidget {
     required this.item,
     required this.favoriteController,
     this.sidebar = false,
+    this.expanded = false,
+    this.toggle,
   });
   final CatalogItem item;
   final FavoriteButtonController favoriteController;
-  final bool sidebar;
+  final bool sidebar, expanded;
+  final VoidCallback? toggle;
 
   @override
   Widget build(BuildContext context) {
@@ -418,81 +429,180 @@ class _ActorProfile extends StatelessWidget {
         ),
       ],
     );
-    final fields =
-        item.actressInfo?.fields.entries.toList() ??
-        <MapEntry<String, String>>[];
+    final fields = {...?item.actressInfo?.fields};
+    List<MapEntry<String, String>> take(List<String> names) => [
+      for (final key in names)
+        if (fields.remove(key) case final String value) MapEntry(key, value),
+    ];
+    final identity = take(['年龄', '出生地']);
+    final primary = take(['生日', '身高', '罩杯']);
+    final measures = take(['胸围', '腰围', '臀围', '血型']);
+    final extra = measures.length + fields.length;
+    final needsControl = !sidebar && extra > 2;
+    final showAll = !needsControl || expanded;
+    final scale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(14) / 14,
+    );
+    final label = TextStyle(
+      fontSize: 13,
+      height: 1.5,
+      color: colors.mutedForeground,
+    );
+    const value = TextStyle(fontSize: 14, height: 21 / 14);
+    final rowLabel = label.copyWith(height: 21 / 13);
+    Widget inline(MapEntry<String, String> entry) => Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(entry.key, style: rowLabel),
+        const SizedBox(width: 8),
+        Flexible(child: Text(entry.value, style: value)),
+      ],
+    );
+    final title = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        name,
+        if (identity.isNotEmpty)
+          Wrap(
+            spacing: 16,
+            runSpacing: 4,
+            children: identity.map(inline).toList(),
+          ),
+      ],
+    );
+    Widget disclosure() => Semantics(
+      expanded: expanded,
+      child: TextButton.icon(
+        key: const ValueKey('actor-fields-toggle'),
+        style: TextButton.styleFrom(
+          foregroundColor: colors.primary,
+          minimumSize: const Size(48, 48),
+          visualDensity: VisualDensity.standard,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+        ),
+        onPressed: toggle,
+        iconAlignment: IconAlignment.end,
+        icon: Icon(
+          expanded ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
+          size: 16,
+        ),
+        label: Text(
+          expanded ? '收起资料' : '更多资料',
+          style: const TextStyle(fontSize: 13),
+        ),
+      ),
+    );
+    Widget fact(MapEntry<String, String> entry) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(entry.key, style: label),
+        const SizedBox(height: 2),
+        Text(entry.value, style: value.copyWith(fontWeight: FontWeight.w500)),
+      ],
+    );
+    Widget facts(
+      List<MapEntry<String, String>> entries, {
+      bool control = false,
+    }) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth / scale;
+          if (sidebar || width < 224) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final entry in entries)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: inline(entry),
+                  ),
+                if (control) disclosure(),
+              ],
+            );
+          }
+          final roomForAction = width >= 324;
+          final inlineAction = control && roomForAction;
+          final padEnd =
+              needsControl &&
+              roomForAction &&
+              primary.length == 3 &&
+              entries.length >= 3;
+          final factsRow = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, entry) in entries.take(3).indexed)
+                Expanded(flex: i == 0 ? 3 : 2, child: fact(entry)),
+              if (inlineAction)
+                SizedBox(width: 88 * scale, child: disclosure())
+              else if (entries.length == 4 || padEnd)
+                SizedBox(
+                  width: (roomForAction ? 88 : 46) * scale,
+                  child: entries.length == 4 ? fact(entries.last) : null,
+                ),
+            ],
+          );
+          if (!control || inlineAction) return factsRow;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [factsRow, disclosure()],
+          );
+        },
+      );
+    }
+
     return Padding(
       key: const ValueKey('actor-profile'),
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.fromLTRB(16, 12, 16, sidebar ? 24 : 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (sidebar) ...[
             portrait,
-            const SizedBox(height: 12),
-            name,
+            const SizedBox(height: 8),
+            title,
           ] else
             Row(
               children: [
                 portrait,
                 const SizedBox(width: 16),
-                Expanded(child: name),
+                Expanded(child: title),
               ],
             ),
-          if (fields.isNotEmpty) ...[
+          if (primary.isNotEmpty || needsControl) ...[
             const SizedBox(height: 16),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-                final columns = constraints.maxWidth >= 520 * math.max(1, scale)
-                    ? 2
-                    : 1;
-                return Wrap(
-                  spacing: 24,
-                  children: [
-                    for (final field in fields)
-                      SizedBox(
-                        width:
-                            (constraints.maxWidth - (columns - 1) * 24) /
-                            columns,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(color: colors.border),
-                            ),
+            facts(primary, control: needsControl),
+          ],
+          if (showAll && extra > 0) ...[
+            if (measures.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              facts(measures),
+            ],
+            for (final entry in fields.entries)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: sidebar
+                    ? fact(entry)
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          SizedBox(
+                            width: 88 * scale,
+                            child: Text(entry.key, style: rowLabel),
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SizedBox(
-                                width: 56 * scale,
-                                child: Text(
-                                  field.key,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    height: 1.5,
-                                    color: colors.mutedForeground,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  field.value,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    height: 1.5,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                          Expanded(child: Text(entry.value, style: value)),
+                        ],
                       ),
-                  ],
-                );
-              },
-            ),
+              ),
+          ],
+          if (!sidebar) ...[
+            const SizedBox(height: 16),
+            Divider(color: colors.border, height: 1),
+            if (item.id.startsWith('javdb:') && item.id.endsWith(':0'))
+              const SizedBox(height: 8),
           ],
         ],
       ),

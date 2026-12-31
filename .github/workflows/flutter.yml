@@ -26,6 +26,12 @@ jobs:
       - run: flutter analyze
       - name: Verify release source metadata
         run: python3 -m unittest discover -s test -p '*_test.py'
+      - name: Verify local media paths and directory scans
+        run: |
+          classes="$RUNNER_TEMP/local-media-checks"
+          javac -d "$classes" android/app/src/main/java/io/github/jnext/LocalMedia*.java test/android/LocalMedia*Check.java
+          java -cp "$classes" LocalMediaPathsCheck
+          java -cp "$classes" io.github.jnext.LocalMediaScanCheck
       - name: Verify filter presentation contract
         run: flutter test test/filter_presentation_contract_test.dart
       - name: Verify bundled emoji fallback

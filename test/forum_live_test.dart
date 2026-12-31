@@ -120,8 +120,12 @@ class DelayedForum implements ForumReadRepository {
       second = Completer<ForumThreadPage>();
   int calls = 0;
   @override
-  Future<ForumThreadPage> thread(String id, {Uri? pageUrl, String? pid}) =>
-      (calls++ == 0 ? first : second).future;
+  Future<ForumThreadPage> thread(
+    String id, {
+    Uri? pageUrl,
+    String? pid,
+    CancelToken? cancelToken,
+  }) => (calls++ == 0 ? first : second).future;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }

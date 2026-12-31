@@ -92,7 +92,7 @@ Future<void> mountAccount(
         ),
         forumMediaLoaderProvider.overrideWithValue(
           loader ??
-              (_, _) async => base64Decode(
+              (_, _, _) async => base64Decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==',
               ),
         ),
@@ -346,7 +346,7 @@ void main() {
         tester,
         uid: '789',
         initial: '/space/javbus:user:789/details',
-        loader: (_, referer) async {
+        loader: (_, referer, _) async {
           referers.add(referer);
           return base64Decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==',
@@ -400,7 +400,7 @@ void main() {
       var reads = 0;
       await mountAccount(
         tester,
-        loader: (_, _) async {
+        loader: (_, _, _) async {
           reads++;
           return base64Decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==',
@@ -444,7 +444,7 @@ void main() {
       var reads = 0;
       await mountAccount(
         tester,
-        loader: (_, _) async {
+        loader: (_, _, _) async {
           reads++;
           throw StateError('fixture-unavailable');
         },

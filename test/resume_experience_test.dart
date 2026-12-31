@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -18,6 +19,25 @@ import 'package:jnext/shared/state/app_state.dart';
 import 'local_media_test.dart'
     show MediaPlatformFixture, root, video, other, movie;
 import 'support.dart';
+
+class _CountedFiles extends ListBase<LocalVideo> {
+  _CountedFiles(this.files);
+  final List<LocalVideo> files;
+  int reads = 0;
+  @override
+  int get length => files.length;
+  @override
+  set length(int value) => throw UnsupportedError('read only');
+  @override
+  LocalVideo operator [](int index) {
+    reads++;
+    return files[index];
+  }
+
+  @override
+  void operator []=(int index, LocalVideo value) =>
+      throw UnsupportedError('read only');
+}
 
 class RecoveryPlatform extends MediaPlatformFixture {
   String? failure;
@@ -157,6 +177,78 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'directory totals use one pass per index and refresh after rescan and removal',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final platform = RecoveryPlatform();
+      final store = MemoryStore();
+      final media = LocalMediaRepository(store, platform);
+      const second = MediaDirectory('shizuku:other', '影片');
+      const empty = MediaDirectory('tree:empty', '空目录');
+      for (final directory in [root, second, empty]) {
+        await media.add(directory);
+      }
+      LocalVideo photo(MediaDirectory directory) => LocalVideo(
+        directory: directory.token,
+        file: 'photo',
+        name: 'photo.JPG',
+        parent: '',
+        bytes: 10,
+      );
+      platform.files = [video, photo(root)];
+      await media.scan(root);
+      platform.files = [photo(second)];
+      await media.scan(second);
+      final videos = _CountedFiles(media.videos);
+      final images = _CountedFiles(media.images);
+      media.videos = videos;
+      media.images = images;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesProvider.overrideWithValue(prefs),
+            localStoreProvider.overrideWithValue(store),
+            localMediaProvider.overrideWithValue(media),
+            localMediaOwnerProvider.overrideWithValue(null),
+          ],
+          child: themed(const LocalMediaPage(management: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 个视频文件 · 1 张图片'), findsOneWidget);
+      expect(find.text('Shizuku · 0 个视频文件 · 1 张图片'), findsOneWidget);
+      expect(find.text('0 个视频文件 · 0 张图片'), findsOneWidget);
+      expect((videos.reads, images.reads), (1, 2));
+
+      platform.failure = 'media_permission';
+      await expectLater(media.scan(root), throwsA(isA<PlatformException>()));
+      await tester.pumpAndSettle();
+      expect(find.text('1 个视频文件 · 1 张图片'), findsOneWidget);
+      expect((videos.reads, images.reads), (1, 2));
+      platform.failure = null;
+      platform.files = [video, other];
+      await tester.tap(find.text('重试此目录'));
+      await tester.pumpAndSettle();
+      // A missing file remains in the index until explicitly removed.
+      expect(find.text('2 个视频文件 · 1 张图片'), findsOneWidget);
+      await media.removeMissing({photo(root).id});
+      await tester.pumpAndSettle();
+      expect(find.text('2 个视频文件 · 0 张图片'), findsOneWidget);
+      expect(find.text('Shizuku · 0 个视频文件 · 1 张图片'), findsOneWidget);
+      await tester.tap(find.text('Shizuku · 0 个视频文件 · 1 张图片'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除目录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除'));
+      await tester.pumpAndSettle();
+      expect(platform.forgotten, [second.token]);
+      expect(find.textContaining('Shizuku'), findsNothing);
+      expect(find.text('2 个视频文件 · 0 张图片'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'directory retry preserves records and rescans only the named directory',

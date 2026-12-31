@@ -94,7 +94,7 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
     final current = selection!;
     if (current.isDb) {
       final range = ref.read(
-        current.zone == 3 ? fc2MovieRangeProvider : movieRangeProvider,
+        current.zone == 3 ? fc2MovieRangeProvider : dbMovieRangeProvider,
       );
       final initial = dbFilter!.copyWith(
         flags: [
@@ -114,7 +114,7 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
               .read(
                 current.zone == 3
                     ? fc2MovieRangeProvider.notifier
-                    : movieRangeProvider.notifier,
+                    : dbMovieRangeProvider.notifier,
               )
               .select(
                 value.flags.contains('m') ? MovieRange.magnet : MovieRange.all,
@@ -152,9 +152,12 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
   @override
   Widget build(BuildContext context) {
     final s = selection;
-    final range = ref.watch(
-      s?.scope == 'db:3' ? fc2MovieRangeProvider : movieRangeProvider,
-    );
+    final provider = switch (s?.scope) {
+      'db:0' => dbMovieRangeProvider,
+      'db:3' => fc2MovieRangeProvider,
+      _ => movieRangeProvider,
+    };
+    final range = ref.watch(provider);
     final active = dbFilter?.copyWith(
       flags: [
         ...dbFilter!.flags.where((f) => f != 'm'),
@@ -195,8 +198,8 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
                     conditions: active != null
                         ? browseSummary(active, edit)
                         : [
-                            if (range == MovieRange.magnet)
-                              (label: '已有磁力', onPressed: () => edit('资源')),
+                            if (range != MovieRange.busDefault)
+                              (label: range.label, onPressed: () => edit('资源')),
                             if (s.tags.isNotEmpty)
                               (
                                 label: s.tags.values.join('、'),
@@ -206,12 +209,10 @@ class _GenreMoviesPageState extends ConsumerState<GenreMoviesPage> {
                     onReset: () async {
                       try {
                         await ref
-                            .read(
-                              s.isDb && s.zone == 3
-                                  ? fc2MovieRangeProvider.notifier
-                                  : movieRangeProvider.notifier,
-                            )
-                            .select(MovieRange.all);
+                            .read(provider.notifier)
+                            .select(
+                              s.isDb ? MovieRange.all : MovieRange.busDefault,
+                            );
                         if (mounted && ticket == sessionTicket()) {
                           setState(() {
                             selection = s.withTags({});

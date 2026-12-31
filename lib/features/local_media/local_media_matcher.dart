@@ -11,11 +11,12 @@ Future<void> matchLocalVideos({
   required String owner,
   required bool Function() isCurrent,
   bool includeSupplement = false,
+  Stopwatch? stopwatch,
 }) async {
   final checked = <String, CatalogItem?>{}, restored = <String>{};
   var failed = false;
   final pending = Map<LocalVideo, CatalogItem>.identity();
-  final elapsed = Stopwatch()..start();
+  final elapsed = (stopwatch ?? Stopwatch())..start();
   Future<void> flush() async {
     if (pending.isEmpty) return;
     await media.applyMatches(owner, pending, isCurrent: isCurrent);
@@ -45,10 +46,14 @@ Future<void> matchLocalVideos({
   // Each checkpoint serializes the full library. Aim for eight writes on
   // fast scans, still limiting unsaved changes and slow network work.
   final checkpointSize = ((media.videos.length + 7) ~/ 8).clamp(64, 512);
-  // Bound pending work and checkpoint slow network scans without a timer.
+  // Photos share the same record. Avoid rewriting a large mixed library on
+  // every slow lookup. Check at file boundaries and always flush at the end.
+  final librarySize = media.videos.length + media.images.length;
+  final checkpointSeconds = ((librarySize + 255) ~/ 256).clamp(2, 10);
   for (final video in media.videos) {
     if (pending.isNotEmpty &&
-        (pending.length >= checkpointSize || elapsed.elapsed.inSeconds >= 2)) {
+        (pending.length >= checkpointSize ||
+            elapsed.elapsed.inSeconds >= checkpointSeconds)) {
       await flush();
     }
     if (!isCurrent()) return;

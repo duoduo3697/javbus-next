@@ -73,7 +73,83 @@ class ActorCollectionSite extends ActorProfileSite {
       .length;
 }
 
+class QueuedActorSite extends ActorCollectionSite {
+  final full = Completer<void>(), release = Completer<void>();
+  final reads = <String>[];
+
+  @override
+  FutureOr<ResponseBody> respond(RequestOptions r) {
+    if (!r.uri.path.startsWith('/api/v1/actors/extra')) return super.respond(r);
+    reads.add(r.uri.pathSegments.last);
+    if (reads.length == 3) full.complete();
+    return release.future.then((_) => super.respond(r));
+  }
+}
+
 void main() {
+  test('queued actor reads follow the last listener and a new visit', () async {
+    final site = QueuedActorSite();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    final c = ProviderContainer(
+      overrides: [
+        supplementSessionProvider.overrideWithValue(f.session),
+        catalogProvider.overrideWithValue(repo),
+      ],
+    );
+    addTearDown(c.dispose);
+    final buttons = [
+      for (var i = 0; i < 12; i++)
+        supplementFavoriteProvider('javdb:actress:extra$i:0'),
+    ];
+    final page = [for (final button in buttons) c.listen(button, (_, _) {})];
+    c.listen(buttons[8], (_, _) {});
+    await site.full.future;
+    for (final sub in page) {
+      sub.close();
+    }
+    await c.pump();
+    expect(buttons.where((button) => c.read(button.exists)), [buttons[8]]);
+    c.listen(buttons.last, (_, _) {});
+    expect(site.reads, hasLength(3));
+    site.release.complete();
+    for (final button in [buttons[8], buttons.last]) {
+      expect(await c.read(button.future), (selected: false, editable: true));
+    }
+    expect(
+      site.reads,
+      unorderedEquals(['extra0', 'extra1', 'extra2', 'extra8', 'extra11']),
+    );
+  });
+
+  test('queued actor reads cannot continue under a new session', () async {
+    final site = QueuedActorSite();
+    final f = await supplement(fixture: site);
+    final repo = SupplementCatalog(
+      TestCatalogRepository(),
+      f.session,
+      MemoryStore(),
+    );
+    addTearDown(repo.dispose);
+    final rejected = [
+      for (var i = 0; i < 4; i++)
+        expectLater(
+          repo.actorSelected('javdb:actress:extra$i:0'),
+          throwsA(isA<CatalogAccessFailure>()),
+        ),
+    ];
+    await site.full.future;
+    await f.session.logout();
+    site.release.complete();
+    await Future.wait(rejected);
+    expect(site.reads, hasLength(3));
+  });
+
   test(
     'updating one of four visible actors leaves other buttons alone',
     () async {

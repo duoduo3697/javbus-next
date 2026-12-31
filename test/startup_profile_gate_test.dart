@@ -18,6 +18,38 @@ const fixtureProfile = SiteProfile('42', '虚构账号', {
 }, avatar: 'https://images.example.test/avatar.png');
 
 void main() {
+  testWidgets(
+    'verified startup begins the shared profile on the first gate build',
+    (tester) async {
+      final auth = GateAuth(MemorySession())..signIn('42');
+      addTearDown(auth.dispose);
+      final profile = Completer<SiteProfile>();
+      var reads = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(auth),
+            siteProfileProvider('42').overrideWith((ref) {
+              reads++;
+              return profile.future;
+            }),
+          ],
+          child: const StartupProfileGate(
+            waiting: SizedBox(),
+            child: MaterialApp(home: Text('site')),
+          ),
+        ),
+      );
+      expect(reads, 1);
+      expect(auth.verifies, 0);
+      expect(find.text('site'), findsNothing);
+      profile.complete(fixtureProfile);
+      await tester.pumpAndSettle();
+      expect(find.text('site'), findsOneWidget);
+      expect(reads, 1);
+    },
+  );
+
   for (final size in [const Size(390, 844), const Size(1280, 800)]) {
     testWidgets(
       'restored login waits for shared profile, retains it for later My and details, never reopens loading on refresh at $size',

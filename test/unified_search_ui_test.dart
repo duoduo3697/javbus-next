@@ -174,6 +174,12 @@ void main() {
           location: '/search?q=DEMO-001',
         );
         expect(tester.takeException(), isNull, reason: 'initial search');
+        expect(
+          base.queries
+              .singleWhere((q) => q.kind == ContentKind.movie)
+              .movieRange,
+          MovieRange.all,
+        );
         final grid = tester.widget<ItemGrid>(find.byType(ItemGrid));
         expect(grid.items.length, 2);
         expect(grid.items.map((i) => i.resolvedMovieSource).toSet(), {
@@ -225,7 +231,8 @@ void main() {
         final container = ProviderScope.containerOf(
           tester.element(find.byTooltip('筛选影片')),
         );
-        expect(container.read(movieRangeProvider), MovieRange.all);
+        expect(container.read(movieRangeProvider), MovieRange.magnet);
+        expect(container.read(dbMovieRangeProvider), MovieRange.all);
         await tester.tap(find.byType(EditableText).first);
         tester.view.viewInsets = FakeViewPadding(
           bottom: size.height < 500 ? 250 : 280,

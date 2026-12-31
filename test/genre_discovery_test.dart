@@ -56,7 +56,7 @@ Future<void> bus(
         localStoreProvider.overrideWithValue(repo.store),
         catalogProvider.overrideWithValue(repo),
         catalogMediaLoaderProvider.overrideWithValue(
-          (_, _) async =>
+          (_, _, _) async =>
               throw const CatalogFailure('fixture image unavailable'),
         ),
       ],

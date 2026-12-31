@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jnext/app/app.dart';
+import 'package:jnext/features/profile/site_daily_check.dart';
 import 'package:jnext/shared/state/app_state.dart';
 import 'package:jnext/shared/data/catalog.dart';
 import 'package:jnext/shared/widgets/content_widgets.dart';
@@ -10,6 +13,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';
 import 'fixture_catalog.dart';
+
+class _DailyCheck extends SiteDailyCheck {
+  int starts = 0;
+
+  @override
+  String? build() {
+    starts++;
+    return null;
+  }
+
+  void report(String message) => state = message;
+}
 
 class CountingCatalog extends FixtureCatalogRepository {
   final requests = <ContentKind, int>{};
@@ -28,9 +43,12 @@ class CountingCatalog extends FixtureCatalogRepository {
   }
 
   @override
-  Future<List<CatalogItem>> summaries(Iterable<String> ids) {
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  }) {
     summaryReads.add(ids.toList());
-    return super.summaries(ids);
+    return super.summaries(ids, decoded: decoded);
   }
 }
 
@@ -64,6 +82,57 @@ Future<void> launch(
 
 void main() {
   testWidgets(
+    'startup tasks run eagerly without rebuilding the app for each result',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final daily = _DailyCheck();
+      final sync = Completer<Map<ContentKind, String>>();
+      var syncs = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesProvider.overrideWithValue(prefs),
+            localStoreProvider.overrideWithValue(MemoryStore()),
+            catalogProvider.overrideWithValue(FixtureCatalogRepository()),
+            siteDailyCheckProvider.overrideWith(() => daily),
+            loginFavoriteSyncProvider.overrideWith((ref) {
+              syncs++;
+              return sync.future;
+            }),
+          ],
+          child: const JNextApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect((daily.starts, syncs), (1, 1));
+      MaterialApp root() =>
+          tester.widget<MaterialApp>(find.byType(MaterialApp));
+      final first = root();
+      daily.report('核对中');
+      await tester.pump();
+      final checking = root();
+      daily.report('已核对');
+      await tester.pump();
+      final checked = root();
+      sync.complete({});
+      await tester.pumpAndSettle();
+      expect([checking, checked, root()], everyElement(same(first)));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(JNextApp)),
+      );
+      expect(container.read(siteDailyCheckProvider), '已核对');
+      expect(container.read(loginFavoriteSyncProvider).requireValue, isEmpty);
+      await container.read(themeProvider.notifier).select(ThemeMode.dark);
+      await tester.pumpAndSettle();
+      expect(root().themeMode, ThemeMode.dark);
+      expect(root().theme, same(first.theme));
+      expect(root().darkTheme, same(first.darkTheme));
+      expect((daily.starts, syncs), (1, 1));
+    },
+  );
+
+  testWidgets(
     'library and favorite category switches preserve loaded data and scroll',
     (tester) async {
       final repo = CountingCatalog(), store = MemoryStore();
@@ -83,9 +152,18 @@ void main() {
           )
           .position
           .pixels;
+      ModuleHeader header() =>
+          tester.widget<ModuleHeader>(find.byType(ModuleHeader));
       for (final tab in ['演员', '有码', '演员', '有码']) {
         await tester.tap(find.text(tab).last);
+        await tester.pump();
+        final selected = header();
         await tester.pumpAndSettle();
+        expect(
+          header(),
+          same(selected),
+          reason: 'no second update after the animation',
+        );
       }
       expect(repo.requests[ContentKind.movie], 1);
       expect(repo.requests[ContentKind.actress], 1);
@@ -106,9 +184,12 @@ void main() {
       expect(repo.summaryReads, [
         [repo.items.firstWhere((item) => item.kind == ContentKind.movie).id],
       ]);
+      final visited = {'影片'};
       for (final tab in ['演员', '帖子', '影片', '帖子', '演员', '影片']) {
+        final previous = header();
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
+        if (!visited.add(tab)) expect(header(), same(previous));
       }
       // Other categories are lazy; revisiting a loaded tab must not reread it.
       expect(repo.summaryReads, [

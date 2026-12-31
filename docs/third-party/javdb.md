@@ -60,6 +60,10 @@
 | D10 GET `/api/v1/movies/{id}/reviews` | 影片评论，id 同 D08，P | 实测从推荐取得影片 ID，返回 `reviews[]`，客户端过滤 null 项。仅协议层 |
 | D11 GET `/api/v1/{kind}/{id}` | 取对应实体详情。ID 来自推荐、搜索、影片 actors[].id、maker_id、series_id、director_id 或该类收藏 | 实测 actors 返回 `actor`、`has_collected`、`tags`、`filter_tags`。按[解析器](../../lib/features/javdb/supplement_catalog_parser.dart)读取 filter_tags 可用条件及 tags[].videos_count 分类计数。单体分类 28 与基本条件 s 合并时提交 s。收藏态只认布尔值或数值 0/1。登录实测另四类均有 share_info、has_collected 及对应 series、maker、director、code 对象 |
 
+**D08 并发读取（2026-12-27）**　[补充目录](../../lib/features/javdb/supplement_catalog.dart)按账号、会话版本和影片 ID 合并正在进行的分类、详情与普通想看状态读取。各入口仍校验所需字段，成功或失败后均移除共享请求。D23、D24 写入前后的 D08 核对各自发起新请求。较早的详情响应仍可提供影片资料，不能覆盖新核对的想看状态。见[离线并发回归](../../test/supplement_test.dart)。
+
+**D11 演员收藏状态（2026-12-26）**　多个按钮共享同一演员的查询，最多并行读取 3 位演员的状态。排队期间最后一个监听者离开且[状态提供者](../../lib/features/javdb/supplement_favorite_status.dart)已释放时，跳过尚未开始的读取。已发出的读取可完成，仍须校验账号和演员 ID。D20 提交及其前后核对独立执行。见[离线队列回归](../../test/db_actor_favorites_test.dart)。
+
 ### D07 的两种格式
 
 - 分类浏览传 `filter_by={zone}:t:{flags}:{tags}:{year}::{month}`。年份可空或 1900–9999，月份可空或 1–12，从目录选择。空段也保留。例如 `3:t:m,c::::5`，表示 FC2、磁力、字幕、五月。
@@ -96,6 +100,12 @@
 ## 图片
 
 **D30 GET** `https://tp.mllsh.com/{原路径}` 或 `https://c0.jdbstatic.com/{原路径}`。封面、预览和头像使用响应里的完整地址与原查询串。独立客户端仅发公开图片请求，Referer 为 `https://javdb.com/`，无凭据和设备头，不跟随跳转。HTTP 200 且 ≤16 MiB，接受已识别的原图或站点包装图。实测 D16 的一个头像由[图片客户端](../../lib/features/javdb/javdb_images.dart)解包成功，未分别验证两个域的全部格式。
+
+**D30 接收限制（2026-12-26）**　客户端在收到响应头后检查声明的长度，再逐块累计实际字节数。任一超过 16 MiB 即中止该图请求。缺少长度时仍检查实际字节数。上限包含包装字节，恰好达到上限的合法图片仍可读取。[离线回归](../../test/javdb_test.dart)覆盖分块超限、边界值和取消隔离。
+
+**D30 图片离屏（2026-12-28）**　沿用[资料库公开图片的读取与取消规则](javbus.md#图片和头像)。最后一个读者释放后，中止对应图片请求。两处 CDN 仍使用独立公开通道、固定 Referer 和原有长度上限。[离线页面回归](../../test/catalog_image_lifecycle_test.dart)在 HTTP 请求层检查两个域名的取消及重新进入，未重新验证实站。
+
+**D30 图片调度（2026-12-28）**　两个 CDN 的公开图片与 P23 资料库图片共用[下载名额和排队规则](javbus.md#图片和头像)。磁盘命中直接返回。队列不改变请求头、域名限制、解包和响应判据。本次通过虚构站点混合来源测试，未重新验证实站。
 
 [实体与写入适配](../../lib/features/javdb/supplement_catalog.dart) · [演员历史回归](../../test/db_actor_favorites_test.dart) · [第三方协议许可](../../assets/licenses/javdb-cli-LICENSE.txt)
 

@@ -37,6 +37,50 @@ class TailSite extends BrowseSite {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final legacy in [null, 'all', 'magnet', 'invalid']) {
+    test(
+      'Bus and DB read the legacy range $legacy and then save independently',
+      () async {
+        SharedPreferences.setMockInitialValues({'library.movieRange': ?legacy});
+        final prefs = await SharedPreferences.getInstance();
+        ProviderContainer open() {
+          final c = ProviderContainer(
+            overrides: [preferencesProvider.overrideWithValue(prefs)],
+          );
+          addTearDown(c.dispose);
+          return c;
+        }
+
+        final first = open();
+        final bus = legacy == 'all' ? MovieRange.all : MovieRange.magnet;
+        final db = legacy == 'magnet' ? MovieRange.magnet : MovieRange.all;
+        expect(first.read(movieRangeProvider), bus);
+        expect(first.read(dbMovieRangeProvider), db);
+        expect(first.read(fc2MovieRangeProvider), MovieRange.all);
+        final changed = bus == MovieRange.all
+            ? MovieRange.magnet
+            : MovieRange.all;
+        await first.read(movieRangeProvider.notifier).select(changed);
+        final second = open();
+        expect(second.read(movieRangeProvider), changed);
+        expect(second.read(dbMovieRangeProvider), db);
+        await second
+            .read(browseFilterProvider(0).notifier)
+            .select(
+              BrowseFilter(
+                zone: 0,
+                flags: db == MovieRange.magnet ? [] : ['m'],
+              ),
+            );
+        final third = open();
+        expect(third.read(movieRangeProvider), changed);
+        expect(third.read(dbMovieRangeProvider), isNot(db));
+        expect(third.read(fc2MovieRangeProvider), MovieRange.all);
+        expect(prefs.getString('library.movieRange'), legacy);
+      },
+    );
+  }
+
   test('canonical magnet range synchronizes both directions and retains tags/date/sort', () async {
     SharedPreferences.setMockInitialValues({
       'browse.3': const BrowseFilter(
@@ -64,13 +108,14 @@ void main() {
         .read(browseFilterProvider(3).notifier)
         .select(filter.copyWith(flags: ['m', 'i']));
     expect(c.read(fc2MovieRangeProvider), MovieRange.magnet);
-    expect(c.read(movieRangeProvider), MovieRange.all);
+    expect(c.read(movieRangeProvider), MovieRange.magnet);
+    expect(c.read(dbMovieRangeProvider), MovieRange.all);
     final fresh = ProviderContainer(
       overrides: [preferencesProvider.overrideWithValue(prefs)],
     );
     addTearDown(fresh.dispose);
     expect(fresh.read(browseFilterProvider(3)).tags, {'42': '分类'});
-    await fresh.read(movieRangeProvider.notifier).select(MovieRange.magnet);
+    await fresh.read(dbMovieRangeProvider.notifier).select(MovieRange.magnet);
     expect(fresh.read(browseFilterProvider(0)).flags, ['m']);
   });
   test(

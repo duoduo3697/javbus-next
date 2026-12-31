@@ -73,6 +73,7 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
       ref.invalidate(themeProvider);
       ref.invalidate(movieCardSizeProvider);
       ref.invalidate(movieRangeProvider);
+      ref.invalidate(dbMovieRangeProvider);
       ref.invalidate(historyProvider);
       ref.invalidate(fc2HistoryProvider);
       ref.read(siteLinksProvider).reloadLocal();

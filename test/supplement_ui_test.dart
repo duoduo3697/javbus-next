@@ -69,7 +69,7 @@ Future<void> mount(
         catalogProvider.overrideWithValue(catalog),
         supplementSessionProvider.overrideWithValue(session),
         catalogMediaLoaderProvider.overrideWithValue(
-          (_, _) async => base64Decode(
+          (_, _, _) async => base64Decode(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYsGHDfwAHNAMQla594gAAAABJRU5ErkJggg==',
           ),
         ),

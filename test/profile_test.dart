@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,49 @@ class TestPlatform extends PlatformActions {
   @override
   Future<void> clearCache() async {
     bytes = 0;
+  }
+}
+
+class _CountedIds extends ListBase<String> {
+  _CountedIds(this.ids);
+  final List<String> ids;
+  int reads = 0;
+
+  @override
+  int get length => ids.length;
+  @override
+  set length(int value) => throw UnsupportedError('fixed');
+  @override
+  String operator [](int index) {
+    reads++;
+    return ids[index];
+  }
+
+  @override
+  void operator []=(int index, String value) => throw UnsupportedError('fixed');
+}
+
+class _HistoryReadStore extends MemoryStore {
+  final reads = <String>[];
+  final times = <String, DateTime>{};
+  late _CountedIds lastIds;
+
+  @override
+  Future<List<String>> history(String kind) async {
+    reads.add('ids/$kind');
+    return lastIds = _CountedIds(await super.history(kind));
+  }
+
+  @override
+  Future<Map<String, DateTime>> historyTimes(String kind) async {
+    reads.add('times/$kind');
+    return Map.of(times);
+  }
+
+  @override
+  Future<Map<String, String>> records(String prefix) {
+    if (prefix == 'forum-reading/') reads.add('positions');
+    return super.records(prefix);
   }
 }
 
@@ -74,6 +118,77 @@ Future<void> navigate(WidgetTester tester, String path) async {
 }
 
 void main() {
+  test('forum read lookups reuse one ID set until history changes', () async {
+    final store = _HistoryReadStore();
+    store.histories['post'] = List.generate(500, (i) => 'javbus:post:${i + 1}');
+    final scope = ProviderContainer(
+      overrides: [localStoreProvider.overrideWithValue(store)],
+    );
+    addTearDown(scope.dispose);
+    final posts = browsingProvider('post');
+    final subscription = scope.listen(posts, (_, _) {});
+    addTearDown(subscription.close);
+    final loaded = await scope.read(posts.future);
+    for (var i = 0; i < 100; i++) {
+      expect(loaded.contains('javbus:post:500'), isTrue);
+      expect(loaded.contains('javbus:post:501'), isFalse);
+    }
+    expect(store.lastIds.reads, lessThanOrEqualTo(500));
+    expect(store.reads, ['ids/post']);
+    store.histories['post'] = ['javbus:post:501'];
+    scope.invalidate(posts);
+    final refreshed = await scope.read(posts.future);
+    expect(refreshed.contains('javbus:post:500'), isFalse);
+    expect(refreshed.contains('javbus:post:501'), isTrue);
+    expect(store.reads, ['ids/post', 'ids/post']);
+  });
+
+  testWidgets(
+    'history reads ordered times once and skips duplicate or empty position reads',
+    (tester) async {
+      final store = _HistoryReadStore();
+      final year = DateTime.now().year;
+      const first = 'javbus:movie:FIXTURE-1', second = 'javbus:movie:FIXTURE-0';
+      store.times[first] = DateTime(year, 2, 3, 10, 15);
+      store.times[second] = DateTime(year - 1, 1, 2, 11, 30);
+      store.histories['post'] = ['javbus:post:100'];
+      const key = 'forum-reading/javbus:post:100';
+      store.values[key] = '{"pid":"1001","floor":36}';
+      await launch(tester, store);
+      store.reads.clear();
+      await navigate(tester, '/me/history');
+      expect(store.reads, ['times/movie']);
+      expect(find.text('浏览于 02-03 10:15'), findsOneWidget);
+      expect(find.text('浏览于 ${year - 1}-01-02 11:30'), findsOneWidget);
+      expect(
+        tester
+            .widgetList<MovieCard>(find.byType(MovieCard))
+            .map((card) => card.id),
+        [first, second],
+      );
+
+      store.reads.clear();
+      await tester.tap(find.text('帖子'));
+      await tester.pumpAndSettle();
+      expect(store.reads, ['ids/post', 'positions']);
+      expect(find.text('读到 36 楼'), findsOneWidget);
+      final scope = container(tester);
+      store.reads.clear();
+      store.values[key] = '{"pid":"1002","floor":37}';
+      scope.invalidate(browsingProvider('post'));
+      await tester.pumpAndSettle();
+      expect(store.reads, ['ids/post', 'positions']);
+      expect(find.text('读到 37 楼'), findsOneWidget);
+      store.reads.clear();
+      store.histories['post'] = [];
+      scope.invalidate(browsingProvider('post'));
+      await tester.pumpAndSettle();
+      expect(store.reads, ['ids/post']);
+      expect(find.text('读到 37 楼'), findsNothing);
+      expect(find.text('还没有浏览历史'), findsOneWidget);
+    },
+  );
+
   test('history dates omit only the current year in compact mode', () {
     final year = DateTime.now().year;
     expect(
@@ -204,10 +319,19 @@ void main() {
     final id = tester.widget<MovieCard>(card).id;
     final target = find.byKey(ValueKey(id));
     final origin = tester.getCenter(target);
+    GridView currentGrid() => tester.widget(grid);
+    final layout = currentGrid().gridDelegate;
+    final content = tester.widget<MovieCard>(target).content;
     await tester.longPress(card);
     await tester.pumpAndSettle();
     expect(tester.widget<MovieCard>(target).selected, true);
     expect(tester.getCenter(target).dy, closeTo(origin.dy - 48, 1));
+    expect(currentGrid().gridDelegate.shouldRelayout(layout), isFalse);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(tester.widget<MovieCard>(target).selected, isFalse);
+    expect(tester.widget<MovieCard>(target).content, same(content));
+    expect(currentGrid().gridDelegate.shouldRelayout(layout), isFalse);
     await tester.tap(find.byTooltip('退出管理'));
     await tester.pumpAndSettle();
     expect(tester.getCenter(target).dy, closeTo(origin.dy, 1));
@@ -322,12 +446,32 @@ void main() {
       await tester.tap(find.text('收藏'));
       await tester.pumpAndSettle();
       expect(position.pixels, closeTo(offset, 1));
+      final portrait = tester.view.physicalSize;
+      final cards = find.descendant(
+        of: movies,
+        matching: find.byType(MovieCard),
+      );
+      final center = tester.getCenter(movies).dy;
+      double distance(MovieCard card) =>
+          (tester.getCenter(find.byWidget(card)).dy - center).abs();
+      final anchor = tester
+          .widgetList<MovieCard>(cards)
+          .reduce((a, b) => distance(a) <= distance(b) ? a : b);
       tester.view.physicalSize = const Size(892, 412);
       await tester.pumpAndSettle();
-      expect(position.pixels, closeTo(offset, 1));
+      // Wider cards change the pixel offset needed to keep this film visible.
+      final sameFilm = find.byWidgetPredicate(
+        (w) => w is MovieCard && w.id == anchor.id,
+      );
+      expect(tester.getRect(sameFilm).overlaps(tester.getRect(movies)), isTrue);
       await tester.tap(find.text('我的').last);
       await tester.pumpAndSettle();
       expect(find.byTooltip('消息').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('收藏'));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = portrait;
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(offset, 1));
       expect(tester.takeException(), isNull);
     },
   );

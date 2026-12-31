@@ -17,6 +17,13 @@ import 'weekly_recommendations.dart';
 
 part 'supplement_catalog_parser.dart';
 
+// The film metadata stays usable when a write supersedes its review.
+class _MovieRead {
+  _MovieRead(this.response);
+  final Future<Map<String, dynamic>> response;
+  bool reviewCurrent = true;
+}
+
 /// Routes supplementary identities into the existing catalog presentation.
 class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   SupplementCatalog(
@@ -37,15 +44,34 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   // movieSource.regular alone cannot distinguish site types 0, 1 and 2.
   // Only a verified detail in this session can supply the exact type.
   final _detailTypes = <String, (String, int)>{};
-  final _classifying = <(int, String), Future<Map<String, dynamic>>>{};
-  Future<Map<String, dynamic>> classifyMovie(String id) {
-    final key = (session.revision, id);
-    return _classifying[key] ??= session
-        .read((api) => api.movie(id))
-        .whenComplete(() {
-          _classifying.remove(key);
-        });
+  final _movieReads = <((String?, int), String), _MovieRead>{};
+
+  _MovieRead _readMovie(String id, {bool fresh = false}) {
+    final ticket = _session;
+    final key = (ticket, id);
+    final pending = _movieReads[key];
+    if (pending != null) {
+      if (!fresh) return pending;
+      // Both checks around a write need their own network response.
+      pending.reviewCurrent = false;
+    }
+    late final _MovieRead read;
+    read = _MovieRead(
+      session
+          .read((api) => api.movie(id))
+          .then((raw) {
+            _requireCurrent(ticket);
+            return raw;
+          })
+          .whenComplete(() {
+            if (identical(_movieReads[key], read)) _movieReads.remove(key);
+          }),
+    );
+    return _movieReads[key] = read;
   }
+
+  Future<Map<String, dynamic>> classifyMovie(String id) =>
+      _readMovie(id).response;
 
   final _reviews = <String, Map<String, dynamic>?>{};
   ({String id, bool selected, int revision})? _actorStatus;
@@ -587,8 +613,8 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   @override
   Future<CatalogItem?> load(String id) async {
     if (!isSupplementCatalogId(id)) return base.load(id);
+    if (isRemovedOnlineScope(id)) throw _removed;
     final ticket = _session;
-    await _checkDetail(id);
     _requireCurrent(ticket);
     final saved = await cache?.decode(
       _detailKey(id),
@@ -604,6 +630,9 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
           saved.resolvedMovieSource != MovieSource.fc2) {
         return refreshDetail(id);
       }
+      // A cache miss goes through the same guard in refreshDetail.
+      await _checkDetail(id);
+      _requireCurrent(ticket);
       if (saved.kind == ContentKind.actress) invalidateActorStatus();
       _keep(saved);
       return saved;
@@ -742,7 +771,8 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
         worksRange: range,
       );
     } else {
-      final raw = await session.read((api) => api.movie(internal));
+      final read = _readMovie(internal);
+      final raw = await read.response;
       if ('${raw['id']}' != internal) throw const CatalogFailure('影片资料不匹配');
       item = movie(raw, detail: true, fc2Only: false);
       _checkItem(item);
@@ -751,7 +781,11 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
       if (raw['type'] case final int type) {
         _rememberType(id, (item.movieCode!, type));
       }
-      _reviews[id] = raw['review'] == null ? null : javdbObject(raw['review']);
+      if (read.reviewCurrent) {
+        _reviews[id] = raw['review'] == null
+            ? null
+            : javdbObject(raw['review']);
+      }
     }
     if (account != owner) throw const CatalogAccessFailure('账号状态已变化');
     _checkItem(item);
@@ -761,6 +795,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
       CacheSnapshots.item(item),
       generation: generation,
     );
+    _requireCurrent(ticket);
     return item;
   }
 
@@ -768,15 +803,16 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     final ticket = _session;
     await _checkDetail(id);
     _requireCurrent(ticket);
-    final account = owner;
     if (!fresh && _reviews.containsKey(id)) return _reviews[id];
-    final raw = await session.read(
-      (api) => api.movie(javdbResourceId(id.split(':').last)),
-    );
-    if (account != owner || '${raw['id']}' != id.split(':').last) {
+    final internal = javdbResourceId(id.split(':').last);
+    final read = _readMovie(internal, fresh: fresh);
+    final raw = await read.response;
+    _requireCurrent(ticket);
+    if ('${raw['id']}' != internal) {
       throw const CatalogAccessFailure('账号状态已变化');
     }
     _checkItem(movie(raw, fc2Only: false));
+    if (!read.reviewCurrent) throw const CatalogFailure('影片收藏状态已变化，请重试');
     return _reviews[id] = raw['review'] == null
         ? null
         : javdbObject(raw['review']);
@@ -852,7 +888,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
   // The provider family coalesces identical buttons. Bound distinct actors
   // separately so expanding a long cast cannot flood the detail endpoint.
   final _actorReads = <Future<void>>{};
-  Future<bool> actorSelected(String id) async {
+  Future<bool> actorSelected(String id, {bool Function()? isCurrent}) async {
     final internal = javdbActorCollectionId(id).split(':')[2];
     final ticket = _session;
     final fresh = _actorStatus;
@@ -865,6 +901,11 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
     while (_actorReads.length >= 3) {
       await Future.any(_actorReads);
       _requireCurrent(ticket);
+      // Only queued button reads depend on the provider lifetime. Writes and
+      // their confirmation reads must finish even if the user leaves.
+      if (isCurrent?.call() == false) {
+        throw const CatalogFailure('演员收藏状态读取已取消');
+      }
     }
     final slot = Completer<void>();
     _actorReads.add(slot.future);
@@ -960,11 +1001,15 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
       (await summaries([id])).firstOrNull;
 
   @override
-  Future<List<CatalogItem>> summaries(Iterable<String> ids) async {
+  Future<List<CatalogItem>> summaries(
+    Iterable<String> ids, {
+    SavedSummaryCache? decoded,
+  }) async {
     final all = ids.toList();
     final ticket = _session;
     final normal = await base.summaries(
       all.where((id) => !isSupplementCatalogId(id)),
+      decoded: decoded,
     );
     final extra = all.where(isSupplementCatalogId).toList();
     final result = {for (final item in normal) item.id: item};
@@ -989,6 +1034,11 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
         try {
           final raw = records['catalog-summary/$id'];
           if (raw == null) continue;
+          final previous = decoded?.lookup(id, ticket, raw);
+          if (previous != null) {
+            result[id] = previous;
+            continue;
+          }
           final j = jsonDecode(raw) as Map<String, dynamic>;
           final uri = Uri.parse(j['page'] as String);
           if (id.startsWith('javdb:actress:')) {
@@ -1012,7 +1062,7 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
               uri.path != '/v/${id.split(':').last}') {
             continue;
           }
-          result[id] = CatalogItem(
+          final movie = CatalogItem(
             id: id,
             kind: ContentKind.movie,
             title: j['title'] as String,
@@ -1027,6 +1077,8 @@ class SupplementCatalog implements CatalogRepository, CatalogSnapshots {
             releaseDate: j['releaseDate'] as String?,
             resourceTags: List<String>.from(j['resourceTags'] ?? []),
           );
+          result[id] = movie;
+          decoded?.remember(movie, ticket, raw);
         } on Object {
           /* A damaged summary is not a reason to request every row. */
         }

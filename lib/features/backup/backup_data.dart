@@ -85,6 +85,8 @@ bool migratablePreference(String key) =>
       'theme',
       'movieCardSize',
       'library.movieRange',
+      'library.bus.movieRange',
+      'library.db.movieRange',
       'library.source',
       'localFilms.scope',
       'actors.browseMode',
@@ -117,7 +119,9 @@ void validateBackupPreference(String key, Object? value) {
   final allowed = switch (key) {
     'theme' => const {'light', 'dark', 'system'},
     'movieCardSize' => const {'small', 'medium', 'large'},
-    'library.movieRange' => const {'magnet', 'all'},
+    'library.movieRange' ||
+    'library.bus.movieRange' ||
+    'library.db.movieRange' => const {'magnet', 'all'},
     _ => null,
   };
   if (allowed != null && !allowed.contains(value)) {
@@ -781,45 +785,50 @@ class BackupData {
         : backupMap(jsonDecode(mediaRaw));
     media.putIfAbsent('matches', () => <String, dynamic>{});
     media.putIfAbsent('filmGroups', () => <String, dynamic>{});
-    final videoIds = <String, String>{
-      for (final value in media['videos'] as List)
-        backupIdentity([
-          'video',
-          LocalVideo.fromJson(backupMap(value)).id,
-        ]): LocalVideo.fromJson(backupMap(value))
-            .id,
-    };
-    for (final entry in current.records.entries.where(
-      (e) => e.key.startsWith('backup-media-id/'),
-    )) {
-      videoIds[entry.value] = entry.key.substring('backup-media-id/'.length);
+    // Each preparation uses its own freshly decoded index, including the
+    // second check immediately before committing the restored files.
+    final videos = (media['videos'] as List).map(backupMap).toList();
+    final videoPositions = <String, int>{};
+    final videoIds = <String, String>{};
+    for (var i = 0; i < videos.length; i++) {
+      final id = LocalVideo.fromJson(videos[i]).id;
+      videoPositions.putIfAbsent(id, () => i);
+      videoIds[backupIdentity(['video', id])] = id;
     }
-    final videos = (media['videos'] as List)
-        .map((v) => Map<String, dynamic>.from(v as Map))
-        .toList();
-    final directories = (media['directories'] as List)
-        .map((v) => Map<String, dynamic>.from(v as Map))
-        .toList();
-    final pictures = (media['images'] as List? ?? [])
-        .map((v) => backupMap(v))
-        .toList();
-    final pictureIds = pictures.map((v) => LocalVideo.fromJson(v).id).toSet();
+    if (videoPositions.isNotEmpty) {
+      for (final entry in current.records.entries.where(
+        (e) => e.key.startsWith('backup-media-id/'),
+      )) {
+        videoIds[entry.value] = entry.key.substring('backup-media-id/'.length);
+      }
+      videoIds.removeWhere((_, id) => !videoPositions.containsKey(id));
+    }
+    final directories = (media['directories'] as List).map(backupMap).toList();
+    final directoryTokens = {for (final d in directories) d['token']};
+    void addDirectory(String token, Object? name) {
+      if (directoryTokens.add(token)) {
+        directories.add({'token': token, 'name': name});
+      }
+    }
+
+    final pictures = (media['images'] as List? ?? []).map(backupMap).toList();
+    final pictureIds = [for (final p in pictures) LocalVideo.fromJson(p).id];
+    final physicalPhotos = pictureIds.toSet();
     final byPhoto = <String, String>{
-      for (final id in pictureIds)
+      for (final id in physicalPhotos)
         current.records['backup-media-id/$id'] ?? backupIdentity(['video', id]):
             id,
     };
+    final addedPhotos = <Map<String, dynamic>>[];
+    final movedPhotos = <String, String>{}, movedVideos = <String, String>{};
+    final linkedMatches = <(String, String)>{};
     var mediaChanged = false, conflicts = 0, duplicates = 0;
-    final validPhysicalIds = videos
-        .map((v) => LocalVideo.fromJson(v).id)
-        .toSet();
-    videoIds.removeWhere((_, physical) => !validPhysicalIds.contains(physical));
     for (final link in links.entries) {
-      if (!validPhysicalIds.contains(link.value) &&
-          !pictureIds.contains(link.value)) {
+      if (!videoPositions.containsKey(link.value) &&
+          !physicalPhotos.contains(link.value)) {
         throw const BackupFailure('关联目录已改变，请重新选择');
       }
-      (pictureIds.contains(link.value) ? byPhoto : videoIds)[link.key] =
+      (physicalPhotos.contains(link.value) ? byPhoto : videoIds)[link.key] =
           link.value;
       if (current.records['backup-media-id/${link.value}'] != link.key) {
         replacements['backup-media-id/${link.value}'] = (
@@ -852,27 +861,12 @@ class BackupData {
             parent: dest['parent'] as String,
             bytes: dest['bytes'] as int,
           );
-          final old = byPhoto[r.id];
-          if (old != null) {
-            pictures.removeWhere((p) => LocalVideo.fromJson(p).id == old);
-            for (final gs in (media['imageGroups'] as Map? ?? {}).values) {
-              for (final g in gs as List) {
-                g['files'] = [
-                  for (final id in g['files'])
-                    if (id == old) photo.id else id,
-                ];
-              }
-            }
-          }
-          pictures.add(photo.toJson());
-          byPhoto[r.id] = photo.id;
-          records['backup-media-id/${photo.id}'] = r.id;
-          if (!directories.any((d) => d['token'] == photo.directory)) {
-            directories.add({
-              'token': photo.directory,
-              'name': dest['directoryName'],
-            });
-          }
+          final old = byPhoto[r.id], newId = photo.id;
+          if (old != null) movedPhotos[old] = newId;
+          addedPhotos.add(photo.toJson());
+          byPhoto[r.id] = newId;
+          records['backup-media-id/$newId'] = r.id;
+          addDirectory(photo.directory, dest['directoryName']);
           mediaChanged = true;
           continue;
         }
@@ -893,25 +887,26 @@ class BackupData {
               !validBackupBinding(e.key, e.value as String)) {
             throw const BackupFailure('影片匹配归属无效');
           }
+          linkedMatches.add((e.key, e.value as String));
         }
         final oldId = videoIds[r.id];
-        final oldIndex = oldId == null
-            ? -1
-            : videos.indexWhere((v) => LocalVideo.fromJson(v).id == oldId);
-        final keptBindings = oldIndex < 0
+        final oldIndex = videoPositions[oldId];
+        final keptBindings = oldIndex == null
             ? <String, String>{}
             : Map<String, String>.from(videos[oldIndex]['bindings'] as Map);
+        var bindingsChanged = false;
         for (final e in bindings.entries) {
-          if (keptBindings.containsKey(e.key) &&
-              keptBindings[e.key] != e.value) {
+          final previous = keptBindings[e.key];
+          if (previous == e.value) continue;
+          if (previous != null) {
             conflicts++;
+            if (!preferBackup) continue;
           }
-          if (preferBackup) keptBindings[e.key] = e.value as String;
-          keptBindings.putIfAbsent(e.key, () => e.value as String);
+          keptBindings[e.key] = e.value as String;
+          bindingsChanged = true;
         }
-        if (oldIndex >= 0 && destination == null) {
-          if (jsonEncode(videos[oldIndex]['bindings']) !=
-              jsonEncode(keptBindings)) {
+        if (oldIndex != null && destination == null) {
+          if (bindingsChanged) {
             videos[oldIndex]['bindings'] = keptBindings;
             mediaChanged = true;
           }
@@ -927,43 +922,54 @@ class BackupData {
           bindings: keptBindings,
         );
         if (!isLocalVideo(video.name)) throw const BackupFailure('影片扩展名无效');
-        if (oldIndex >= 0) {
+        final newId = video.id;
+        if (oldIndex != null) {
           videos[oldIndex] = video.toJson();
-          for (final ownerGroups in (media['filmGroups'] as Map).values) {
-            for (final group in ownerGroups as List) {
-              group['files'] = (group['files'] as List)
-                  .map((id) => id == oldId ? video.id : id)
-                  .toList();
-            }
-          }
+          videoPositions.remove(oldId);
+          videoPositions[newId] = oldIndex;
+          movedVideos[oldId!] = newId;
           final oldPosition = current.records['local-media/progress/$oldId'];
           if (oldPosition != null) {
-            records['local-media/progress/${video.id}'] = oldPosition;
-          }
-          final oldRecent = current.records['local-media/recent-v1'];
-          if (oldRecent != null) {
-            final j = backupMap(jsonDecode(oldRecent));
-            if (j['file'] == oldId) {
-              replacements['local-media/recent-v1'] = (
-                before: oldRecent,
-                after: jsonEncode({...j, 'file': video.id}),
-              );
-            }
+            records['local-media/progress/$newId'] = oldPosition;
           }
         } else {
+          videoPositions[newId] = videos.length;
           videos.add(video.toJson());
         }
-        videoIds[r.id] = video.id;
-        records['backup-media-id/${video.id}'] = r.id;
-        if (!directories.any((d) => d['token'] == video.directory)) {
-          directories.add({
-            'token': video.directory,
-            'name': destination['directoryName'],
-          });
-        }
+        videoIds[r.id] = newId;
+        records['backup-media-id/$newId'] = r.id;
+        addDirectory(video.directory, destination['directoryName']);
         mediaChanged = true;
       }
     }
+    const recentKey = 'local-media/recent-v1';
+    final oldRecent = current.records[recentKey];
+    if (movedVideos.isNotEmpty && oldRecent != null) {
+      final recent = backupMap(jsonDecode(oldRecent));
+      if (movedVideos[recent['file']] case final newId?) {
+        replacements[recentKey] = (
+          before: oldRecent,
+          after: jsonEncode({...recent, 'file': newId}),
+        );
+      }
+    }
+
+    // Only remap existing memberships. Incoming groups already resolve
+    // through the updated backup IDs below.
+    void remapGroups(String key, Map<String, String> moved) {
+      if (moved.isEmpty) return;
+      for (final groups in (media[key] as Map? ?? {}).values) {
+        for (final group in groups as List) {
+          group['files'] = [
+            for (final id in group['files'] as List) moved[id] ?? id,
+          ];
+        }
+      }
+    }
+
+    remapGroups('filmGroups', movedVideos);
+    remapGroups('imageGroups', movedPhotos);
+
     for (final module in bundle.modules.entries.where(
       (e) => selected.contains(e.key),
     )) {
@@ -1156,21 +1162,13 @@ class BackupData {
               } catch (_) {
                 throw const BackupFailure('影片匹配摘要无效');
               }
-              final linked = (bundle.modules['local_media'] ?? <BackupRecord>[])
-                  .any(
-                    (v) =>
-                        v.kind == 'video' &&
-                        (v.data['bindings'] as Map)[r.owner] == r.id,
-                  );
               if (item.id != r.id ||
                   item.kind != ContentKind.movie ||
-                  !linked) {
+                  !linkedMatches.contains((r.owner, r.id))) {
                 throw const BackupFailure('影片匹配摘要或归属无效');
               }
               final map = media['matches'] as Map;
-              final values = Map<String, dynamic>.from(
-                map[r.owner] as Map? ?? {},
-              );
+              final values = backupMap(map[r.owner] ??= <String, dynamic>{});
               if (values.containsKey(r.id)) {
                 if (jsonEncode(values[r.id]) == jsonEncode(d['value'])) {
                   duplicates++;
@@ -1180,7 +1178,6 @@ class BackupData {
               }
               if (preferBackup) values[r.id] = d['value'];
               values.putIfAbsent(r.id, () => d['value']);
-              map[r.owner] = values;
               mediaChanged = true;
             } else if (r.kind == 'group' || r.kind == 'pictureGroup') {
               final ids = r.kind == 'group' ? videoIds : byPhoto;
@@ -1264,7 +1261,13 @@ class BackupData {
     if (mediaChanged) {
       media['directories'] = directories;
       media['videos'] = videos;
-      media['images'] = pictures;
+      // Keep the old order for untouched images, then append replacements
+      // in archive order, as when removing and adding one photo at a time.
+      media['images'] = [
+        for (var i = 0; i < pictures.length; i++)
+          if (!movedPhotos.containsKey(pictureIds[i])) pictures[i],
+        ...addedPhotos,
+      ];
       replacements['local-media/index-v1'] = (
         before: mediaRaw,
         after: jsonEncode(media),

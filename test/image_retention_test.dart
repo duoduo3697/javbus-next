@@ -12,6 +12,50 @@ import 'auth_test.dart' show FakeSite, MemorySession, authenticated;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'memory pressure drops dormant bytes without reloading visible images',
+    () async {
+      var loads = 0;
+      final container = ProviderContainer(
+        overrides: [
+          catalogMediaLoaderProvider.overrideWithValue((_, _, _) async {
+            loads++;
+            return Uint8List(16);
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      final cache = container.read(imageRetentionProvider);
+      final dormant = catalogImageProvider((
+        url: 'https://images.example.test/one',
+        referer: 'https://example.test/',
+      ));
+      final visible = catalogImageProvider((
+        url: 'https://images.example.test/two',
+        referer: 'https://example.test/',
+      ));
+      final first = container.listen(dormant, (_, _) {});
+      await container.read(dormant.future);
+      first.close();
+      final second = container.listen(visible, (_, _) {});
+      final bytes = await container.read(visible.future);
+      await container.pump();
+      expect(cache.bytes, 32);
+      TestWidgetsFlutterBinding.instance.handleMemoryPressure();
+      await container.pump();
+      expect(cache.bytes, 0);
+      expect(container.read(dormant.exists), isFalse);
+      expect(await container.read(visible.future), same(bytes));
+      expect(loads, 2);
+      second.close();
+      await container.pump();
+      expect(cache.bytes, 16);
+      TestWidgetsFlutterBinding.instance.handleMemoryPressure();
+      await container.pump();
+      expect(container.read(visible.exists), isFalse);
+    },
+  );
+
   test('session expiry releases retained private image bytes', () async {
     final auth = await authenticated(FakeSite(), MemorySession());
     addTearDown(auth.dispose);
@@ -19,7 +63,7 @@ void main() {
       overrides: [
         authRepositoryProvider.overrideWithValue(auth),
         forumMediaLoaderProvider.overrideWithValue(
-          (_, _) async => Uint8List(6),
+          (_, _, _) async => Uint8List(6),
         ),
       ],
     );
@@ -61,7 +105,7 @@ void main() {
     final sizes = [10541937, 7383936, 6774747, 8751326, 7497588];
     final container = ProviderContainer(
       overrides: [
-        forumMediaLoaderProvider.overrideWithValue((uri, _) async {
+        forumMediaLoaderProvider.overrideWithValue((uri, _, _) async {
           loads++;
           return Uint8List(sizes[int.parse(uri.pathSegments.last)]);
         }),
@@ -107,11 +151,11 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             imageRetentionProvider.overrideWithValue(cache),
-            catalogMediaLoaderProvider.overrideWithValue((_, _) async {
+            catalogMediaLoaderProvider.overrideWithValue((_, _, _) async {
               loads++;
               return Uint8List(6);
             }),
-            forumMediaLoaderProvider.overrideWithValue((_, _) async {
+            forumMediaLoaderProvider.overrideWithValue((_, _, _) async {
               loads++;
               return Uint8List(6);
             }),
@@ -159,11 +203,11 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           imageRetentionProvider.overrideWithValue(cache),
-          catalogMediaLoaderProvider.overrideWithValue((_, _) async {
+          catalogMediaLoaderProvider.overrideWithValue((_, _, _) async {
             publicLoads++;
             return Uint8List(6);
           }),
-          forumMediaLoaderProvider.overrideWithValue((_, _) async {
+          forumMediaLoaderProvider.overrideWithValue((_, _, _) async {
             forumLoads++;
             return Uint8List(6);
           }),

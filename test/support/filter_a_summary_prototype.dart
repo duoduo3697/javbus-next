@@ -195,7 +195,7 @@ class _SummaryPrototypeState extends State<SummaryPrototype> {
         preferencesProvider.overrideWithValue(widget.preferences),
         localStoreProvider.overrideWithValue(store),
         catalogProvider.overrideWithValue(catalog),
-        catalogMediaLoaderProvider.overrideWithValue((uri, referer) async {
+        catalogMediaLoaderProvider.overrideWithValue((uri, referer, _) async {
           if (uri.host != 'example.invalid') {
             throw StateError('Only fixture assets are available');
           }

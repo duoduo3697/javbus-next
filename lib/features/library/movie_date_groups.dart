@@ -94,16 +94,18 @@ class _MovieDateGroupsState extends State<MovieDateGroups>
     final now = DateTime.now();
     final colors = context.theme.colors;
     final scale = MediaQuery.textScalerOf(context).scale(17) / 17;
+    final groups = groupMovieDates(widget.items);
+    final headerExtent = math.max(56.0, 48 * scale);
     return SliverMainAxisGroup(
       slivers: [
-        for (final group in groupMovieDates(widget.items))
+        for (final group in groups)
           SliverMainAxisGroup(
             key: ValueKey('movie-date:${group.date}:${group.items.first.id}'),
             slivers: [
               SliverPersistentHeader(
                 pinned: true,
                 delegate: _DateHeader(
-                  extent: math.max(56, 48 * scale),
+                  extent: headerExtent,
                   header: ColoredBox(
                     color: colors.background,
                     child: Padding(
@@ -166,7 +168,14 @@ class _MovieDateGroupsState extends State<MovieDateGroups>
                   ),
                 ),
               ),
-              ItemGrid(items: group.items, showReleaseDate: false),
+              ItemGrid(
+                items: group.items,
+                showReleaseDate: false,
+                resizeAnchor: MovieGridAnchor(
+                  headerExtent: headerExtent,
+                  last: identical(group, groups.last),
+                ),
+              ),
             ],
           ),
       ],
