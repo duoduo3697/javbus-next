@@ -8,6 +8,9 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/movie_sources.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_feedback.dart';
+import '../../shared/widgets/app_menu.dart';
+import '../../shared/widgets/film_group.dart';
+import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/app_panel.dart';
 import '../../shared/widgets/content_widgets.dart';
 import '../../shared/widgets/pull_refresh.dart';
@@ -17,10 +20,15 @@ import '../forum/forum_read_repository.dart';
 import '../forum/forum_time.dart';
 import '../javdb/supplement_favorites.dart';
 import '../javdb/supplement_state.dart';
+import '../forum/saved_images_repository.dart';
 import 'favorite_filters.dart';
+import 'favorite_playlists.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
 import 'saved_images_page.dart';
+
+part 'favorite_playlist_pages.dart';
+part 'favorite_search.dart';
 
 class FavoritesPage extends ConsumerStatefulWidget {
   const FavoritesPage({super.key});
@@ -82,7 +90,10 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage>
           tabsKey: const ValueKey('favorite-categories'),
           controller: controller,
           scrollHints: true,
-          showSearch: false,
+          compactFavoriteTabs: true,
+          onSearch: () => Navigator.of(context, rootNavigator: true).push(
+            MaterialPageRoute<void>(builder: (_) => const _FavoriteSearch()),
+          ),
           tabs: [
             for (final tab in visible)
               switch (tab) {
@@ -223,16 +234,7 @@ final _favoriteRowsProvider = Provider.autoDispose.family((
   );
 });
 
-class _FavoriteList extends ConsumerStatefulWidget {
-  const _FavoriteList({required this.kind, this.source});
-  final ContentKind kind;
-  final MovieSource? source;
-  @override
-  ConsumerState<_FavoriteList> createState() => _FavoriteListState();
-}
-
-class _FavoriteListState extends ConsumerState<_FavoriteList>
-    with AutomaticKeepAliveClientMixin {
+mixin _FavoritePosts<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   final removing = <String>{};
 
   Future<void> _openPost(CatalogItem item) async {
@@ -278,7 +280,18 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
       if (mounted) setState(() => removing.remove(id));
     }
   }
+}
 
+class _FavoriteList extends ConsumerStatefulWidget {
+  const _FavoriteList({required this.kind, this.source});
+  final ContentKind kind;
+  final MovieSource? source;
+  @override
+  ConsumerState<_FavoriteList> createState() => _FavoriteListState();
+}
+
+class _FavoriteListState extends ConsumerState<_FavoriteList>
+    with AutomaticKeepAliveClientMixin, _FavoritePosts<_FavoriteList> {
   bool syncErrorHandled = false;
   @override
   bool get wantKeepAlive => true;
@@ -292,6 +305,11 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
     final savedItems = ref.watch(favoriteItemsProvider((owner, kind)));
     final rows = ref.watch(_favoriteRowsProvider((owner, kind, widget.source)));
     final items = rows.items;
+    final source = widget.source;
+    final scope = source == null
+        ? null
+        : ref.watch(playlistScopeProvider(source));
+    final shelf = scope == null ? null : ref.watch(_shelfProvider(scope));
     Future<void> refresh() async {
       try {
         await Future.wait([
@@ -322,6 +340,9 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
         message: '收藏读取失败，请下拉重试',
         child: PullRefresh(
           onRefresh: () async {
+            if (scope != null && shelf?.lists.hasError == true) {
+              ref.invalidate(playlistsProvider(scope));
+            }
             if (favorites.hasError || savedItems.hasError) {
               ref.invalidate(favoritesProvider);
               ref.invalidate(favoriteItemsProvider((owner, kind)));
@@ -387,22 +408,48 @@ class _FavoriteListState extends ConsumerState<_FavoriteList>
                     collectedAt: rows.entries[index].collectedAt,
                   ),
                 )
-              else
-                ItemGrid(
-                  resizeAnchor: const MovieGridAnchor(),
-                  items: items,
-                  onOpen: rows.duplicates.isEmpty
-                      ? null
-                      : (item) {
-                          final records = rows.duplicates[item.id];
-                          if (records == null) {
-                            openItem(context, item);
-                          } else {
-                            _showFavoriteRecords(context, records);
-                          }
-                        },
-                  badges: rows.badges,
+              else if (shelf != null) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${items.length} 部影片',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: context.theme.colors.mutedForeground,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: shelf.lists.asData == null
+                              ? null
+                              : () => _PlaylistActions(
+                                  context,
+                                  ref,
+                                  shelf,
+                                ).edit(),
+                          icon: const Icon(FLucideIcons.folderPlus, size: 18),
+                          label: const Text('新建片单'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
+                if (shelf.lists.hasError)
+                  SliverToBoxAdapter(
+                    child: StatusView(
+                      message: '片单读取失败',
+                      action: '重试',
+                      onAction: () =>
+                          ref.invalidate(playlistsProvider(shelf.scope)),
+                    ),
+                  ),
+                _shelfGrid(context, ref, shelf),
+              ] else
+                ItemGrid(items: items),
               if (items.isNotEmpty)
                 const SliverToBoxAdapter(child: SizedBox(height: 80)),
             ],

@@ -300,7 +300,17 @@ void main() {
       );
       state.scroll.jumpTo(state.scroll.position.maxScrollExtent);
       await tester.pumpAndSettle();
+      expect(find.text('回复已全部加载'), findsNothing);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(state.viewport)),
+      );
+      await gesture.moveBy(const Offset(0, -80));
+      await gesture.moveBy(const Offset(0, -32));
+      await tester.pump();
       final footer = tester.getRect(find.text('回复已全部加载'));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('回复已全部加载'), findsNothing);
       final viewport = tester.getRect(
         find.byKey(const ValueKey('reader-javbus:post:101')),
       );

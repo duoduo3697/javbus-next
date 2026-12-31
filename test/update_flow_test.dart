@@ -284,7 +284,7 @@ void main() {
     addTearDown(c.dispose);
     await c.read(appUpdateProvider.notifier).check();
     expect(c.read(appUpdateProvider).release, null);
-    expect(c.read(appUpdateProvider).message, '当前已是最新版本');
+    expect(c.read(appUpdateProvider).upToDate, isTrue);
     expect(adapter.calls.length, 1);
   });
   test(

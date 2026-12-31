@@ -220,7 +220,7 @@ void main() {
             closeTo(size.width / 2, 1),
           );
         } else {
-          expect(firstTab.left, closeTo(72, 1));
+          expect(firstTab.left, closeTo(20, 1));
           expect(lastTab.right, greaterThan(size.width - 56));
         }
         expect(tabs.tabs.map((w) => (w as Tab).text), [
@@ -241,7 +241,7 @@ void main() {
         expect(find.widgetWithText(Tab, '动漫'), findsNothing);
         expect(find.byTooltip('筛选收藏'), findsNothing);
         expect(find.text('重置'), findsNothing);
-        expect(find.byTooltip('搜索'), findsNothing);
+        expect(find.byTooltip('搜索'), findsOneWidget);
         tabs.controller!.animateTo(4);
         await settle(tester);
         final lastRect = tester.getRect(find.widgetWithText(Tab, '图片'));

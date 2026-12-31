@@ -103,8 +103,9 @@ class ForumThreadController extends ChangeNotifier {
   }
 
   bool loading = false;
-  bool _loadingPrepend = false;
-  bool get loadingEarlier => loading && _loadingPrepend;
+  bool _loadingPrepend = false, _loadingNext = false, _showingPreview = false;
+  bool get loadingEarlier => loading && _loadingPrepend && !_showingPreview;
+  bool get loadingMore => loading && _loadingNext && !_showingPreview;
   bool get failedEarlier => error != null && _failedPrepend;
   Object? error;
   int _generation = 0;
@@ -163,14 +164,13 @@ class ForumThreadController extends ChangeNotifier {
   bool _failedReplace = true, _failedUpdate = false, _failedPrepend = false;
   String? _failedPid;
   List<ForumReply>? _failedBase;
-  Future<void> retry({VoidCallback? beforeFresh}) => _load(
+  Future<void> retry() => _load(
     _failedUri,
     replace: _failedReplace,
     pid: _failedPid,
     baseFloors: _failedBase,
     update: _failedUpdate,
     prepend: _failedPrepend,
-    beforeFresh: beforeFresh,
   );
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -182,7 +182,7 @@ class ForumThreadController extends ChangeNotifier {
     Uri? pageUrl,
     String? pid,
     Future<void> Function()? onPreview,
-    VoidCallback? beforeFresh,
+    Future<void> Function()? beforeFresh,
   }) => _load(
     pageUrl,
     replace: true,
@@ -193,15 +193,28 @@ class ForumThreadController extends ChangeNotifier {
   );
   Future<void> refreshPage(Uri pageUrl) => _load(pageUrl, update: true);
 
-  Future<void> earlier({VoidCallback? beforeFresh}) async {
+  Future<void> earlier({Future<void> Function()? beforeFresh}) async {
     if (loading || previous == null) return;
-    await _load(previous, prepend: true, beforeFresh: beforeFresh);
+    await _load(
+      previous,
+      prepend: true,
+      preview: true,
+      beforeFresh: beforeFresh,
+    );
   }
 
   Future<void> more() async {
     if (loading || next == null) return;
     await _load(next, preview: true);
   }
+
+  // A duplicate or mismatched snapshot must not advance the page boundary.
+  bool _matchesPrevious(ForumThreadPage page, Uri? uri, Set<String> known) =>
+      uri != null &&
+      JavbusForumParser.postId(page.uri) == id &&
+      _pageNumber(page.uri) == _pageNumber(uri) &&
+      page.uri.queryParameters['authorid'] == uri.queryParameters['authorid'] &&
+      page.floors.any((floor) => !known.contains(floor.id));
 
   Future<void> _load(
     Uri? uri, {
@@ -211,7 +224,7 @@ class ForumThreadController extends ChangeNotifier {
     String? pid,
     bool preview = false,
     Future<void> Function()? onPreview,
-    VoidCallback? beforeFresh,
+    Future<void> Function()? beforeFresh,
     List<ForumReply>? baseFloors,
   }) async {
     if (_disposed || (!replace && !update && loading)) return;
@@ -219,6 +232,8 @@ class ForumThreadController extends ChangeNotifier {
     final ticket = _generation;
     loading = true;
     _loadingPrepend = prepend;
+    _loadingNext = !replace && !update && !prepend;
+    _showingPreview = false;
     error = null;
     _notify();
     final previousFloors = List<ForumReply>.of(baseFloors ?? floors);
@@ -233,7 +248,9 @@ class ForumThreadController extends ChangeNotifier {
           pageUrl: uri,
         );
         if (_disposed || ticket != _generation) return;
-        if (saved != null) {
+        if (saved != null &&
+            (!prepend || _matchesPrevious(saved, uri, previousIds))) {
+          _showingPreview = true;
           _applyPage(saved, replace: replace);
           _notify();
           await onPreview?.call();
@@ -245,7 +262,6 @@ class ForumThreadController extends ChangeNotifier {
             repository.thread(id, pageUrl: uri, pid: pid, cancelToken: token),
       );
       if (_disposed || ticket != _generation) return;
-      beforeFresh?.call();
       if (!replace &&
           uri != null &&
           _pageNumber(page.uri) != _pageNumber(uri)) {
@@ -259,6 +275,12 @@ class ForumThreadController extends ChangeNotifier {
           (prepend || page.next != null) &&
           page.floors.every((f) => previousIds.contains(f.id))) {
         throw const CatalogFailure('楼层分页未推进，已有回复已保留');
+      }
+      // Only successful replacements may wait for the current gesture.
+      // Access failures must still clear the preview immediately.
+      if (_showingPreview && beforeFresh != null) {
+        await beforeFresh();
+        if (_disposed || ticket != _generation) return;
       }
       if (replace) _visited.clear();
       _visited.add(page.uri);

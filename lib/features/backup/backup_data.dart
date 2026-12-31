@@ -11,6 +11,7 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/forum_models.dart';
 import '../forum/saved_images_repository.dart';
 import '../guest/guest_library.dart';
+import '../profile/favorite_playlists.dart';
 import '../local_media/local_media_repository.dart';
 import 'backup_models.dart';
 import 'backup_platform.dart';
@@ -427,6 +428,7 @@ class BackupData {
             );
           }
           for (final prefix in [
+            'favorite-playlists',
             'favorite-time',
             'favorite-order',
             'favorite-action',
@@ -665,7 +667,7 @@ class BackupData {
                 {'name': group['name'], 'files': files},
               );
               if (files.length != oldFiles.length) {
-                omissions.add('影片组有 ${oldFiles.length - files.length} 个未导出的成员');
+                omissions.add('片单有 ${oldFiles.length - files.length} 个未导出的成员');
               }
             }
           }
@@ -1068,6 +1070,18 @@ class BackupData {
                   backupSummary(d['summary']),
                 );
               }
+            } else if (r.kind == 'favorite-playlists') {
+              if (!RegExp(r'^(regular|fc2)(\.[A-Za-z0-9_-]+=*)?$')
+                  .hasMatch(r.id)) {
+                throw const BackupFailure('片单分类无效');
+              }
+              final value = backupString(d, 'value');
+              try {
+                FavoritePlaylist.decode(value);
+              } catch (_) {
+                throw const BackupFailure('片单资料无效');
+              }
+              records['favorite-playlists/${r.owner}/${r.id}'] = value;
             } else if (const {
               'favorite-time',
               'favorite-order',
@@ -1182,16 +1196,16 @@ class BackupData {
             } else if (r.kind == 'group' || r.kind == 'pictureGroup') {
               final ids = r.kind == 'group' ? videoIds : byPhoto;
               if (!RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(r.id)) {
-                throw const BackupFailure('影片组标识无效');
+                throw const BackupFailure('片单标识无效');
               }
               if (r.owner != 'device' &&
                   !r.owner.startsWith('javbus:user:') &&
                   !r.owner.startsWith('javdb:user:')) {
-                throw const BackupFailure('影片组归属无效');
+                throw const BackupFailure('片单归属无效');
               }
               final files = (d['files'] as List).cast<String>();
               if (files.any((id) => ids[id] == null)) {
-                throw const BackupFailure('影片组引用无效');
+                throw const BackupFailure('片单引用无效');
               }
               final map = media.putIfAbsent(
                 r.kind == 'group' ? 'filmGroups' : 'imageGroups',

@@ -243,7 +243,11 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
           : LayoutBuilder(
               builder: (context, constraints) {
                 final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-                final wide = constraints.maxWidth >= 840 * math.max(1, scale);
+                final tablet = MediaQuery.sizeOf(context).shortestSide >= 600;
+                final wide = tablet
+                    ? constraints.maxWidth >= math.max(840, 720 * scale) &&
+                          constraints.maxWidth > constraints.maxHeight
+                    : constraints.maxWidth >= 840 * math.max(1, scale);
                 final works = ContentFeed(
                   key: worksKey,
                   onRefresh: widget.onRefresh,
@@ -328,7 +332,12 @@ class _ActressDetailState extends ConsumerState<ActressDetail> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               SizedBox(
-                                width: 224,
+                                width: tablet
+                                    ? (constraints.maxWidth * 0.302).clamp(
+                                        292.0,
+                                        316.0,
+                                      )
+                                    : 224,
                                 child: RefreshIndicator(
                                   onRefresh: widget.onRefresh ?? () async {},
                                   child: SizedBox.expand(
@@ -436,9 +445,11 @@ class _ActorProfile extends StatelessWidget {
     ];
     final identity = take(['年龄', '出生地']);
     final primary = take(['生日', '身高', '罩杯']);
-    final measures = take(['胸围', '腰围', '臀围', '血型']);
+    final tablet = MediaQuery.sizeOf(context).shortestSide >= 600;
+    if (!tablet && primary.length < 3) primary.addAll(take(['血型']));
+    final measures = take(['胸围', '腰围', '臀围', if (tablet) '血型']);
     final extra = measures.length + fields.length;
-    final needsControl = !sidebar && extra > 2;
+    final needsControl = !tablet && !sidebar && extra > 2;
     final showAll = !needsControl || expanded;
     final scale = math.max(
       1.0,
@@ -464,7 +475,35 @@ class _ActorProfile extends StatelessWidget {
     final title = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        name,
+        if (needsControl)
+          Row(
+            children: [
+              Expanded(
+                child: Align(alignment: Alignment.centerLeft, child: name),
+              ),
+              Semantics(
+                expanded: expanded,
+                child: IconButton(
+                  key: const ValueKey('actor-fields-toggle'),
+                  tooltip: expanded ? '收起资料' : '展开资料',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(48),
+                    visualDensity: VisualDensity.standard,
+                  ),
+                  icon: Icon(
+                    expanded
+                        ? FLucideIcons.chevronUp
+                        : FLucideIcons.chevronDown,
+                    size: 18,
+                    color: colors.mutedForeground,
+                  ),
+                  onPressed: toggle,
+                ),
+              ),
+            ],
+          )
+        else
+          name,
         if (identity.isNotEmpty)
           Wrap(
             spacing: 16,
@@ -472,28 +511,6 @@ class _ActorProfile extends StatelessWidget {
             children: identity.map(inline).toList(),
           ),
       ],
-    );
-    Widget disclosure() => Semantics(
-      expanded: expanded,
-      child: TextButton.icon(
-        key: const ValueKey('actor-fields-toggle'),
-        style: TextButton.styleFrom(
-          foregroundColor: colors.primary,
-          minimumSize: const Size(48, 48),
-          visualDensity: VisualDensity.standard,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-        ),
-        onPressed: toggle,
-        iconAlignment: IconAlignment.end,
-        icon: Icon(
-          expanded ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
-          size: 16,
-        ),
-        label: Text(
-          expanded ? '收起资料' : '更多资料',
-          style: const TextStyle(fontSize: 13),
-        ),
-      ),
     );
     Widget fact(MapEntry<String, String> entry) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -503,56 +520,140 @@ class _ActorProfile extends StatelessWidget {
         Text(entry.value, style: value.copyWith(fontWeight: FontWeight.w500)),
       ],
     );
-    Widget facts(
-      List<MapEntry<String, String>> entries, {
-      bool control = false,
-    }) {
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth / scale;
-          if (sidebar || width < 224) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final entry in entries)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: inline(entry),
-                  ),
-                if (control) disclosure(),
-              ],
-            );
-          }
-          final roomForAction = width >= 324;
-          final inlineAction = control && roomForAction;
-          final padEnd =
-              needsControl &&
-              roomForAction &&
-              primary.length == 3 &&
-              entries.length >= 3;
-          final factsRow = Row(
+    if (tablet) {
+      final stats = [
+        ...primary,
+        ...measures,
+        ...take(['作品总数']),
+      ];
+      final other = fields.entries.toList();
+      final head = Row(
+        children: [
+          portrait,
+          const SizedBox(width: 16),
+          Expanded(child: title),
+        ],
+      );
+      Widget field(MapEntry<String, String> e) => Row(
+        key: ValueKey('detail-row-${e.key}'),
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          SizedBox(
+            width: 88 * scale,
+            child: Text(e.key, style: rowLabel),
+          ),
+          Expanded(child: Text(e.value, style: value)),
+        ],
+      );
+      Widget supplemental(double gap) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (i, e) in other.indexed)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : gap),
+              child: field(e),
+            ),
+        ],
+      );
+      if (sidebar) {
+        return Padding(
+          key: const ValueKey('actor-profile'),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final (i, entry) in entries.take(3).indexed)
-                Expanded(flex: i == 0 ? 3 : 2, child: fact(entry)),
-              if (inlineAction)
-                SizedBox(width: 88 * scale, child: disclosure())
-              else if (entries.length == 4 || padEnd)
-                SizedBox(
-                  width: (roomForAction ? 88 : 46) * scale,
-                  child: entries.length == 4 ? fact(entries.last) : null,
-                ),
+              if (scale > 1.1) ...[
+                portrait,
+                const SizedBox(height: 6),
+                title,
+              ] else
+                head,
+              if (stats.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                for (final e in stats)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: field(e),
+                  ),
+              ],
+              if (other.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Divider(height: 1, color: colors.border),
+                const SizedBox(height: 15),
+                supplemental(12),
+              ],
             ],
-          );
-          if (!control || inlineAction) return factsRow;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [factsRow, disclosure()],
-          );
-        },
+          ),
+        );
+      }
+      return Padding(
+        key: const ValueKey('actor-profile'),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final units = box.maxWidth / scale;
+            final columns = units >= 576 && item.displayTitle.length < 8;
+            final singleLine = units >= stats.length * 61 + 56;
+            final perRow = singleLine
+                ? stats.length
+                : units >= 415
+                ? 4
+                : 3;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (columns && other.isNotEmpty)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: head),
+                      const SizedBox(width: 24),
+                      Expanded(child: supplemental(9)),
+                    ],
+                  )
+                else ...[
+                  head,
+                  if (other.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    supplemental(10),
+                  ],
+                ],
+                if (stats.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  for (int start = 0; start < stats.length; start += perRow)
+                    Padding(
+                      padding: EdgeInsets.only(top: start == 0 ? 0 : 14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (int i = 0; i < perRow; i++)
+                            Expanded(
+                              flex: i == 0 && primary.firstOrNull?.key == '生日'
+                                  ? (singleLine ? 16 : 13)
+                                  : 10,
+                              child: start + i < stats.length
+                                  ? fact(stats[start + i])
+                                  : const SizedBox.shrink(),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 18),
+                Divider(height: 1, color: colors.border),
+                if (item.id.startsWith('javdb:') && item.id.endsWith(':0'))
+                  const SizedBox(height: 8),
+              ],
+            );
+          },
+        ),
       );
     }
-
+    final other = [
+      ...take(['血型']),
+      ...fields.entries,
+    ];
     return Padding(
       key: const ValueKey('actor-profile'),
       padding: EdgeInsets.fromLTRB(16, 12, 16, sidebar ? 24 : 0),
@@ -571,33 +672,59 @@ class _ActorProfile extends StatelessWidget {
                 Expanded(child: title),
               ],
             ),
-          if (primary.isNotEmpty || needsControl) ...[
-            const SizedBox(height: 16),
-            facts(primary, control: needsControl),
-          ],
-          if (showAll && extra > 0) ...[
-            if (measures.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              facts(measures),
-            ],
-            for (final entry in fields.entries)
-              Padding(
+          LayoutBuilder(
+            builder: (context, box) {
+              // Keep the same column boundaries when fields are missing or expanded.
+              final stacked = sidebar || box.maxWidth < 204 * scale;
+              final first = math.max(box.maxWidth / 3, 96 * scale);
+              Widget detail(MapEntry<String, String> e) => Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: sidebar
-                    ? fact(entry)
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          SizedBox(
-                            width: 88 * scale,
-                            child: Text(entry.key, style: rowLabel),
-                          ),
-                          Expanded(child: Text(entry.value, style: value)),
-                        ],
-                      ),
-              ),
-          ],
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    SizedBox(
+                      width: stacked
+                          ? math.min(88 * scale, box.maxWidth * .46)
+                          : first,
+                      child: Text(e.key, style: rowLabel),
+                    ),
+                    Expanded(child: Text(e.value, style: value)),
+                  ],
+                ),
+              );
+              Widget group(List<MapEntry<String, String>> entries) {
+                if (stacked) {
+                  return Column(children: entries.map(detail).toList());
+                }
+                Widget cell(int i) => i < entries.length
+                    ? fact(entries[i])
+                    : const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(width: first, child: cell(0)),
+                      Expanded(child: cell(1)),
+                      Expanded(child: cell(2)),
+                    ],
+                  ),
+                );
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (primary.isNotEmpty) group(primary),
+                  if (showAll) ...[
+                    if (measures.isNotEmpty) group(measures),
+                    for (final entry in other) detail(entry),
+                  ],
+                ],
+              );
+            },
+          ),
           if (!sidebar) ...[
             const SizedBox(height: 16),
             Divider(color: colors.border, height: 1),

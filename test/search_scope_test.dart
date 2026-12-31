@@ -1,3 +1,4 @@
+import 'package:jnext/features/search/search_filters.dart';
 import 'package:jnext/shared/widgets/filter_panel.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -90,6 +91,21 @@ void main() {
       await submit('样例');
       expect(header('演员').dy, lessThan(header('影片').dy));
       expect(header('影片').dy, lessThan(header('帖子').dy));
+      final count = catalog.queries.length;
+      for (final i in [1, 2, 3, 2, 1, 0]) {
+        final tabs = tester.widget<TabBar>(find.byType(TabBar));
+        await tester.drag(
+          find.byType(TabBarView),
+          Offset(i > tabs.controller!.index ? -300 : 300, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(tabs.controller!.index, i);
+        expect(
+          find.byType(SearchFilterButton),
+          i == 1 ? findsOneWidget : findsNothing,
+        );
+      }
+      expect(catalog.queries, hasLength(count));
       await tap(find.text('更多').first);
       expect(find.byType(ContentFeed), findsOneWidget);
       await tester.binding.handlePopRoute();
@@ -126,7 +142,7 @@ void main() {
       await tab('帖子');
       await tab('综合');
       expect(catalog.pages, [0, 0, 0, 1]);
-      expect(find.text('已经到底了'), findsOneWidget);
+      expect(find.text('已经到底了'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -263,7 +279,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       await tester.pumpWidget(app(prefs, SearchCatalog(), initial: '/search'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('展开全部'));
+      await tester.tap(find.byKey(const ValueKey('history-toggle')));
       await tester.pumpAndSettle();
       final last = find.text('一段很长的历史搜索关键词8');
       await tester.ensureVisible(last);

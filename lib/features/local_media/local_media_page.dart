@@ -11,6 +11,7 @@ import '../../shared/data/catalog.dart';
 import '../../shared/data/catalog_source.dart';
 import '../../shared/state/app_state.dart';
 import '../../shared/widgets/app_menu.dart';
+import '../../shared/widgets/film_group.dart';
 import '../../shared/widgets/cached_bytes_image.dart';
 import '../../shared/widgets/catalog_image.dart';
 import '../../shared/widgets/content_widgets.dart';
@@ -636,8 +637,8 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
     if (widget.groupId != null &&
         (current == null || widget.groupOwner != account)) {
       return Scaffold(
-        appBar: AppBar(title: const Text('影片组')),
-        body: const Center(child: Text('影片组已不存在或账号已切换')),
+        appBar: AppBar(title: const Text('片单')),
+        body: const Center(child: Text('片单已不存在或账号已切换')),
       );
     }
     final display = current == null
@@ -697,7 +698,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                                 ? null
                                 : () => _editFilmGroup(entries),
                             icon: const Icon(FLucideIcons.folderPlus, size: 18),
-                            label: const Text('新建组'),
+                            label: const Text('新建片单'),
                           ),
                       ],
                     ),
@@ -787,7 +788,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
                         ? () => _filmGroupMenu(entry.group!, entries)
                         : () => _entryMenu(entry, entries, current),
                     metadataAction: CardActionButton(
-                      label: entry.group == null ? '管理本地文件' : '管理影片组',
+                      label: entry.group == null ? '管理本地文件' : '管理片单',
                       onPressed: busy
                           ? null
                           : entry.group != null
@@ -808,7 +809,7 @@ class _LocalMediaPageState extends ConsumerState<LocalMediaPage> {
               title: Text(current.name),
               actions: [
                 IconButton(
-                  tooltip: '管理影片组',
+                  tooltip: '管理片单',
                   onPressed: busy
                       ? null
                       : () => _filmGroupMenu(current, entries),

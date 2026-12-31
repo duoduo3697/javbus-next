@@ -209,7 +209,7 @@ void main() {
           const Size(80, 80),
         );
         final toggle = find.byKey(const ValueKey('actor-fields-toggle'));
-        if (size.width < 840 * 1.3) {
+        if (size.shortestSide < 600) {
           expect(find.text('Instagram'), findsNothing);
           expect(toggle, findsOneWidget);
           await tester.ensureVisible(toggle);
@@ -235,7 +235,12 @@ void main() {
           expect(find.text(field), findsOneWidget);
         }
         expectDetailBaseline(tester, '年龄', '26');
-        if (size.width < 840 * 1.3) {
+        if (size.shortestSide < 600) {
+          double left(String field) => tester.getTopLeft(find.text(field)).dx;
+          expect(left('生日'), closeTo(left('胸围'), .01));
+          expect(left('身高'), closeTo(left('腰围'), .01));
+          expect(left('罩杯'), closeTo(left('臀围'), .01));
+          expect(left('123'), closeTo(left('腰围'), .01));
           expectDetailBaseline(tester, '作品总数', '123');
           expectDetailBaseline(
             tester,
@@ -271,11 +276,7 @@ void main() {
               .length,
           reads,
         );
-        if (size.width >= 840 * 1.3) {
-          expect(find.text('更多资料'), findsOneWidget);
-          await tester.tap(find.text('更多资料'));
-          await settle(tester);
-        }
+        if (size.shortestSide >= 600) expect(toggle, findsNothing);
         expect(find.text('Instagram'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },

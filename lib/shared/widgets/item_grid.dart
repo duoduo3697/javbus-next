@@ -92,6 +92,31 @@ class MovieGridAnchor {
   }
 }
 
+typedef MovieGroup = ({String title, List<CatalogItem> members});
+
+MovieCardContent _gridContent(
+  CatalogItem item,
+  MovieGroup? group, {
+  required bool showReleaseDate,
+  required bool hasAction,
+  String? source,
+  String? history,
+  int? rank,
+}) => group == null
+    ? MovieCardContent.fromItem(
+        item,
+        showReleaseDate: showReleaseDate,
+        rank: rank,
+        history: history,
+        source: source,
+        hasAction: hasAction,
+      )
+    : MovieCardContent(
+        title: group.title,
+        history: '片单 · ${group.members.length} 部影片',
+        hasAction: hasAction,
+      );
+
 class ItemCard extends ConsumerWidget {
   const ItemCard({
     super.key,
@@ -101,8 +126,14 @@ class ItemCard extends ConsumerWidget {
     this.sourceId,
     this.rank,
     this.annotation,
+    this.group,
+    this.onManage,
+    this.selected,
   });
   final CatalogItem item;
+  final MovieGroup? group;
+  final VoidCallback? onManage;
+  final bool? selected;
   final String? sourceId, annotation;
   final int? rank;
   final VoidCallback? onTap;
@@ -115,32 +146,48 @@ class ItemCard extends ConsumerWidget {
         ? catalogSource(actor ? item.id : sourceId ?? item.id)
         : null;
     if (!actor) {
+      Widget poster(CatalogItem item) =>
+          item.coverUrl != null && item.pageUrl != null
+          ? CatalogImage(
+              url: item.coverUrl!,
+              referer: item.pageUrl!,
+              aspectRatio: null,
+              fit: BoxFit.cover,
+              borderRadius: BorderRadius.zero,
+              backgroundColor: context.theme.colors.background,
+              maxDecodeWidth: 960,
+            )
+          : Center(
+              child: Icon(
+                FLucideIcons.imageOff,
+                color: context.theme.colors.mutedForeground,
+              ),
+            );
+      final collection = group;
       return MovieCard(
         id: item.id,
-        content: MovieCardContent.fromItem(
+        content: _gridContent(
           item,
+          collection,
           showReleaseDate: showReleaseDate,
           rank: rank,
           history: annotation,
           source: source,
+          hasAction: onManage != null,
         ),
+        selected: selected,
         onTap: onTap ?? () => openItem(context, item),
-        poster: item.coverUrl != null && item.pageUrl != null
-            ? CatalogImage(
-                url: item.coverUrl!,
-                referer: item.pageUrl!,
-                aspectRatio: null,
-                fit: BoxFit.cover,
-                borderRadius: BorderRadius.zero,
-                backgroundColor: context.theme.colors.background,
-                maxDecodeWidth: 960,
-              )
-            : Center(
-                child: Icon(
-                  FLucideIcons.imageOff,
-                  color: context.theme.colors.mutedForeground,
-                ),
+        onLongPress: onManage,
+        metadataAction: onManage == null
+            ? null
+            : CardActionButton(
+                label: collection == null ? '管理收藏影片' : '管理片单',
+                onPressed: onManage,
               ),
+        trimPosterBorder: collection == null,
+        poster: collection == null
+            ? poster(item)
+            : FilmGroupCover(collection.members.take(4).map(poster).toList()),
       );
     }
     Widget image() => item.coverUrl != null && item.pageUrl != null
@@ -259,6 +306,9 @@ class ItemGrid extends ConsumerStatefulWidget {
     this.showReleaseDate = true,
     this.showRank = false,
     this.onOpen,
+    this.onManage,
+    this.groups = const {},
+    this.isSelected,
     this.badges = const {},
     this.sourceIds = const {},
     this.preserveVisibleItem = false,
@@ -269,7 +319,9 @@ class ItemGrid extends ConsumerStatefulWidget {
   final MovieGridAnchor? resizeAnchor;
   final bool showReleaseDate;
   final bool showRank;
-  final ValueChanged<CatalogItem>? onOpen;
+  final ValueChanged<CatalogItem>? onOpen, onManage;
+  final Map<String, MovieGroup> groups;
+  final bool Function(CatalogItem)? isSelected;
   final Map<String, String> badges;
   final Map<String, String> sourceIds;
   @override
@@ -350,6 +402,8 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
       showReleaseDate,
       showSource,
       showRank,
+      widget.groups,
+      widget.onManage != null,
       MediaQuery.textScalerOf(context),
       Theme.of(context).textTheme.bodyMedium,
       Directionality.of(context),
@@ -378,6 +432,11 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
                 sourceId: widget.sourceIds[items[index].id],
                 showReleaseDate: showReleaseDate,
                 rank: showRank ? index + 1 : null,
+                group: widget.groups[items[index].id],
+                onManage: widget.onManage == null
+                    ? null
+                    : () => widget.onManage!(items[index]),
+                selected: widget.isSelected?.call(items[index]),
                 annotation: badges[items[index].id],
                 onTap: onOpen == null ? null : () => onOpen!(items[index]),
               ),
@@ -415,8 +474,10 @@ class _ItemGridState extends ConsumerState<ItemGrid> {
               count: items.length,
               previous: previous,
               unchanged: same,
-              contentAt: (index) => MovieCardContent.fromItem(
+              contentAt: (index) => _gridContent(
                 items[index],
+                widget.groups[items[index].id],
+                hasAction: widget.onManage != null,
                 rank: showRank ? index + 1 : null,
                 history: badges[items[index].id],
                 showReleaseDate: showReleaseDate,

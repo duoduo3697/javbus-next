@@ -18,7 +18,7 @@ import '../forum/saved_images_repository.dart';
 import 'profile_repository.dart';
 import 'profile_widgets.dart';
 
-Future<void> _openSavedImages(
+Future<void> openSavedImages(
   BuildContext context,
   WidgetRef ref,
   String owner,
@@ -55,7 +55,9 @@ Future<void> _openSavedImages(
   }
 }
 
-Map<String, List<SavedPostImage>> _imageGroups(List<SavedPostImage> images) {
+Map<String, List<SavedPostImage>> savedImageGroups(
+  List<SavedPostImage> images,
+) {
   final groups = <String, List<SavedPostImage>>{};
   for (final image in images) {
     groups.putIfAbsent(image.post.id, () => []).add(image);
@@ -70,7 +72,7 @@ class SavedImagesPage extends ConsumerWidget {
     final owner = ref.watch(profileProvider).asData?.value.owner;
     if (owner == null) return const Center(child: CircularProgressIndicator());
     final saved = ref.watch(savedImagesProvider(owner));
-    final groups = _imageGroups(saved.value ?? []);
+    final groups = savedImageGroups(saved.value ?? []);
     Future<void> actions(List<SavedPostImage> images) async {
       final post = images.first.post;
       final selected = await chooseAppMenu<String>(
@@ -101,7 +103,7 @@ class SavedImagesPage extends ConsumerWidget {
         return;
       }
       if (selected == 'open') {
-        await _openSavedImages(context, ref, owner, images, 0);
+        await openSavedImages(context, ref, owner, images, 0);
       }
       if (!context.mounted) return;
       if (selected == 'post') context.push('/post/${post.id}');
@@ -159,7 +161,7 @@ class SavedImagesPage extends ConsumerWidget {
                             children: [
                               Expanded(
                                 child: InkWell(
-                                  onTap: () => _openSavedImages(
+                                  onTap: () => openSavedImages(
                                     context,
                                     ref,
                                     owner,
@@ -208,18 +210,13 @@ class SavedImagesPage extends ConsumerWidget {
                           ),
                         ),
                       ),
-                      _SavedImageGrid(
+                      SavedImageGrid(
                         owner: owner,
                         images: images,
                         limit: 6,
-                        onTap: (index) => _openSavedImages(
-                          context,
-                          ref,
-                          owner,
-                          images,
-                          index,
-                        ),
-                        onLongPress: (index) => _openSavedImages(
+                        onTap: (index) =>
+                            openSavedImages(context, ref, owner, images, index),
+                        onLongPress: (index) => openSavedImages(
                           context,
                           ref,
                           owner,
@@ -241,8 +238,9 @@ class SavedImagesPage extends ConsumerWidget {
   }
 }
 
-class _SavedImageGrid extends StatelessWidget {
-  const _SavedImageGrid({
+class SavedImageGrid extends StatelessWidget {
+  const SavedImageGrid({
+    super.key,
     required this.owner,
     required this.images,
     required this.onTap,
@@ -525,7 +523,9 @@ class _SavedImageSelectionPageState
                             child: Center(child: Text('暂无图片收藏')),
                           )
                         else
-                          for (final group in _imageGroups(images).values) ...[
+                          for (final group in savedImageGroups(
+                            images,
+                          ).values) ...[
                             SliverToBoxAdapter(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(
@@ -543,7 +543,7 @@ class _SavedImageSelectionPageState
                                 ),
                               ),
                             ),
-                            _SavedImageGrid(
+                            SavedImageGrid(
                               owner: widget.owner,
                               images: group,
                               selected: selected,

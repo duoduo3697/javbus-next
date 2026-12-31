@@ -1,3 +1,4 @@
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -97,7 +98,19 @@ class VersionUpdatePage extends ConsumerWidget {
               SettingsRow(title: '当前版本', value: info?['version'] ?? '正在读取…'),
               SettingsRow(
                 title: '检查更新',
-                onTap: state.busy ? null : controller.check,
+                onTap: state.busy
+                    ? null
+                    : () async {
+                        final target = AppFeedbackTarget(context);
+                        await controller.check();
+                        if (target.isCurrent &&
+                            ref.read(appUpdateProvider).upToDate) {
+                          target.show(
+                            '当前已是最新版本',
+                            kind: AppFeedbackKind.success,
+                          );
+                        }
+                      },
                 trailing: state.busy
                     ? const SizedBox.square(
                         dimension: 18,
@@ -118,19 +131,15 @@ class VersionUpdatePage extends ConsumerWidget {
                 ),
               ),
             ),
+          if (state.iosNotes case final notes? when notes.trim().isNotEmpty)
+            _ReleaseNotes(notes),
           if (state.release case final release?)
             SettingsGroup(
               title: '可用更新',
               children: [
                 SettingsField('版本', release.name),
-                if (release.notes.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: SelectableText(
-                      release.notes,
-                      style: const TextStyle(fontSize: 14, height: 1.7),
-                    ),
-                  ),
+                if (release.notes.trim().isNotEmpty)
+                  _ReleaseNotes(release.notes),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Column(
@@ -204,6 +213,54 @@ class VersionUpdatePage extends ConsumerWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ReleaseNotes extends ConsumerWidget {
+  const _ReleaseNotes(this.notes);
+  final String notes;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: MarkdownBody(
+        data: notes,
+        selectable: true,
+        styleSheet: MarkdownStyleSheet(
+          a: TextStyle(color: context.theme.colors.primary),
+          code: TextStyle(
+            color: context.theme.colors.foreground,
+            backgroundColor: context.theme.colors.muted,
+            fontFamily: 'monospace',
+          ),
+          listBullet: text.bodyMedium,
+          p: text.bodyMedium?.copyWith(height: 1.65),
+          h1: text.titleLarge,
+          h2: text.titleMedium,
+          h3: text.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          blockSpacing: 12,
+        ),
+        // Release text must never initiate extra network or local file reads.
+        imageBuilder: (_, _, alt) => Text(alt ?? ''),
+        onTapLink: (_, href, _) async {
+          final url = Uri.tryParse(href ?? '');
+          if (url == null ||
+              url.scheme != 'https' ||
+              url.host.isEmpty ||
+              url.userInfo.isNotEmpty) {
+            return;
+          }
+          final feedback = AppFeedbackTarget(context);
+          try {
+            await ref.read(platformActionsProvider).openExternal(url);
+          } catch (_) {
+            feedback.show('未能打开链接，请重试');
+          }
+        },
       ),
     );
   }

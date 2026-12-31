@@ -5,7 +5,7 @@ class SettingsUpdateFixture extends AppUpdateController {
   final calls = <String>[];
   static final release = AppRelease(
     '0.1.115',
-    '示例更新说明：界面适配与稳定性改进。',
+    '## 版本说明\n\n- **界面适配**\n- `MD`\n\n![图示](https://example.invalid/release.png)',
     Uri.parse(
       'https://github.com/duoduo3697/javbus-next/releases/download/v0.1.115/jnext-arm64.apk',
     ),
@@ -17,7 +17,7 @@ class SettingsUpdateFixture extends AppUpdateController {
     state = switch (phase) {
       'idle' => const UpdateState(),
       'checking' => const UpdateState(busy: true),
-      'latest' => const UpdateState(checked: true, message: '当前已是最新版本'),
+      'latest' => const UpdateState(checked: true, upToDate: true),
       'iosAvailable' => const UpdateState(
         checked: true,
         message: '发现新版本 v0.1.115',

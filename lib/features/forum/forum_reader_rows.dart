@@ -130,8 +130,7 @@ extension _ReaderEntries on RemotePostReaderState {
         }
       }
     }
-    final list = (split > 0 ? _laterRows : _rowList).currentContext
-        ?.findRenderObject();
+    final list = _rowList.currentContext?.findRenderObject();
     if (list is! RenderSliverMultiBoxAdaptor || !list.attached) return;
     for (
       var child = list.firstChild;

@@ -342,7 +342,7 @@ void main() {
     expect(find.text('尚未添加本地目录'), findsOneWidget);
     expect(find.text('目录管理'), findsOneWidget);
     expect(find.text('重新扫描'), findsNothing);
-    expect(find.text('新建组'), findsNothing);
+    expect(find.text('新建片单'), findsNothing);
   });
 
   testWidgets(
@@ -520,11 +520,11 @@ void main() {
       expect(grid(), same(initial));
       scroll.jumpTo(0);
       await tester.pumpAndSettle();
-      await media.saveFilmGroup(owner, '新影片组', {files[0].id, files[1].id});
+      await media.saveFilmGroup(owner, '新片单', {files[0].id, files[1].id});
       await tester.pumpAndSettle();
       expect(grid().delegate.estimatedChildCount, files.length - 1);
-      expect(find.text('影片组 · 2 个文件'), findsOneWidget);
-      await tester.tap(find.text('新影片组'));
+      expect(find.text('片单 · 2 个文件'), findsOneWidget);
+      await tester.tap(find.text('新片单'));
       await tester.pumpAndSettle();
       expect(find.text(files[0].name), findsOneWidget);
       expect(find.text(files[1].name), findsOneWidget);
@@ -549,7 +549,7 @@ void main() {
           .map((card) => card.content.title)
           .toList();
       expect(titles(), ['先建', '后建', files[1].name, files[3].name]);
-      expect(find.text('影片组 · 1 个文件'), findsNWidgets(2));
+      expect(find.text('片单 · 1 个文件'), findsNWidgets(2));
       await media.bind(files[4].id, owner, null);
       await tester.pumpAndSettle();
       await tester.tap(find.text('先建'));
@@ -577,7 +577,7 @@ void main() {
         ];
         final media = await indexed(files);
         await mount(tester, media, pictures: pictures);
-        await tester.tap(find.text('新建组'));
+        await tester.tap(find.text(pictures ? '新建组' : '新建片单'));
         await tester.pumpAndSettle();
         final cards = find.byType(MovieCard);
         SliverGrid grid() => tester.widget(find.byType(SliverGrid));
@@ -641,7 +641,7 @@ void main() {
       await media.bind(video.id, owner, movie.id, summary: movie);
       await media.bind(other.id, owner, movie.id, summary: movie);
       await mount(tester, media, pending: false);
-      await tester.tap(find.text('新建组'));
+      await tester.tap(find.text('新建片单'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'cd2.mkv');
       await tester.pumpAndSettle();
@@ -664,7 +664,7 @@ void main() {
       final media = await indexed([video, other, file('第三部.mp4', 'third')]);
       await media.saveFilmGroup(owner, '已有组', {video.id});
       await mount(tester, media);
-      await tester.tap(find.text('新建组'));
+      await tester.tap(find.text('新建片单'));
       await tester.pumpAndSettle();
       expect(find.byType(MovieCard), findsNWidgets(3));
       expect(find.text('已在「已有组」'), findsOneWidget);
@@ -695,12 +695,12 @@ void main() {
             .map((t) => t.data)
             .join('|'),
       );
-      expect(find.textContaining('影片组 ·'), findsNWidgets(2));
+      expect(find.textContaining('片单 ·'), findsNWidgets(2));
       expect(find.text(other.name), findsNothing);
       await tester.tap(find.text('新分组'));
       await tester.pumpAndSettle();
       expect(find.text(other.name), findsOneWidget);
-      await tester.tap(find.byTooltip('管理影片组'));
+      await tester.tap(find.byTooltip('管理片单'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('重命名'));
       await tester.pumpAndSettle();
@@ -709,9 +709,9 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.text('新名称'), findsOneWidget);
-      await tester.tap(find.byTooltip('管理影片组'));
+      await tester.tap(find.byTooltip('管理片单'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('解散影片组'));
+      await tester.tap(find.text('解散片单'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('解散'));
       await tester.pumpAndSettle();
@@ -730,7 +730,7 @@ void main() {
       await mount(tester, media);
       await tester.tap(find.text('单项组'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('管理影片组'));
+      await tester.tap(find.byTooltip('管理片单'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('编辑成员'));
       await tester.pumpAndSettle();
@@ -742,7 +742,7 @@ void main() {
       for (var count = 2; count > 0; count--) {
         await tester.tap(find.byTooltip('管理本地文件').first);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('移出影片组'));
+        await tester.tap(find.text('移出片单'));
         await tester.pumpAndSettle();
         if (count == 1) {
           expect(find.text('移出最后一个成员？'), findsOneWidget);
@@ -762,7 +762,7 @@ void main() {
       final account = ValueNotifier<String?>(owner);
       final media = await indexed([video, other]);
       await mount(tester, media, account: account);
-      await tester.tap(find.text('新建组'));
+      await tester.tap(find.text('新建片单'));
       await tester.pumpAndSettle();
       account.value = 'javbus:user:two';
       await tester.pumpAndSettle();
@@ -786,7 +786,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final media = await indexed([video, other]);
       await mount(tester, media);
-      await tester.tap(find.text('新建组'));
+      await tester.tap(find.text('新建片单'));
       await tester.pumpAndSettle();
       await tester.tapAt(
         tester.getTopLeft(find.byType(MovieCard).first) + const Offset(24, 24),
@@ -846,18 +846,18 @@ void main() {
                 'javbus:movie:THIRD',
               );
             }
-            await media.saveFilmGroup(owner, '自定义影片组的较长名称', {
+            await media.saveFilmGroup(owner, '自定义片单的较长名称', {
               video.id,
               other.id,
             });
             await mount(tester, media, pending: pending, dark: dark);
-            expect(find.textContaining('影片组 ·'), findsOneWidget);
+            expect(find.textContaining('片单 ·'), findsOneWidget);
             expect(find.byType(MovieCard), findsNWidgets(2));
             await capture(
               tester,
               '${size.width.toInt()}-${size.height.toInt()}-$dark-$pending-home',
             );
-            await tester.tap(find.text('新建组'));
+            await tester.tap(find.text('新建片单'));
             await tester.pumpAndSettle();
             expect(find.byType(MovieCard), findsWidgets);
             final action = tester.widget<FilledButton>(
@@ -879,7 +879,7 @@ void main() {
                   const Offset(24, 24),
             );
             await tester.pumpAndSettle();
-            expect(find.widgetWithText(AppBar, '自定义影片组的较长名称'), findsOneWidget);
+            expect(find.widgetWithText(AppBar, '自定义片单的较长名称'), findsOneWidget);
             await capture(
               tester,
               '${size.width.toInt()}-${size.height.toInt()}-$dark-$pending-group',

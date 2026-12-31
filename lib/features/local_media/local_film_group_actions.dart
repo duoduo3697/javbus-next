@@ -4,7 +4,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
   Future<String?> _groupName(String initial) => showDialog<String>(
     context: context,
     builder: (_) =>
-        _FilmGroupNameDialog(initial: initial, pictures: widget.pictures),
+        FilmGroupNameDialog(initial: initial, pictures: widget.pictures),
   );
 
   Future<void> _editFilmGroup(
@@ -62,7 +62,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
         AppMenuItem(value: 'rename', label: '重命名', icon: FLucideIcons.pencil),
         AppMenuItem(
           value: 'dissolve',
-          label: widget.pictures ? '解散图片组' : '解散影片组',
+          label: widget.pictures ? '解散图片组' : '解散片单',
           icon: FLucideIcons.layers,
           destructive: true,
         ),
@@ -136,19 +136,19 @@ extension _FilmGroupActions on _LocalMediaPageState {
       if (current == null) ...[
         const AppMenuItem(
           value: 'new',
-          label: '新建影片组',
+          label: '新建片单',
           icon: FLucideIcons.folderPlus,
         ),
         if (repository.groupsFor(account).isNotEmpty)
           const AppMenuItem(
             value: 'add',
-            label: '加入影片组',
+            label: '加入片单',
             icon: FLucideIcons.layers,
           ),
       ] else
         const AppMenuItem(
           value: 'remove',
-          label: '移出影片组',
+          label: '移出片单',
           icon: FLucideIcons.unlink,
         ),
     ];
@@ -200,7 +200,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
     if (action == 'add') {
       final target = await chooseAppMenu<String>(
         context,
-        label: '加入影片组',
+        label: '加入片单',
         items: [
           for (final group in repository.groupsFor(account))
             AppMenuItem(value: group.id, label: group.name),
@@ -232,7 +232,7 @@ extension _FilmGroupActions on _LocalMediaPageState {
         if (!await confirm(
           context,
           '移出最后一个成员？',
-          '这个影片组将解散，原文件和影片资料保留。',
+          '这个片单将解散，原文件和影片资料保留。',
           action: '移出',
         )) {
           return;

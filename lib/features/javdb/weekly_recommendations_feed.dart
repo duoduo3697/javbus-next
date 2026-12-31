@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -68,6 +67,10 @@ class _WeeklyRecommendationsFeedState
           final date =
               data?.label ??
               (widget.period == -1 ? null : '第 ${widget.period} 期');
+          final atEnd =
+              !controller.loading &&
+              controller.error == null &&
+              items.isNotEmpty;
           return ReadFailureBoundary(
             error: controller.loading ? null : controller.error,
             revision: controller.revision,
@@ -76,50 +79,46 @@ class _WeeklyRecommendationsFeedState
               partial: data != null,
             ),
             onLogin: () => context.push('/me/supplement'),
-            child: PullRefresh(
-              onRefresh: controller.refresh,
-              child: CustomScrollView(
-                key: PageStorageKey(('weekly-recommendations', widget.key)),
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: FilterSummary(
-                      conditions: [
-                        (
-                          label: ['每周推荐', ?date].join(' · '),
-                          onPressed: widget.onEdit,
-                        ),
-                      ],
-                      onReset: widget.onReset,
-                      showReset: widget.period != -1,
-                    ),
-                  ),
-                  if (items.isNotEmpty) ItemGrid(items: items),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 24, 16, 40),
-                      child: Center(
-                        child: controller.loading
-                            ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: ListProgress(strokeWidth: 2),
-                              )
-                            : controller.error != null
-                            ? const SizedBox.shrink()
-                            : items.isEmpty
-                            ? const StatusView(message: '本期暂无可展示的影片')
-                            : Text(
-                                '已经到底了',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: context.theme.colors.mutedForeground,
-                                ),
-                              ),
+            child: EndOfListHint(
+              message: atEnd ? '已经到底了' : null,
+              child: PullRefresh(
+                onRefresh: controller.refresh,
+                child: CustomScrollView(
+                  key: PageStorageKey(('weekly-recommendations', widget.key)),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: FilterSummary(
+                        conditions: [
+                          (
+                            label: ['每周推荐', ?date].join(' · '),
+                            onPressed: widget.onEdit,
+                          ),
+                        ],
+                        onReset: widget.onReset,
+                        showReset: widget.period != -1,
                       ),
                     ),
-                  ),
-                ],
+                    if (items.isNotEmpty) ItemGrid(items: items),
+                    if (!atEnd)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 24, 16, 40),
+                          child: Center(
+                            child: controller.loading
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: ListProgress(strokeWidth: 2),
+                                  )
+                                : controller.error != null
+                                ? const SizedBox.shrink()
+                                : const StatusView(message: '本期暂无可展示的影片'),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           );
